@@ -99,6 +99,9 @@ struct MetadataEditor: View {
                 VStack(alignment: .leading, spacing: 11) {
                     switch section {
                     case "Reference":
+                        Picker("Workflow", selection: Binding(get: { metadata.workflow }, set: { metadata.workflowOverride = $0 })) {
+                            ForEach(Workflow.allCases, id: \.self) { Text($0.rawValue) }
+                        }
                         typePicker
                         field(.title)
                         if let candidates = session.evidence?.metadata.titleCandidates ?? metadata.titleCandidates, !candidates.isEmpty {
@@ -110,20 +113,23 @@ struct MetadataEditor: View {
                                 }
                             }
                         }
-                        if metadata.kind == .analysis {
-                            lines("Short summary", value: binding(.summary))
+                        if metadata.workflow == .analysis {
+                            MarkdownField(label: "My summary", source: binding(.summary))
+                            lines("Authors (optional)", value: $authors, hint: "One name per line")
                         } else {
                             let people = [.lecture, .presentation].contains(metadata.kind) ? "Authors / speakers" : "Authors"
                             lines(people, value: $authors, hint: "One name per line", source: session.metadata.origins["authors"])
                         }
-                        ForEach(metadata.kind.specificFields) { field($0) }
+                        if metadata.workflow == .analysis {
+                            ForEach([Field.noteID, .revisionLabel, .documentDate]) { field($0) }
+                        } else { ForEach(metadata.kind.specificFields) { field($0) } }
                         if metadata.kind == .unclassified && metadata.category == .publications {
                             field(.doi)
                             field(.arxiv)
                         }
                     case "Overview":
-                        if metadata.category != .analysis { lines("Short summary", value: binding(.summary), height: 90) }
-                        lines("Abstract / extracted overview", value: binding(.abstract), source: metadata.origins["abstract"], height: 120)
+                        MarkdownField(label: "My summary", source: binding(.summary))
+                        MarkdownField(label: "Abstract", source: binding(.abstract))
                     case "Publication":
                         field(.publicationDate)
                         field(.publicationReference)
@@ -139,7 +145,7 @@ struct MetadataEditor: View {
                         field(.pdfVersion)
                         field(.publicationStatus)
                         field(.website)
-                        lines("Abstract", value: binding(.abstract), height: 98)
+                        MarkdownField(label: "Abstract", source: binding(.abstract))
                     case "Review":
                         Text("Checked fields will be saved as confirmed.").font(.caption).foregroundStyle(.secondary)
                         Button("Confirm all fields") { keepPending.removeAll() }
@@ -211,7 +217,7 @@ struct MetadataEditor: View {
         }
     }
     private var sections: [String] {
-        metadata.kind == .analysis ? (section == "Citation" ? ["Reference", "Overview", "Citation", "Organize", "Review"] : ["Reference", "Overview", "Organize", "Review"]) : ["Reference", "Publication", "Overview", "Citation", "Organize", "Review"]
+        metadata.workflow == .analysis ? (section == "Citation" ? ["Reference", "Overview", "Citation", "Organize", "Review"] : ["Reference", "Overview", "Organize", "Review"]) : ["Reference", "Publication", "Overview", "Citation", "Organize", "Review"]
     }
 
     private var typePicker: some View {

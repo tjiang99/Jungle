@@ -3,9 +3,10 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum Scope: Hashable {
-    case physical(String, String), all, unreviewed, deleted, type(String), category(Category), state(ReadingState), collection(String), tag(String)
+    case workflow(Workflow), physical(String, String), all, unreviewed, deleted, type(String), category(Category), state(ReadingState), collection(String), tag(String)
     var name: String {
         switch self {
+        case .workflow(let value): return value.rawValue
         case .physical(_, let path): return path.isEmpty ? "Research directory" : (path as NSString).lastPathComponent
         case .deleted: return "Recently Deleted"
         case .all: return "All Materials"
@@ -19,6 +20,7 @@ enum Scope: Hashable {
     func includes(_ record: Material) -> Bool {
         if record.deleted { return self == .deleted }
         switch self {
+        case .workflow(let value): return record.metadata.workflow == value
         case .physical(let root, let path):
             guard let location=record.location, location.rootID==root else { return false }
             return path.isEmpty || location.relative.hasPrefix(path + "/")
@@ -57,7 +59,7 @@ final class Workspace: ObservableObject {
         var counts = [Scope: Int]()
         for item in records {
             if item.deleted { counts[.deleted, default: 0] += 1; continue }
-            var scopes: Set<Scope> = [.all, .type(item.metadata.typeName), .category(item.metadata.category), .state(item.reading)]
+            var scopes: Set<Scope> = [.all, .workflow(item.metadata.workflow), .type(item.metadata.typeName), .category(item.metadata.category), .state(item.reading)]
             if !item.reviewReasons.isEmpty { scopes.insert(.unreviewed) }
             if let location = item.location {
                 scopes.insert(.physical(location.rootID,""))
@@ -106,6 +108,10 @@ final class Workspace: ObservableObject {
     @Published var scanIssues: [ScanIssue] = []
     @Published var noteProblems: [NoteProblem] = []
     @Published var showHealth = false
+    @Published var showConnection = false
+    @Published var showRecovery = false
+    @Published var connection: ObsidianConnection?
+    @Published var lookupGrant: [Material] = []
     var pendingLink: (id: UUID, catalog: String?)?
     var catalogID: String?
     @Published var repair: RepairRequest?
@@ -174,7 +180,7 @@ final class Workspace: ObservableObject {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ResearchLibrary-Validation-" + UUID().uuidString, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-            open(url, remember: false)
+            open(url, remember: false, allowCreate: true)
         } catch { message = error.localizedDescription }
     }
 
@@ -193,19 +199,20 @@ final class Workspace: ObservableObject {
         panel.prompt = "Choose Library"
         panel.message = "Select an existing library or create an empty folder for a new one."
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        open(url, remember: true)
+        open(url, remember: true, allowCreate: preferences.string(forKey: "identity." + url.standardizedFileURL.path) == nil && preferences.string(forKey: defaultsKey) != url.path)
     }
 
     func approveUpgrade(_ request: UpgradeRequest) {
         upgradeRequest = nil
         open(request.url, remember: request.remember, allowUpgrade: true)
     }
-    func open(_ url: URL, remember: Bool, allowUpgrade: Bool = false) {
+    func open(_ url: URL, remember: Bool, allowUpgrade: Bool = false, allowCreate: Bool = false) {
         busy = true
         Task {
             defer { busy = false }
             do {
-                let library = try await Task.detached(priority: .userInitiated) { try LibraryStore(root: url, allowUpgrade: allowUpgrade) }.value
+                let expected = preferences.string(forKey: "identity." + url.standardizedFileURL.path) ?? pendingLink?.catalog
+                let library = try await Task.detached(priority: .userInitiated) { try LibraryStore(root: url, allowUpgrade: allowUpgrade, allowCreate: allowCreate, expectedID: expected) }.value
                 try await library.rescan()
                 let noteResults = try await library.reconcileNotes()
                 let contents = try await library.records()
@@ -214,6 +221,7 @@ final class Workspace: ObservableObject {
                 scanIssues = try await library.issues()
                 noteProblems = noteResults
                 catalogID = try await library.setting("catalog_id")
+                connection = try await library.obsidianConnection()
                 lastBatch = nil
                 store = library
                 records = contents
@@ -223,7 +231,10 @@ final class Workspace: ObservableObject {
                 selectedID = visible.first?.id
                 message = await library.cleanupWarning
                 if remember { preferences.set(library.root.path, forKey: defaultsKey) }
-                if let catalogID { preferences.set(library.root.path, forKey: "catalog."+catalogID) }
+                if let catalogID {
+                    preferences.set(library.root.path, forKey: "catalog."+catalogID)
+                    preferences.set(catalogID, forKey: "identity." + url.standardizedFileURL.path)
+                }
 
             } catch LibraryError.upgradeRequired(let version) {
                 upgradeRequest = UpgradeRequest(url: url, remember: remember, version: version)

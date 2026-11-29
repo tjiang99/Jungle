@@ -1,7 +1,7 @@
 import Foundation
 
 enum VaultNotes {
-    static let defaultTemplate = "# {{title}}\n\n{{summary}}\n\n{{pdf}}\n"
+    static let defaultTemplate = "# {{title}}\n\n{{abstract}}\n\n{{summary}}\n\n{{pdf}}\n"
     static func validateRoot(_ folder: URL) throws {
         let chosen = folder.resolvingSymlinksInPath().standardizedFileURL
         var ancestor = chosen
@@ -46,11 +46,11 @@ enum VaultNotes {
               let uri = URL(string: "obsidian://open?path=" + encoded) else { throw LibraryError.message("Invalid note path.") }
         return uri
     }
-    static func create(_ url: URL, in vault: URL, template: String, item: Material, pdf: URL?, catalog: String? = nil) throws -> String {
+    static func create(_ url: URL, in vault: URL, template: String, item: Material, pdf: URL?, catalog: String? = nil, pdfLabel: String = "Managed PDF") throws -> String {
         let path = try relative(url, in: vault)
-        let values = ["title": item.displayTitle, "summary": item.metadata[.summary], "year": item.metadata[.year],
+        let values = ["uuid": item.id.uuidString, "citationKey": item.metadata[.citationKey], "abstract": item.metadata[.abstract], "title": item.displayTitle, "summary": item.metadata[.summary], "year": item.metadata[.year],
                       "doi": item.metadata[.doi], "arxiv": item.metadata[.arxiv], "noteID": item.metadata[.noteID],
-                      "pdf": pdf.map { "[Managed PDF](<\($0.absoluteString)>)" } ?? ""]
+                      "pdf": pdf.map { "[" + pdfLabel + "](<\($0.absoluteString)>)" } ?? ""]
         var body = template
         let pattern = try NSRegularExpression(pattern: #"\{\{([A-Za-z]+)\}\}"#)
         for match in pattern.matches(in: template, range: NSRange(template.startIndex..., in: template)).reversed() {
@@ -59,7 +59,8 @@ enum VaultNotes {
         }
         if let catalog {
             let record = NoteFiles.recordURL(item.id, catalog: catalog).absoluteString
-            let identity = "library_id: \"" + item.id.uuidString + "\"\nresearchlibrary_uri: \"" + record + "\"\n"
+            let key = String(decoding: try JSONEncoder().encode(item.metadata[.citationKey]), as: UTF8.self)
+            let identity = "citation_key: " + key + "\nlibrary_id: \"" + item.id.uuidString + "\"\nresearchlibrary_uri: \"" + record + "\"\n"
             if body.hasPrefix("---\n") {
                 guard let close = body.dropFirst(4).range(of: "\n---"), !body[..<close.lowerBound].contains("library_id:"),
                       !body[..<close.lowerBound].contains("researchlibrary_uri:") else { throw LibraryError.message("Review the YAML identity in the managed note template.") }

@@ -49,3 +49,12 @@ The user chooses the production directory. Recommend ~/Library/Application Suppo
 - Keep local PDF versions, type proposals and public publication status distinct. Preserve individual field confirmation.
 - Support explicit public provider lookup, authoritative and locally generated BibTeX, validation, cancellable batch previews and recoverable field-level repair for existing managed and indexed records.
 - Diagnose active storage and Obsidian note routing on the user's Mac. Preserve the pilot folder and require explicit approval for production migration.
+
+## Corrective release 0.4.2
+
+- Reopening a known library requires its existing database and expected identity. Explicit backups include committed SQLite transactions and verified managed PDF bytes. Restores create independent working folders.
+- Treat analysis notes and reference materials as primary workflows. Preserve existing secondary types, optional fields, reading state and note associations. Store lookup permission independently and disclose the actual query before a search.
+- Keep date and document ID outside title ranking. Support local PDF text selection and selected-region OCR with an editable confirmation step. Preserve the display title independently of the source bibliographic title and filename.
+- Discover public candidates by DOI, arXiv, ISBN, publication URL or title and authors. Compare editions and contributor disagreements, retain provider responses, and validate exported BibTeX with a typesetter.
+- Connect an existing vault and corresponding Finder folder explicitly. Preview a single note destination, expand local variables and preserve edited note prose on repeat operations.
+- Store Abstract and My summary independently as Markdown/TeX. Render them offline in light and dark windows. Preserve unsupported expressions and prevent remote preview requests.

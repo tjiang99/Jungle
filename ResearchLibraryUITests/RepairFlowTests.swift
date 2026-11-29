@@ -63,7 +63,7 @@ final class RepairFlowTests: XCTestCase {
         if source != synthetic && ProcessInfo.processInfo.environment["RESEARCHLIBRARY_VERIFY_PUBLIC_CATALOG"] == "1" {
             app.descendants(matching: .any)["detailTab"].firstMatch.click()
             app.windows["library"].menuItems["Citation"].click()
-            app.buttons["Fetch BibTeX…"].click()
+            app.buttons["findReferenceOnline"].click()
             app.buttons["Look Up Identifier"].click()
             let applyBib = app.buttons["Apply Selected"]
             XCTAssertTrue(applyBib.waitForExistence(timeout: 30))

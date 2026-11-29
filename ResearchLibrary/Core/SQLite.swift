@@ -45,10 +45,10 @@ final class SQLite {
     private let handle: OpaquePointer
     private let url: URL
 
-    init(at url: URL, create: Bool) throws {
+    init(at url: URL, create: Bool, readOnly: Bool = false) throws {
         self.url = url
         var pointer: OpaquePointer?
-        var flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW
+        var flags = (readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE) | SQLITE_OPEN_NOFOLLOW
         if create { flags |= SQLITE_OPEN_CREATE }
         // macOS exposes temporary directories through /var and /tmp symlinks.
         // Resolve the parent while retaining SQLite's no-follow check on the database itself.
@@ -142,8 +142,15 @@ final class SQLite {
         let target = folder.appendingPathComponent("before-v4-from-v" + version + "-" + UUID().uuidString + ".sqlite")
         let staging = target.appendingPathExtension("partial")
         defer { try? FileManager.default.removeItem(at: staging) }
-        let source = try SQLite(at: url, create: false)
-        let saved = try SQLite(at: staging, create: true)
+        try snapshot(to: staging)
+        try FileManager.default.moveItem(at: staging, to: target)
+    }
+
+    func snapshot(to target: URL) throws {
+        guard !FileManager.default.fileExists(atPath: target.path) else { throw CocoaError(.fileWriteFileExists) }
+        let version = try rows("PRAGMA user_version") { $0.text(0) }
+        let source = try SQLite(at: url, create: false, readOnly: true)
+        let saved = try SQLite(at: target, create: true)
         guard let backup = sqlite3_backup_init(saved.handle, "main", source.handle, "main") else {
             throw LibraryError.message(String(cString: sqlite3_errmsg(saved.handle)))
         }
@@ -153,10 +160,9 @@ final class SQLite {
             throw LibraryError.message("Could not create a complete database backup, SQLite code " + String(copied) + ".")
         }
         guard try saved.rows("PRAGMA integrity_check", map: { $0.text(0) }) == ["ok"],
-              try saved.rows("PRAGMA user_version", map: { $0.text(0) }) == [version] else {
+              try saved.rows("PRAGMA user_version", map: { $0.text(0) }) == version else {
             throw LibraryError.message("The database backup could not be verified.")
         }
-        try FileManager.default.moveItem(at: staging, to: target)
     }
 
     private func upgradeToV4() throws {

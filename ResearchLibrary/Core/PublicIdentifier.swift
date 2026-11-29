@@ -10,7 +10,7 @@ struct PublicIdentifier: Hashable {
         guard let first = Self.options(m, includePending: false).first else { return nil }
         self = first
     }
-    private init(_ field: Field, _ value: String, author: String = "") {
+    init(_ field: Field, _ value: String, author: String = "") {
         self.field = field; self.value = value; self.author = author
     }
     static func options(_ m: Metadata, includePending: Bool) -> [Self] {
@@ -39,6 +39,15 @@ struct PublicIdentifier: Hashable {
             result.append(Self(.title, title, author: author))
         }
         return result
+    }
+    static func forBatch(_ m: Metadata) -> Self? {
+        if m.publicLookupAllowed == true {
+            for field in [Field.arxiv, .doi, .inspire] where !m[field].isEmpty {
+                let query = field == .inspire ? "INSPIRE " + m[field] : m[field]
+                if case .exact(let id)? = try? DiscoveryQuery.parse(query,authors:""), id.field == field { return id }
+            }
+        }
+        return Self(m)
     }
     static func words(_ text: String) -> [String] {
         // INSPIRE indexes many older formulae as spelled-out Greek and ASCII arrows.

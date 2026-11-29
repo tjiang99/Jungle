@@ -25,11 +25,11 @@ struct RepairSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(request.items) { item in
-                            Text(item.metadata[.bibtex].isEmpty ? PublicIdentifier(item.metadata)?.label ?? "Skipped · no confirmed public lookup" : "Skipped · entry already saved")
+                            Text(item.metadata[.bibtex].isEmpty ? PublicIdentifier.forBatch(item.metadata)?.label ?? "Skipped · no confirmed public lookup" : "Skipped · entry already saved")
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Toggle("I confirm that the listed lookup values are public", isOn: $publicConsent)
+                Toggle("I confirm that the listed lookup values are public", isOn: $publicConsent).onAppear { publicConsent = request.items.allSatisfy { $0.metadata.publicLookupAllowed == true } }
             } else {
                 Text("\(progress) of \(request.items.count) reviewed").foregroundStyle(.secondary)
                 if running { ProgressView(value: Double(progress), total: Double(max(1, request.items.count))) }
@@ -95,11 +95,19 @@ struct RepairSheet: View {
                     let row: RepairProposal
                     if batchLookup {
                         if !item.metadata[.bibtex].isEmpty { row = RepairProposal(item: item, mode: .fetch, explanation: "Existing entry preserved") }
-                        else if let id = PublicIdentifier(item.metadata) {
-                            let p = try await PublicCatalog().fetch(id)
-                            var m = p.metadata
-                            m.origins["bibtex"] = p.bibliographyOrigin ?? p.origin
-                            row = RepairProposal(item: item, mode: .fetch, proposed: m, explanation: p.bibliographyWarning)
+                        else if let id = PublicIdentifier.forBatch(item.metadata) {
+                            if item.metadata.kind == .book && id.field != .doi {
+                                row = RepairProposal(item:item,mode:.fetch,explanation:"Use Find Reference Online to compare the book’s editions.")
+                            } else {
+                                let service = PublicCatalog()
+                                var source = Metadata(); source[.doi] = id.value; source[.type] = MaterialType.book.rawValue
+                                let fetched = item.metadata.kind == .book ? try await service.complete(.init(origin:.crossrefCatalog,metadata:source)) : try await service.fetch(id)
+                                let p = fetched.keepingSavedKey(item.metadata)
+                                var m = p.metadata
+                                m.origins["bibtex"] = p.bibliographyOrigin ?? p.origin
+                                m.providerEvidence = p.evidence
+                                row = RepairProposal(item:item,mode:.fetch,proposed:m,explanation:p.bibliographyWarning)
+                            }
                         } else { row = RepairProposal(item: item, mode: .fetch, explanation: BibTeX.status(item)) }
                     } else { row = try await store.previewRepair(item, mode: request.mode) }
                     try Task.checkCancellation()

@@ -157,7 +157,7 @@ enum NoteFiles {
     static func render(_ item: Material, catalog: String, pdf: URL, mapping: NoteMapping) throws
         -> Data
     {
-        let name = item.metadata.kind == .analysis ? analysis : research
+        let name = item.metadata.workflow == .analysis ? analysis : research
         let template = try String(
             contentsOf: PhysicalPath.file("Templates/" + name + ".md", in: mapping.folder),
             encoding: .utf8
@@ -175,9 +175,10 @@ enum NoteFiles {
         let tokens = [
             "properties": try properties(item, catalog: catalog),
             "title": item.metadata[.title].components(separatedBy: .newlines).joined(separator: " "),
-            "links": link,
+            "links": link, "uuid": item.id.uuidString, "citationKey": item.metadata[.citationKey],
+            "summary": item.metadata[.summary], "abstract": item.metadata[.abstract], "pdf": "[PDF](<" + pdf.absoluteString + ">)",
         ]
-        let regex = try NSRegularExpression(pattern: #"\{\{(properties|title|links)\}\}"#)
+        let regex = try NSRegularExpression(pattern: #"\{\{(properties|title|links|uuid|citationKey|abstract|summary|pdf)\}\}"#)
         var body = template
         for match in regex.matches(in: template, range: NSRange(template.startIndex..., in: template))
             .reversed()
@@ -500,7 +501,7 @@ extension LibraryStore {
 }
 
 extension LibraryStore {
-    func linkManaged(_ item: Material, vault: URL, target: URL, create: Bool, template: String) throws {
+    func linkManaged(_ item: Material, vault: URL, target: URL, create: Bool, template: String, pdf: URL? = nil) throws {
         try VaultNotes.validateRoot(vault)
         guard !ImportFiles.within(vault, root), !ImportFiles.within(root, vault), let catalog = try setting("catalog_id") else {
             throw LibraryError.message("Choose a vault separate from the catalog folder.")
@@ -524,7 +525,7 @@ extension LibraryStore {
                     let name = ((entry.relative as NSString).lastPathComponent as NSString).deletingPathExtension
                     return entry.id == nil && names.contains(where: { $0.localizedCaseInsensitiveCompare(name) == .orderedSame })
                 }) { throw LibraryError.message("A matching note exists. Choose Link Existing Note to review it.") }
-                _ = try VaultNotes.create(target, in: vault, template: template, item: item, pdf: pdfURL(for: item), catalog: catalog)
+                _ = try VaultNotes.create(target, in: vault, template: template, item: item, pdf: pdf ?? pdfURL(for: item), catalog: catalog, pdfLabel: pdf == nil ? "Managed PDF" : "Open PDF")
             } else {
                 guard try !records().contains(where: { $0.id != item.id && $0.metadata[.vault] == vault.path && $0.metadata[.notePath] == path })
                 else { throw LibraryError.message("Another record already links to this note.") }

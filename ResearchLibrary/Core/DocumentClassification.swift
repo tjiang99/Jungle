@@ -23,6 +23,13 @@ enum DocumentClassification {
         }
         put(.edition, capture(edition, in: text))
         put(.isbn, capture(#"(?i)\bISBN(?:-1[03])?\s*:?\s*([\dX](?:[- ]?[\dX]){9,12})(?!\d)"#, in: text))
+        let headerLines = Array((openings.first ?? []).prefix(14))
+        let ids = Set(headerLines.compactMap(TitleEvidence.internalID))
+        if ids.count == 1, let id = ids.first {
+            put(.noteID, id)
+            let dates = Set(headerLines.compactMap(TitleEvidence.headerDate))
+            if dates.count == 1, let date = dates.first { put(.documentDate, date) }
+        }
         put(.reportNumber, PDFExtraction.uniqueCapture("^((?-i:" + TitleEvidence.reportPattern + "))$", in: Array((fronts.first ?? []).prefix(12))))
         let arxiv = m[.arxiv]
         if !arxiv.isEmpty {

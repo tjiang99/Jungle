@@ -41,11 +41,14 @@ struct LibraryWindow: View {
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
                         Menu {
+                            Button("Rescan Library") { model.rescanLibrary() }
+                            Button("Back Up or Restore Library…") { model.showRecovery = true }
                             Button("Register Research Directory…") { model.registerDirectory() }
                             Button("Rescan Research Directories") { model.scanDirectories() }.disabled(model.roots.isEmpty)
                             Button("Library Health…") { model.showHealth = true }
                         } label: { Label("Finder Directories", systemImage:"folder.badge.gearshape") }
                         .accessibilityIdentifier("finderDirectories")
+                        Button("Connect Obsidian") { model.showConnection = true }.help("Connect Obsidian").accessibilityIdentifier("connectObsidian")
                         Menu { ExportActions(model: model) } label: { Label("Export BibTeX", systemImage: "square.and.arrow.up") }
                             .accessibilityIdentifier("exportMenu")
                         Button { model.edit() } label: { Label("New Reference", systemImage: "square.and.pencil") }
@@ -69,6 +72,7 @@ struct LibraryWindow: View {
                         .foregroundStyle(.secondary)
                     Button("Choose Library Folder…") { model.chooseLibrary() }
                         .buttonStyle(.borderedProminent).controlSize(.large).padding(.top, 8)
+                    Button("Restore from Backup…") { model.showRecovery = true }
                     Button("Use a Temporary Library") { model.temporaryLibrary() }.buttonStyle(.link)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).disabled(model.busy)
             }
@@ -78,6 +82,12 @@ struct LibraryWindow: View {
         .overlay(alignment: .bottomTrailing) {
             if model.busy { ProgressView().controlSize(.small).padding(10).background(.regularMaterial, in: Capsule()).padding(12) }
         }
+        .sheet(isPresented: $model.showConnection) { ObsidianSetup(model: model) }
+        .sheet(isPresented: $model.showRecovery) { RecoverySheet(model: model) }
+        .alert("Allow online lookup for these materials?", isPresented: Binding(get: { !model.lookupGrant.isEmpty }, set: { if !$0 { model.lookupGrant = [] } }), presenting: model.lookupGrant) { items in
+            Button("Allow for Selection") { model.setLookupPermission(items, true) }
+            Button("Cancel", role: .cancel) {}
+        } message: { items in Text("Future searches may send the query you see to public bibliography providers for these " + String(items.count) + " records. PDFs and summaries stay on this Mac.") }
         .sheet(isPresented: $model.showHealth) { LibraryHealth(model:model) }
         .sheet(item: $model.repair) { RepairSheet(model: model, request: $0) }
         .sheet(item: $model.lookupItem) { item in
@@ -113,6 +123,10 @@ struct LibraryWindow: View {
                     scopeRow(.all, "books.vertical")
                     scopeRow(.unreviewed, "checklist")
                     scopeRow(.deleted, "trash")
+                }
+                Section("Workflow") {
+                    scopeRow(.workflow(.analysis), "note.text")
+                    scopeRow(.workflow(.reference), "books.vertical")
                 }
                 Section("Material types") {
                     let types = Set(model.records.filter(Scope.all.includes).map(\.metadata.typeName)).sorted()
@@ -156,7 +170,7 @@ struct LibraryWindow: View {
             Button { model.chooseLibrary() } label: {
                 HStack {
                     Image(systemName: "externaldrive")
-                    Text(store.root.lastPathComponent).lineLimit(1)
+                    VStack(alignment: .leading) { Text("Active library").font(.caption); Text(store.root.path).font(.caption).lineLimit(2).truncationMode(.middle) }.help(store.root.path)
                     Spacer()
                     Image(systemName: "chevron.up.chevron.down").font(.caption2)
                 }.padding(12).contentShape(Rectangle())

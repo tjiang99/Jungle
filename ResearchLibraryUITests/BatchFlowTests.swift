@@ -43,6 +43,8 @@ final class BatchFlowTests: XCTestCase {
         XCTAssertTrue(saveReport.waitForExistence(timeout: 8))
         saveReport.click()
         let report = library.appendingPathComponent("Exports/Import diagnostics.json")
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in FileManager.default.fileExists(atPath: report.path) }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
         let counts = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: report)) as? [String: Any])
         XCTAssertEqual(counts["successful"] as? Int, 1)
         XCTAssertEqual(counts["exactDuplicates"] as? Int, 1)

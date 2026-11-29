@@ -13,6 +13,42 @@ enum BibTeX {
         return "Check LaTeX special characters in the " + field + " field before typesetting."
     }
 
+    static func preservingKey(_ key: String, in source: String) throws -> String {
+        var parser = Parser(source)
+        _ = try parser.parse()
+        var letters = parser.input
+        letters.replaceSubrange(parser.keyRange,with:key)
+        let changed = String(letters)
+        guard try self.key(in:changed) == key else { throw LibraryError.message("Review the existing citation key in Edit BibTeX.") }
+        return changed
+    }
+
+    // Provider responses sometimes spell out a bare month macro that classic BibTeX does not define.
+    static func publisherBook(_ source: String, edition: String) throws -> (source: String, changes: [String]) {
+        var parser = Parser(source)
+        let key = try parser.parse()
+        var chars = parser.input, changes: [String] = []
+        if let number = Int(edition), number > 0, parser.valueRanges["edition"] == nil {
+            let formatter = NumberFormatter()
+            formatter.locale = Locale(identifier: "en_US"); formatter.numberStyle = .ordinal
+            let ordinal = formatter.string(from: NSNumber(value: number)) ?? String(number)
+            let comma = chars[..<parser.close].last(where: { !$0.isWhitespace }) == "," ? "" : ","
+            chars.insert(contentsOf: comma + " edition={" + ordinal + "}", at: parser.close)
+            changes.append("Edition " + ordinal + " from the publisher’s Crossref deposit")
+        }
+        if let range = parser.valueRanges["month"] {
+            let token = String(chars[range]).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let names = ["january","february","march","april","may","june","july","august","september","october","november","december"]
+            if token.count > 3, names.contains(token) {
+                chars.replaceSubrange(range, with: token.prefix(3))
+                changes.append("Standard BibTeX month macro " + String(token.prefix(3)))
+            }
+        }
+        let result = String(chars)
+        guard try self.key(in: result) == key else { throw LibraryError.message("The provider citation could not be verified.") }
+        return (result, changes)
+    }
+
     static func entry(for item: Material) throws -> (key: String, source: String) {
         let m = item.metadata
         func confirmed(_ field: Field) -> String {
@@ -69,7 +105,8 @@ enum BibTeX {
             if (try? entry(for: item)) == nil { return "Incomplete citation · check entry and key" }
             switch m.origins["bibtex"] {
             case .inspireCatalog, .crossrefCatalog, .dataCite, .arxivCatalog, .doiResolver:
-                return "Authoritative provider entry · " + (m.origins["bibtex"]?.rawValue ?? "")
+                let label = m.providerEvidence?["Citation formatting"] == nil ? "Authoritative provider entry" : "Provider entry with reviewed formatting"
+                return label + " · " + (m.origins["bibtex"]?.rawValue ?? "")
             case .generated:
                 let required: [Field]
                 switch m.kind {
@@ -86,9 +123,9 @@ enum BibTeX {
             default: return "Saved BibTeX entry"
             }
         }
-        if m.kind == .analysis { return "Not applicable · citation optional for analysis notes" }
+        if m.workflow == .analysis { return "Not applicable · citation optional for analysis notes" }
         if PublicIdentifier(m) != nil { return "Ready to fetch from a public provider" }
-        return "Incomplete citation · confirm public lookup details or generate from confirmed fields"
+        return "Incomplete citation · search by public title and authors or generate from confirmed fields"
     }
 
     private static func texValue(_ value: String) throws -> String {
@@ -149,6 +186,9 @@ enum BibTeX {
         let input: [Character]
         var i = 0
         var unescapedField: String?
+        var valueRanges: [String: Range<Int>] = [:]
+        var close = 0
+        var keyRange = 0..<0
         init(_ string: String) { input = Array(string) }
         var current: Character? { i < input.count ? input[i] : nil }
         var invalid: LibraryError { .message("Invalid BibTeX near character \(i + 1). Check the entry type, key, field values and delimiters.") }
@@ -178,8 +218,10 @@ enum BibTeX {
             let end: Character
             if take("{") { end = "}" } else if take("(") { end = ")" } else { throw invalid }
             space()
+            let keyStart = i
             let key = token { !$0.isWhitespace && !",{}()#\"%=\\@".contains($0) }
             space()
+            keyRange = keyStart..<(keyStart + key.count)
             guard !key.isEmpty, take(",") else { throw invalid }
             var fields = Set<String>()
             space()
@@ -190,6 +232,7 @@ enum BibTeX {
                 guard take("=") else { throw invalid }
                 let start = i
                 repeat { space(); try value(); space() } while take("#")
+                valueRanges[name] = start..<i
                 if ["title", "booktitle", "author", "publisher", "journal"].contains(name), unescapedField == nil {
                     var math = false, escape = false
                     for c in input[start..<i] {
@@ -202,6 +245,7 @@ enum BibTeX {
                 if !take(",") { break }
                 space()
             }
+            close = i
             guard !fields.isEmpty, take(end) else { throw invalid }
             space()
             guard current == nil else { throw invalid }

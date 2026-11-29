@@ -67,7 +67,7 @@ extension Workspace {
         return folder
     }
     func openNote(_ item: Material) {
-        if item.location != nil, item.metadata[.vault].hasPrefix("/"), store != nil {
+        if connection == nil, item.location != nil, item.metadata[.vault].hasPrefix("/"), store != nil {
             performIndexWork { store in
                 let url = try await store.locateNote(item)
                 guard try NSWorkspace.shared.open(VaultNotes.uri(for:url)) else { throw LibraryError.message("macOS could not open the Obsidian URI.") }

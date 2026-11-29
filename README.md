@@ -2,25 +2,20 @@
 
 ResearchLibrary is a standalone macOS catalog for research PDFs and references. Index Finder PDFs in place or retain managed copies. Each indexed document has a stable identity and can link to an editable Obsidian note.
 
-## Launch v0.4.1
+## Launch v0.4.2
 
-Open **build/ResearchLibrary-0.4.1/ResearchLibrary.app**, or unzip **build/ResearchLibrary-0.4.1-macOS.zip** and open the app. For a disposable first run, use the command below from this checkout.
+Open the app in **build/ResearchLibrary-0.4.2** or unzip **build/ResearchLibrary-0.4.2-macOS.zip**. The sidebar shows the active library path. The app remembers a working library selected with **File → Choose Library Folder** or restored with **File → Back Up or Restore Library**.
 
-~~~sh
-open -n build/ResearchLibrary-0.4.1/ResearchLibrary.app --args --temporary-library
-~~~
+## Working with an existing library
 
-For durable storage, choose **File → Choose Library Folder**. A suitable local destination is **~/Library/Application Support/ResearchLibrary/Library**. Create an empty folder there using the picker. On this Mac, Documents is synchronized through iCloud. The previously selected ~/Documents/LHCb/ResearchLibrary remains available through the picker.
+1. Use **File → Back Up or Restore Library → Back Up Now** to save a verified catalog and its managed PDFs. Choose a listed backup and **Restore as New Working Library** to open a durable copy. Finder originals and vault notes belong to their respective folders.
+2. The sidebar groups records into **Analysis notes** and **Reference materials**. **Edit → Reference → Workflow** changes the group. The secondary material type remains editable. Analysis notes can have a title, PDF, summary and note with all citation fields empty.
+3. To fix a title, use **Metadata → Repair Selected Records → Re-extract Metadata** and inspect the proposed fields. In the PDF reader, select text and choose **Use as Title → Use Selected Text as Title**. For a scan, choose **Recognize Title Region**, drag over one page, check the text, then choose **Use as Title**.
+4. Choose **Find Reference Online** and enter a public identifier, publication URL or title and authors. Compare years, editions and ISBNs, select a match, then choose **Apply Selected**. For a group of public records, select the rows and use **References → Allow Online Lookup for Selection**. **Citation → Generate BibTeX** creates a local entry from confirmed fields. The Citation view also supports copying, editing and export.
+5. Choose **Connect Obsidian** in the toolbar. Select the existing vault, Finder PDF root, note destination relative to the vault, and template. Check the resolved filename, choose **Test Connection**, then **Save Connection**. Use **Note → Create Note**, **Link Existing Note**, **Open Linked Note** or **Reveal Note in Finder**. **File → Rescan Library** verifies attachments, corresponding Finder files and note identities.
+6. **Overview** previews Abstract and My summary. **Edit Overview** offers **Edit** and **Preview** for each field. Enter Markdown and TeX directly. **File → Export Library Review** writes a private record-by-record JSON report.
 
-Quit other copies before upgrading a library. Make a complete copy of its folder for backup. Opening v1, v2 or v3 asks for confirmation. **Back Up and Upgrade** creates a verified, versioned SQLite snapshot in Backups before migration to v4. This snapshot contains catalog data. The PDFs directory contains the attachments. See the [migration and recovery notes](docs/ARCHITECTURE.md).
-
-## Repair an existing library
-
-1. Quit all copies of ResearchLibrary and copy the entire existing catalog folder, including its PDFs, to a durable local folder. Keep that backup. Open the working catalog in v0.4.1 through **File → Choose Library Folder**. A temporary validation folder can disappear during macOS cleanup. **Library Health → Test Obsidian Connection** shows the active database and bundle paths.
-2. Open **All Materials**, select the records and use **References → Repair Selected Records → Re-extract Metadata**. Review the saved and proposed values. Expand **Title candidates** to see page and source. Click **Apply Selected Changes**. An interrupted preview can be repeated. A stale record cancels the whole apply transaction. **Re-extract Title** and **Reclassify Material Type** limit the preview to those fields. Use **Edit → Reference → Title candidates** to choose another candidate.
-3. For a public record choose **Metadata → Fetch Metadata** or **Citation → Fetch BibTeX**. Inspect the exact identifier or title and author before clicking **Look Up Identifier**. Review conflicts individually. For a selection use **Repair Selected Records → Fetch Missing BibTeX** and confirm the displayed public lookup values. When offline, use **Generate BibTeX**. **Edit**, **Copy**, and **Export BibTeX** are available from Citation or References. Internal analysis notes can keep citation fields empty.
-4. Managed PDFs can link directly to Obsidian. Choose **Select Obsidian Vault** and select the folder containing `.obsidian`. Use **Note → Link Existing Note** to adopt a note or **Create Note from Template** for a new one. Linking adds an identity and a return URI to the existing YAML. The health test checks note paths, permissions and both URL handlers. **Use This App for Return Links** asks macOS to route that scheme to the running bundle.
-5. For the CharmlessBdecay pilot, retain the existing Finder folder and leave automatic creation off. Review the case-level results and recovery locations in the [v0.4.1 report](docs/V0.4.1-REPORT.md). Production vault migration requires separate approval.
+The pilot results, recovery limits and verification details are in the [v0.4.2 report](docs/V0.4.2-REPORT.md).
 
 ## Finder and Obsidian
 
@@ -46,7 +41,7 @@ The [Stage A plan](docs/V0.4-PLAN.md) records the pilot inventory, private backu
 - Right-click one active reference to reveal its managed PDF in Finder, open it in the default app, copy BibTeX or copy a saved website link.
 - Use the sidebar, search (⌘F), sort control and filter menu. The filter menu combines material type, reading status, collection and tag. The editor supports the built-in material types and a custom name.
 - Read in the PDF inspector and resume at the saved page. Drag the split dividers to adjust the columns. Use Metadata to read complete values and inspect field sources.
-- Public lookups use INSPIRE first. Confirmed record IDs, version-normalized arXiv IDs, DOIs, report numbers and title plus author are supported. Exact matches can supply a provider citation independently of local title or authors.
+- Search Crossref by title and authors or ISBN to compare editions. Exact HEP identifiers also support INSPIRE. Selecting a match retrieves its metadata and available provider BibTeX. The preview shows the source and any conflicting author names before you apply it.
 - The existing References export and Obsidian actions remain available. Choose a vault explicitly before linking or creating Markdown. Templates apply only to newly created notes.
 
 ## Build and test
@@ -58,6 +53,6 @@ xcodebuild -scheme ResearchLibrary -configuration Release -derivedDataPath .buil
 xcodebuild test -scheme ResearchLibrary -destination 'platform=macOS' -derivedDataPath .build -parallel-testing-enabled NO
 ~~~
 
-The normal suite uses synthetic temporary libraries. The public-PDF and live-provider tests are opt-in. Native UI tests require a logged-in desktop with automation access. See the [v0.4.1 verification report](docs/V0.4.1-REPORT.md) for the benchmark, screenshots, installed-Obsidian regression, and existing-library repair procedure. The [v0.3 report](docs/V0.3-REPORT.md) also records the earlier public fixtures and measurements.
+The normal suite uses synthetic temporary libraries. The public-PDF and live-provider tests are opt-in. Native UI tests require a logged-in desktop with automation access. The [v0.4.2 verification report](docs/V0.4.2-REPORT.md) records the current release. The [v0.4.1 report](docs/V0.4.1-REPORT.md) describes the earlier benchmark and repair corpus. The [v0.3 report](docs/V0.3-REPORT.md) also records the earlier public fixtures and measurements.
 
 [Requirements](docs/REQUIREMENTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [v0.2 report](docs/V0.2-REPORT.md) · [v0.1 report](docs/V0.1-REPORT.md)

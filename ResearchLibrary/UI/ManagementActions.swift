@@ -53,10 +53,7 @@ struct ManagementActions: View {
                         Button("Switch to Indexed Original…") { model.relinkPDF(item) }
                     }
                     if !item.metadata[.notePath].isEmpty { Button("Open Associated Note") { model.openNote(item) } }
-                    if !PublicIdentifier.options(item.metadata, includePending: true).isEmpty {
-                        Button("Fetch Metadata…") { model.bibOnly = false; model.lookupItem = item }
-                    }
-                    Button("Fetch BibTeX…") { model.bibOnly = true; model.lookupItem = item }.disabled(PublicIdentifier.options(item.metadata, includePending: true).isEmpty)
+                    Button("Find Reference Online…") { model.bibOnly = false; model.lookupItem = item }
                     Button("Generate BibTeX…") { model.repair = RepairRequest(items: [item], mode: .generate) }.disabled(!item.metadata[.bibtex].isEmpty)
                     Button("Edit BibTeX…") { model.edit(item, section: "Citation") }
                     Button("Copy BibTeX") { model.copyBib(item) }
@@ -68,6 +65,8 @@ struct ManagementActions: View {
                     }
                     Divider()
                 }
+                Button("Allow Online Lookup for Selection…") { model.lookupGrant = items }
+                Button("Revoke Online Lookup for Selection") { model.setLookupPermission(items, false) }
                 if case .collection(let name) = model.scope {
                     Button("Remove from This Collection") { model.manage(items, .removeFromCollection(name)) }
                 }

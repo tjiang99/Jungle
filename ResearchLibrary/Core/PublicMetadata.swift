@@ -5,6 +5,24 @@ struct CatalogProposal {
     var metadata: Metadata
     var bibliographyWarning: String?
     var bibliographyOrigin: Origin?
+    var evidence: [String: String] = [:]
+    var discrepancy: String?
+    var citationNote: String?
+
+    func keepingSavedKey(_ original: Metadata) -> Self {
+        let key = original[.citationKey]
+        guard !key.isEmpty, key != metadata[.citationKey], original[.bibtex].isEmpty, !metadata[.bibtex].isEmpty else { return self }
+        var copy = self
+        do {
+            copy.metadata[.bibtex] = try BibTeX.preservingKey(key,in:metadata[.bibtex])
+            copy.metadata[.citationKey] = key
+            copy.evidence["Citation key decision"] = "Retained the existing local citation key " + key
+        } catch {
+            copy.metadata[.bibtex] = ""; copy.metadata[.citationKey] = ""
+            copy.bibliographyWarning = "Review the saved citation key in Edit BibTeX before importing a provider entry."
+        }
+        return copy
+    }
 
     // The key and the supplied BibTeX are selected together.
     func keys(for original: Metadata) -> [String] {
@@ -24,9 +42,21 @@ struct CatalogProposal {
     }
     func apply(_ selected: Set<String>, to original: Metadata) -> Metadata {
         var result = original
+        if !selected.isEmpty {
+            result.providerEvidence = (original.providerEvidence ?? [:]).merging(evidence) { _, new in new }
+            if let discrepancy { result.providerEvidence?["Contributor decision"] = discrepancy }
+            if !metadata[.title].isEmpty {
+                result[.sourceTitle] = metadata[.title]
+                result.origins["sourceTitle"] = origin
+            }
+            for key in ["title","authors","type"] where !value(key, in: metadata).isEmpty && value(key, in: original) == value(key, in: metadata) && result.pendingFields?.contains(key) == true {
+                result.pendingFields?.remove(key)
+                result.origins[key] = origin
+            }
+        }
         for key in selected.intersection(keys(for: original)) {
             if key == "authors" { result.authors = metadata.authors } else { result.fields[key] = metadata.fields[key] }
-            result.origins[key] = key == "bibtex" ? bibliographyOrigin ?? origin : origin
+            result.origins[key] = key == "bibtex" ? bibliographyOrigin ?? origin : metadata.origins[key] ?? origin
             result.pendingFields?.remove(key)
             if key == "type", let type = MaterialType(rawValue: result[.type]),
                original[.category].isEmpty || (original.pendingFields?.contains("category") == true && original.origins["category"] != .manual) {
@@ -36,7 +66,7 @@ struct CatalogProposal {
             }
             if key == "bibtex" {
                 result[.citationKey] = metadata[.citationKey]
-                result.origins["citationKey"] = bibliographyOrigin ?? origin
+                if original[.citationKey] != metadata[.citationKey] { result.origins["citationKey"] = bibliographyOrigin ?? origin }
                 result.pendingFields?.remove("citationKey")
             }
         }
@@ -72,7 +102,7 @@ struct PublicCatalog {
     }
 
     private let malformed = CatalogFailure.invalid
-    private func get(_ url: URL, accept: String? = nil) async throws -> Data {
+    func get(_ url: URL, accept: String? = nil) async throws -> Data {
         if let cache { try await cache.wait(for: url.host ?? "") }
         try Task.checkCancellation()
         var request = URLRequest(url: url)
@@ -110,6 +140,7 @@ struct PublicCatalog {
                 raw = try await get(base.appendingPathComponent(route).appendingPathComponent(id.value))
             }
             var proposal = try inspire(raw, id: id)
+            proposal.evidence["INSPIRE JSON"] = String(decoding: raw, as: UTF8.self)
             guard !proposal.metadata[.inspire].isEmpty else { throw malformed }
             let bib = base.appendingPathComponent("literature/" + proposal.metadata[.inspire])
                 .appending(queryItems: [.init(name: "format", value: "bibtex")])
@@ -127,10 +158,11 @@ struct PublicCatalog {
         return result
     }
 
-    private func bibliography(_ url: URL, accept: String? = nil, origin: Origin, into proposal: inout CatalogProposal) async throws {
+    func bibliography(_ url: URL, accept: String? = nil, origin: Origin, into proposal: inout CatalogProposal) async throws {
         do {
             let data = try await get(url, accept: accept)
             guard let source = String(data: data, encoding: .utf8) else { throw malformed }
+            proposal.evidence[origin.rawValue + " BibTeX"] = source
             proposal.metadata[.citationKey] = try BibTeX.key(in: source)
             proposal.metadata[.bibtex] = source
             proposal.bibliographyOrigin = origin
@@ -141,7 +173,7 @@ struct PublicCatalog {
         }
     }
 
-    private func doiBib(_ doi: String, into proposal: inout CatalogProposal) async throws {
+    func doiBib(_ doi: String, into proposal: inout CatalogProposal) async throws {
         try await bibliography(URL(string: "https://doi.org")!.appendingPathComponent(doi),
                                accept: "application/x-bibtex", origin: .doiResolver, into: &proposal)
     }
@@ -155,7 +187,8 @@ struct PublicCatalog {
         } catch CatalogFailure.missing {
             let url = URL(string: "https://api.datacite.org/dois")!.appendingPathComponent(id.value)
             do {
-                let record = try object(try await get(url), key: "data")
+                let raw = try await get(url)
+                let record = try object(raw, key: "data")
                 guard let a = record["attributes"] as? Object, (a["doi"] as? String)?.lowercased() == id.value else { throw malformed }
                 var m = Metadata()
                 m[.doi] = id.value
@@ -163,7 +196,7 @@ struct PublicCatalog {
                 m.authors = values(a, "creators", "name")
                 m[.publisher] = a["publisher"] as? String ?? ""
                 if let year = a["publicationYear"] as? Int { m[.year] = String(year) }
-                var p = CatalogProposal(origin: .dataCite, metadata: m)
+                var p = CatalogProposal(origin: .dataCite, metadata: m, evidence:["DataCite JSON":String(decoding:raw,as:UTF8.self)])
                 try await doiBib(id.value, into: &p)
                 return p
             } catch CatalogFailure.missing {
@@ -174,6 +207,7 @@ struct PublicCatalog {
                 guard let source = String(data: data, encoding: .utf8) else { throw malformed }
                 p.metadata[.citationKey] = try BibTeX.key(in: source)
                 p.metadata[.bibtex] = source
+                p.evidence["DOI content negotiation BibTeX"] = source
                 return p
             }
         }
@@ -198,7 +232,7 @@ struct PublicCatalog {
         m[.doi] = try values("*[local-name()='doi']").first ?? ""
         m[.publicationReference] = try values("*[local-name()='journal_ref']").first ?? ""
         if !m[.publicationReference].isEmpty { m[.type] = MaterialType.journal.rawValue; m[.publicationStatus] = "Published" }
-        var p = CatalogProposal(origin: .arxivCatalog, metadata: m)
+        var p = CatalogProposal(origin: .arxivCatalog, metadata: m,evidence:["arXiv XML":String(decoding:data,as:UTF8.self)])
         try await bibliography(URL(string: "https://arxiv.org/bibtex")!.appendingPathComponent(id.value), origin: .arxivCatalog, into: &p)
         if p.metadata[.bibtex].isEmpty, let doi = m.identifier(.doi) { try await doiBib(doi, into: &p) }
         return p
@@ -260,7 +294,7 @@ struct PublicCatalog {
         return CatalogProposal(origin: .inspireCatalog, metadata: m)
     }
 
-    private func crossref(_ data: Data, id: PublicIdentifier) throws -> CatalogProposal {
+    func crossref(_ data: Data, id: PublicIdentifier) throws -> CatalogProposal {
         let record = try object(data, key: "message")
         guard let doi = record["DOI"] as? String, doi.lowercased() == id.value else { throw malformed }
         var m = Metadata()
@@ -274,10 +308,20 @@ struct PublicCatalog {
         }
         if let date = record["published"] as? Object, let parts = (date["date-parts"] as? [[Int]])?.first,
            let year = parts.first { m[.year] = String(year) }
+        m[.publisher] = record["publisher"] as? String ?? ""
+        m[.edition] = record["edition-number"] as? String ?? ""
+        m[.isbn] = (record["ISBN"] as? [String] ?? []).joined(separator: ", ")
+        switch record["type"] as? String {
+        case "book", "edited-book", "reference-book", "monograph": m[.type] = MaterialType.book.rawValue
+        case "book-chapter", "reference-entry": m[.type] = MaterialType.chapter.rawValue
+        case "dissertation": m[.type] = MaterialType.thesis.rawValue
+        case "proceedings-article": m[.type] = MaterialType.proceedings.rawValue
+        default: break
+        }
         m[.volume] = record["volume"] as? String ?? ""
         if record["type"] as? String == "journal-article" { m[.type] = MaterialType.journal.rawValue; m[.publicationStatus] = "Published" }
         m[.website] = "https://doi.org/" + doi
         m[.pages] = record["page"] as? String ?? ""
-        return CatalogProposal(origin: .crossrefCatalog, metadata: m)
+        return CatalogProposal(origin: .crossrefCatalog, metadata: m, evidence: ["Crossref JSON":String(decoding: data, as: UTF8.self)])
     }
 }

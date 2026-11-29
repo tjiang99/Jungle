@@ -28,13 +28,22 @@ struct TitleEvidence {
     var winner: TitleCandidate? { candidates.first.flatMap { $0.score >= 49 ? $0 : nil } }
 
     static let reportPattern = #"[A-Z][A-Z0-9]{1,11}(?:[- /][A-Z]{1,9})*[- /](?:[0-9]{2,5}[-/])*[0-9]{2,7}"#
+    static let month = #"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"#
+    static func headerDate(_ text: String) -> String? {
+        let value = text.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pattern = #"(?i)^(?:(?:date|revised)\s*:\s*)?((?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\s+"# + month + #"\.?[, ]+\s*(?:19|20)\d{2}|"# + month + #"\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+(?:19|20)\d{2}|(?:19|20)\d{2}[-/]\d{1,2}[-/]\d{1,2})[.]?$"#
+        return PDFExtraction.uniqueCapture(pattern, in: [value])?.replacingOccurrences(of: #"(?i)(\d)(?:st|nd|rd|th)\b"#, with: "$1", options: .regularExpression)
+    }
+    static func internalID(_ line: String) -> String? {
+        PDFExtraction.uniqueCapture(#"^\s*(LHCb(?:[- ](?:ANA|INT))?[- ](?:19|20)\d{2}[-–]\d{2,5})\s*$"#, in: [line]).map { "LHCb" + $0.dropFirst(4) }
+    }
     static func rejected(_ value: String) -> Bool {
         let s = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (3...380).contains(s.count), s.filter(\.isLetter).count >= 3,
               !s.contains("�"), !s.unicodeScalars.contains(where: { $0.properties.generalCategory == .privateUse }) else { return true }
         let folded = s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
         if matches(folded, #"(?i)^(?:universit(?:y|e|a|at)\b|ecole (?:doctorale|superieure)|doctoral school|docteur\b|doctorat\b|th[èe]se$|present[ée]e? (?:par|pour)|pour obtenir|specialit[ée]\b|institut(?:e)? (?:de|des|of)\b|facult[ée] (?:de|des)\b|soutenue?\b)"#) { return true }
-        if FrontPageMetadata.isHeader(s) || matches(s, #"^(?:"# + reportPattern + #")$"#) { return true }
+        if headerDate(s) != nil || internalID(s) != nil || FrontPageMetadata.isHeader(s) || matches(s, #"^(?:"# + reportPattern + #")$"#) { return true }
         return matches(s, #"(?i)^(?:untitled(?: document)?|title(?: of (?:the )?(?:paper|document))?|document(?: title)?|untitled presentation|slides|microsoft (?:word|powerpoint).{0,20}|contents|table of contents|front matter|copyright.*|(?:first|second|third|fourth|\d+(?:st|nd|rd|th)) edition|(?:19|20)\d{2}|[a-z]+ \d{4}|[a-z]+ \d+, \d{4})$|(?:\.(?:dvi|tex|pdf|docx?|pptx?|ps)$)|^(?:template\b|.*\b(?:paper|thesis|article|manuscript) template\b|10\.\d{4,9}/|[a-z.-]+/\d{7}|\d{4}\.\d{4,5}|ISBN\b|accepted by\b|submitted (?:to|for|in)\b|a (?:doctoral |master.s )?(?:thesis|dissertation) (?:submitted|presented)|in partial fulfi[l]+ment|(?:doctor|master|bachelor) of\b|research (?:note|report)$|(?:abstract|summary|keywords|figure|table|chapter \d+|introduction|edition)\s*[:.]|(?:prepared|written|edited|presented) by\b)|\b(?:university press|universit[yéà] (?:of|press)|department of|faculty of|institute of|laboratory for|organisation for nuclear research|accelerator cent(?:er|re)|collaboration:\s|degree of|all rights reserved)\b"#)
     }
 
@@ -227,6 +236,9 @@ struct TitleEvidence {
             let ratio = line.size / median
             var score = 48 + min(24, Int((ratio - 1) * 32)) + (line.bold ? 11 : 0)
             score += max(-14, 8 - plausible * 5)
+            // Dated internal covers place the identifier and date above the main title block.
+            if page == 1, lines.prefix(i).suffix(6).contains(where: { internalID($0.text) != nil }),
+               line.size >= median, s.split(whereSeparator: \.isWhitespace).count >= 3 { score += 9 }
             if page > 1 { score -= longForm ? 1 : 21 }
             if s.count > 165 || s.hasSuffix(",") { score -= 20 }
             if abs(line.box.midX - bounds.midX) < bounds.width * 0.13 { score += 5 }

@@ -23,12 +23,15 @@ actor LibraryStore {
     private(set) var cleanupWarning: String?
     private static let columns = "id, metadata_json, reading, imported, modified, revision, verified, pdf_path, sha256, original_name"
 
-    init(root selected: URL, allowUpgrade: Bool = true) throws {
+    init(root selected: URL, allowUpgrade: Bool = true, allowCreate: Bool = true, expectedID: String? = nil) throws {
         let files = FileManager.default
         root = selected.resolvingSymlinksInPath().standardizedFileURL
         let database = root.appendingPathComponent("library.sqlite")
         let children = try files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
         let create = !children.contains { $0.lastPathComponent == "library.sqlite" }
+        if create && (!allowCreate || expectedID != nil) {
+            throw LibraryError.message("This catalog is unavailable. Reconnect it or use Restore from Backup.")
+        }
         if create && children.contains(where: { $0.lastPathComponent != ".DS_Store" }) {
             throw LibraryError.message("Choose an empty folder for a new library, or one containing an existing ResearchLibrary database.")
         }
@@ -39,6 +42,11 @@ actor LibraryStore {
             }
         }
         db = try SQLite(at: database, create: create)
+        if let expectedID {
+            guard try db.rows("SELECT value FROM catalog_settings WHERE key='catalog_id'", map: { $0.text(0) }) == [expectedID] else {
+                throw LibraryError.message("This folder contains a different library. Open its correct location or restore a backup.")
+            }
+        }
         try db.migrate(create: create, allowUpgrade: allowUpgrade)
         for name in ["PDFs", "Exports", "Backups"] {
             try files.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)

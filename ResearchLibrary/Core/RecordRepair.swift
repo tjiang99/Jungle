@@ -52,6 +52,7 @@ struct RepairProposal: Identifiable {
             m.origins[k] = proposed.origins[k]
             m.pendingFields?.remove(k)
             if k == "bibtex" {
+                if let evidence = proposed.providerEvidence { m.providerEvidence = (m.providerEvidence ?? [:]).merging(evidence) { _, new in new } }
                 m[.citationKey] = proposed[.citationKey]
                 m.origins["citationKey"] = proposed.origins["bibtex"]
                 m.pendingFields?.remove("citationKey")

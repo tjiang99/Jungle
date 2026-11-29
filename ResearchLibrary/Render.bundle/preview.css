@@ -1,0 +1,6 @@
+:root { color-scheme: light dark; font: 15px/1.55 -apple-system, sans-serif; }
+body { margin: 8px 12px; color: CanvasText; background: Canvas; overflow-wrap: anywhere; }
+main > :first-child { margin-top: 0; } p { margin: .5em 0 1em; }
+.katex-display, pre { overflow-x: auto; overflow-y: hidden; padding: .35em 0; }
+pre { background: rgba(128,128,128,.12); padding: .5em; } .math-error { color: #99521d; white-space: pre-wrap; }
+@media (prefers-color-scheme:dark) { .math-error { color: #ffb87d; } }

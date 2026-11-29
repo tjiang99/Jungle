@@ -6,10 +6,12 @@ enum Field: String, CaseIterable, Identifiable {
     case bookTitle, reportNumber, pdfVersion, publicationStatus
     case contributorText
     case category, noteID, revisionLabel, documentDate
+    case sourceTitle
     case citationKey, bibtex, abstract, summary, notePath, vault
     var id: Self { self }
     var label: String {
         switch self {
+        case .sourceTitle: return "Source bibliographic title"
         case .bookTitle: return "Containing book or proceedings"
         case .reportNumber: return "Report number"
         case .pdfVersion: return "PDF version"
@@ -68,7 +70,18 @@ enum Origin: String, Codable {
     case manual = "User entered"
 }
 
+enum Workflow: String, Codable, CaseIterable {
+    case analysis = "Analysis notes", reference = "Reference materials"
+}
+
 struct Metadata: Codable, Equatable {
+    var workflowOverride: Workflow?
+    var publicLookupAllowed: Bool?
+    var providerEvidence: [String: String]?
+    var workflow: Workflow {
+        workflowOverride ?? (category == .analysis || kind == .analysis || !self[.noteID].isEmpty ||
+            TitleEvidence.internalID(self[.reportNumber]) != nil ? .analysis : .reference)
+    }
     var acknowledgedMissing: Set<String>?
     var titleCandidates: [TitleCandidate]?
     var pendingFields: Set<String>?
@@ -123,13 +136,13 @@ struct Material: Identifiable, Equatable {
     var reviewReasons: [String] {
         let m = metadata
         var checks: [(String, String, Bool)] = [("title", "Title", usesFilename), ("type", "Material type", m.kind == .unclassified)]
-        if m.kind == .analysis {
-            checks.append(("noteID", "Analysis note ID", m[.noteID].isEmpty))
+        if m.workflow == .analysis {
+            checks = [("title", "Title", usesFilename)]
         } else if [.journal, .preprint, .thesis, .book, .chapter, .lecture, .proceedings].contains(m.kind) {
             checks.append((m.authors.isEmpty && !m[.collaboration].isEmpty ? "collaboration" : "authors",
                            "Authors or collaboration", m.authors.isEmpty && m[.collaboration].isEmpty))
         }
-        if [.journal, .book, .thesis, .chapter, .proceedings].contains(m.kind) { checks.append(("year", "Year", m[.year].isEmpty)) }
+        if m.workflow == .reference && [.journal, .book, .thesis, .chapter, .proceedings].contains(m.kind) { checks.append(("year", "Year", m[.year].isEmpty)) }
         return checks.compactMap { key, label, missing in
             if missing { return m.acknowledgedMissing?.contains(key) == true ? nil : label + " missing or unresolved" }
             return m.pendingFields?.contains(key) == true ? label + " awaiting confirmation" : nil
@@ -168,10 +181,14 @@ protocol SummaryProvider {
 // the more precise v0.4.1 provenance alongside it so a repaired catalog can reopen in v0.4.
 extension Metadata {
     private enum Keys: String, CodingKey {
+        case workflowOverride, publicLookupAllowed, providerEvidence
         case fields, authors, collections, tags, origins, preciseOrigins, titleCandidates, pendingFields, acknowledgedMissing
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
+        workflowOverride = try c.decodeIfPresent(Workflow.self, forKey: .workflowOverride)
+        publicLookupAllowed = try c.decodeIfPresent(Bool.self, forKey: .publicLookupAllowed)
+        providerEvidence = try c.decodeIfPresent([String: String].self, forKey: .providerEvidence)
         fields = try c.decode([String: String].self, forKey: .fields)
         authors = try c.decode([String].self, forKey: .authors)
         collections = try c.decode([String].self, forKey: .collections)
@@ -185,6 +202,9 @@ extension Metadata {
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
+        try c.encodeIfPresent(workflowOverride, forKey: .workflowOverride)
+        try c.encodeIfPresent(publicLookupAllowed, forKey: .publicLookupAllowed)
+        try c.encodeIfPresent(providerEvidence, forKey: .providerEvidence)
         try c.encode(fields, forKey: .fields)
         try c.encode(authors, forKey: .authors)
         try c.encode(collections, forKey: .collections)

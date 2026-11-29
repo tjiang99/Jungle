@@ -21,6 +21,10 @@ struct ResearchLibraryApp: App {
                 Divider()
                 Button("Register Research Directory…") { workspace.registerDirectory() }.disabled(unavailable)
                 Button("Rescan Research Directories") { workspace.scanDirectories() }.disabled(unavailable || workspace.roots.isEmpty)
+                Button("Rescan Library") { workspace.rescanLibrary() }.disabled(unavailable)
+                Button("Back Up or Restore Library…") { workspace.showRecovery = true }
+                Button("Export Library Review…") { workspace.exportReview() }.disabled(unavailable)
+                Button("Connect Obsidian…") { workspace.showConnection = true }.disabled(unavailable)
                 Button("Library Health…") { workspace.showHealth = true }.disabled(unavailable)
                 Button("Last Import Results…") { workspace.batch = workspace.lastBatch }
                     .disabled(unavailable || workspace.lastBatch == nil)

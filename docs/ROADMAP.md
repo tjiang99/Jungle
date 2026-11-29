@@ -8,3 +8,7 @@
 | 0.4 | Indexed Finder directories, explicit copy destinations, stable identities, conflict review, mirrored note templates and Library Health. Production pilot awaits manifest approval. |
 | 0.4.1 | Correct title extraction, public BibTeX, existing-record repair and plugin-independent note navigation. Manual pilot acceptance and production migration approval remain separate. |
 | Later | Additional layout and extraction coverage from public examples, compatibility testing on additional macOS releases, and refinement informed by local pilot results. Continuous monitoring and AI-generated summaries remain deferred. |
+
+## v0.4.2
+
+Delivered the two primary workflows, guarded reopening, verified backup and restore, title-region correction, public edition comparison, real-vault setup, local Markdown/math preview and per-record library review. The verification report records the limits of historical recovery. Further classification and citation decisions for unconfirmed pilot materials remain with the researcher.
