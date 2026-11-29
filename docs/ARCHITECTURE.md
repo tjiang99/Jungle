@@ -2,9 +2,13 @@
 
 SwiftUI owns the catalog, inspector and review state. AppKit supplies the file panels. PDFKit, CryptoKit and the system SQLite library support offline extraction, hashing and persistence. The app has no third-party runtime dependencies.
 
-## Schema v2
+## Schema history
 
 The application ID is 0x524C4942. A BEGIN IMMEDIATE transaction checks the file identity and user_version before opening the catalog. A v1 database receives two nullable lookup columns, doi_key and arxiv_key, and their non-unique indexes. The migration decodes each old metadata document to populate the indexes and sets user_version to 2 last. A failure rolls back the entire migration. Existing JSON, record IDs, revisions, timestamps, review flags and PDF paths are preserved. Unknown or newer schemas produce an error.
+
+The app asks for explicit upgrade consent when opening an older library, including a remembered library on launch. The refusal path checks the schema under the same writer lock and leaves the old version intact. Schema v3 adds a soft-deletion flag and a durable pending_pdf_removal table. Existing metadata JSON stays byte-identical. A SQLite online backup uses an independent reader while the migrating connection holds a writer reservation. The destination passes integrity_check and preserves the original user_version before its temporary filename is replaced. DDL and version changes share one transaction. On rollback, the prior catalog and completed backup remain usable. For recovery, quit all instances, copy the whole library to a separate local folder, and restore a snapshot as library.sqlite in that copy with compatible managed PDFs. Use a fresh copy without stale WAL, SHM or journal sidecars.
+
+Catalog actions compare revision and deletion state for each selected record. An outdated selection rolls back the whole operation. Soft-deleted records preserve their PDF, review state, identifiers and memberships. Purge queues the hash and removes the record within one transaction. A second writer transaction verifies that no row references the path or hash, checks that the target is a regular file with the expected bytes and unlinks it. Clearing the cleanup entry happens last. Startup retries, including the case where unlink succeeded before the process quit. A replacement file or permissions error surfaces in the UI and leaves the cleanup entry for retry. The import source path is never used for deletion. Database snapshots can contain older catalog metadata until the owner removes the backup.
 
 The existing JSON representation supports category, note ID, revision, document date, abstract/overview, editable summary, vault ID and relative note path. Fields can be absent. Legacy records derive their category from their existing subtype or bibliographic evidence. An explicit category overrides inference. New records can carry a set of pending field names. An absent set in an old reviewed record means its prior review stands. Origins and confirmation are independent. Changes to reading status or note links preserve outstanding reviews.
 
@@ -15,6 +19,8 @@ A store actor performs SQLite and file work outside the main actor. A draft open
 On opening the library, a writer transaction tries nonblocking locks on app-named staging files. Live reviews remain untouched. For an abandoned multiply linked file, recovery checks its hash, inode, device and database reference before removing an uncommitted managed link. It removes the abandoned staging name after reconciliation. A pre-existing published file can be adopted only if its hash matches. This design requires a local filesystem with working hard links, advisory locks and SQLite locking. Quit v0.1 before upgrading a library.
 
 ## Import and extraction
+
+A source fingerprint is checked before allocating a staging file. New content is hashed again while copying, and the captured bytes determine the final identity. The extra source read protects the saved snapshot if the source changes. Optional nested collection paths are built relative to each selected directory's parent. Importing duplicate bytes can add a membership to the existing reference. Sidebar nodes aggregate descendant memberships and count each record once.
 
 Single-file import presents review before commit. Multi-selection, folder selection and drops share the discovery and batch model. Discovery walks directories off the main actor and deduplicates overlapping input paths. The preview shows local paths. Processing retains one active PDF draft at a time. Committed batch records start in Needs review. Cancellation stops new work and preserves committed rows. A synchronous PDFKit operation must return before its cancellation check can run.
 
@@ -29,3 +35,12 @@ BibTeX retains supplied entries as text. The parser accepts a single ordinary en
 Vault selection is per library on this Mac. Preferences map vault identifiers to chosen directories. The record stores its vault identifier and relative Markdown path. Note creation expands a template once and uses exclusive creation. Opening emits a percent-encoded absolute-path URI so same-named vaults can be distinguished. If linking fails after explicit file creation, the app preserves the new note and offers linking as the recovery path. [Obsidian URI reference](https://help.obsidian.md/Extending+Obsidian/Obsidian+URI)
 
 Diagnostics serialize counts and processing time. Per-file paths, errors, titles and extracted prose belong to the local session UI and are excluded from the JSON report. Field counts use successes in the batch as their denominator. Last Import Results remains available during the same library session. Save Report creates a durable copy at the chosen location.
+
+
+## Classification and public records
+
+MaterialType maps legacy subtype spellings at read time. UI changes to a type update its category. A custom type stays in the metadata document. Collection membership, tags, reading state, publication date and arXiv version submission date are independent fields. Pending imported records can reopen the bounded opening-text preview from the managed PDF.
+
+PublicIdentifier rejects analysis notes and note IDs, requires an eligible type and confirmed identifier, normalizes its syntax and exposes only the identifier to the network layer. A user opens the preview and explicitly initiates a lookup. The ephemeral HTTPS session accepts same-host redirects. The provider must echo the exact bibliographic identifier. INSPIRE supplies metadata and BibTeX for arXiv and DOI routes. A missing DOI record can use the Crossref works and BibTeX transformation endpoints. An unmatched record, invalid response or transport failure leaves the saved record intact. Citation retrieval can fail independently of metadata.
+
+CatalogProposal compares fields before saving. Empty fields are preselected. Replacing a local value requires a checked row. The supplied citation and its key are applied together. The store checks the original record revision and saves provider provenance and confirmation. PDF metadata, user edits and provider results retain distinct origins. [INSPIRE REST API](https://github.com/inspirehep/rest-api-doc) · [Crossref content negotiation](https://www.crossref.org/documentation/retrieve-metadata/content-negotiation/)

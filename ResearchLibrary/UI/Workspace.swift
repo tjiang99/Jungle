@@ -3,23 +3,28 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum Scope: Hashable {
-    case all, unreviewed, category(Category), state(ReadingState), collection(String), tag(String)
+    case all, unreviewed, deleted, type(String), category(Category), state(ReadingState), collection(String), tag(String)
     var name: String {
         switch self {
+        case .deleted: return "Recently Deleted"
         case .all: return "All Materials"
         case .unreviewed: return "Needs review"
+        case .type(let name): return name
         case .category(let category): return category.rawValue
         case .state(let value): return value.rawValue
         case .collection(let value), .tag(let value): return value
         }
     }
     func includes(_ record: Material) -> Bool {
+        if record.deleted { return self == .deleted }
         switch self {
+        case .deleted: return false
         case .all: return true
         case .unreviewed: return !record.verified
+        case .type(let name): return record.metadata.typeName == name
         case .category(let category): return record.metadata.category == category
         case .state(let state): return record.reading == state
-        case .collection(let value): return record.metadata.collections.contains(value)
+        case .collection(let value): return record.metadata.collections.contains { $0 == value || $0.hasPrefix(value + "/") }
         case .tag(let value): return record.metadata.tags.contains(value)
         }
     }
@@ -34,30 +39,73 @@ struct EditorSession: Identifiable {
     var matches: [UUID] = []
     var record: Material?
     var draft: ImportDraft?
+    var savedEvidence: Extraction?
+    var evidence: Extraction? { draft?.extraction ?? savedEvidence }
     var metadata: Metadata { record?.metadata ?? draft?.extraction.metadata ?? Metadata() }
 }
 
 @MainActor
 final class Workspace: ObservableObject {
     @Published var store: LibraryStore?
-    @Published var records: [Material] = []
-    @Published var selectedID: UUID? { didSet { additionalSelection = [] } }
-    @Published private var additionalSelection = Set<UUID>()
-    @Published var showTemplate = false
-    var selectionIDs: Set<UUID> { additionalSelection.union(selectedID.map { [$0] } ?? []) }
-    func select(_ ids: Set<UUID>) {
-        let newlySelected = ids.subtracting(selectionIDs)
-        let primary = newlySelected.first ?? selectedID.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
-        selectedID = primary
-        additionalSelection = ids.subtracting(primary.map { [$0] } ?? [])
+    @Published var records: [Material] = [] { didSet { rebuildCounts() } }
+    private(set) var scopeCounts: [Scope: Int] = [:]
+    private func rebuildCounts() {
+        var counts = [Scope: Int]()
+        for item in records {
+            if item.deleted { counts[.deleted, default: 0] += 1; continue }
+            var scopes: Set<Scope> = [.all, .type(item.metadata.typeName), .category(item.metadata.category), .state(item.reading)]
+            if !item.verified { scopes.insert(.unreviewed) }
+            scopes.formUnion(item.metadata.tags.map(Scope.tag))
+            for path in item.metadata.collections {
+                var parent = ""
+                for part in path.split(separator: "/") {
+                    parent = parent.isEmpty ? String(part) : parent + "/" + part
+                    scopes.insert(.collection(parent))
+                }
+            }
+            for scope in scopes { counts[scope, default: 0] += 1 }
+        }
+        scopeCounts = counts
     }
+    var windowPreferenceName: String {
+        #if DEBUG
+        if let suite = ProcessInfo.processInfo.environment["RESEARCHLIBRARY_TEST_PREFERENCES"] { return suite }
+        if NSClassFromString("XCTestCase") != nil { return "ResearchLibrary.HostedTests." + String(ProcessInfo.processInfo.processIdentifier) }
+        #endif
+        return "ResearchLibrary.Main"
+    }
+    private struct Selection: Equatable {
+        var primary: UUID?
+        var ids: Set<UUID> = []
+    }
+    @Published private var selection = Selection()
+    var selectedID: UUID? {
+        get { selection.primary }
+        set { select(newValue.map { [$0] } ?? []) }
+    }
+    var selectionIDs: Set<UUID> { selection.ids }
+    func select(_ ids: Set<UUID>) {
+        guard ids != selection.ids else { return }
+        let primary = ids.subtracting(selection.ids).first ?? selection.primary.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
+        selection = Selection(primary: primary, ids: ids)
+    }
+    @Published var lookupItem: Material?
+    @Published var showTemplate = false
     @Published var scope: Scope? = .all
     @Published var search = ""
+    @Published var filters = CatalogFilters()
     @Published var ordering = Ordering.recent
     @Published var editor: EditorSession?
     @Published var lastBatch: BatchImport?
     @Published var batch: BatchImport?
     @Published var busy = false
+    struct UpgradeRequest {
+        let url: URL
+        let remember: Bool
+        let version: String
+    }
+    @Published var upgradeRequest: UpgradeRequest?
+    @Published var purgeSelection: [Material] = []
     @Published var message: String?
     @Published var editingError: String?
     private var started = false
@@ -66,12 +114,13 @@ final class Workspace: ObservableObject {
         #if DEBUG
         if let suite = ProcessInfo.processInfo.environment["RESEARCHLIBRARY_TEST_PREFERENCES"],
            let preferences = UserDefaults(suiteName: suite) { return preferences }
+        if NSClassFromString("XCTestCase") != nil, let isolated = UserDefaults(suiteName: windowPreferenceName) { return isolated }
         #endif
         return .standard
     }
     var selected: Material? { visible.first { $0.id == selectedID } }
     var visible: [Material] {
-        let filtered = records.filter { (scope ?? .all).includes($0) && $0.matches(search) }
+        let filtered = records.filter { (scope ?? .all).includes($0) && (scope == .deleted || filters.includes($0)) && $0.matches(search) }
         switch ordering {
         case .recent: return filtered
         case .title: return filtered.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
@@ -109,7 +158,7 @@ final class Workspace: ObservableObject {
     func chooseLibrary() {
         guard batch == nil, editor == nil, !busy else { return }
         let panel = NSOpenPanel()
-        panel.directoryURL = URL.homeDirectory.appendingPathComponent("Documents/LHCb/ResearchLibrary")
+        panel.directoryURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
@@ -124,20 +173,28 @@ final class Workspace: ObservableObject {
         open(url, remember: true)
     }
 
-    private func open(_ url: URL, remember: Bool) {
+    func approveUpgrade(_ request: UpgradeRequest) {
+        upgradeRequest = nil
+        open(request.url, remember: request.remember, allowUpgrade: true)
+    }
+    private func open(_ url: URL, remember: Bool, allowUpgrade: Bool = false) {
         busy = true
         Task {
             defer { busy = false }
             do {
-                let library = try await Task.detached(priority: .userInitiated) { try LibraryStore(root: url) }.value
+                let library = try await Task.detached(priority: .userInitiated) { try LibraryStore(root: url, allowUpgrade: allowUpgrade) }.value
                 let contents = try await library.records()
                 lastBatch = nil
                 store = library
                 records = contents
                 search = ""
+                filters = CatalogFilters()
                 scope = .all
-                selectedID = contents.first?.id
+                selectedID = visible.first?.id
+                message = await library.cleanupWarning
                 if remember { preferences.set(library.root.path, forKey: defaultsKey) }
+            } catch LibraryError.upgradeRequired(let version) {
+                upgradeRequest = UpgradeRequest(url: url, remember: remember, version: version)
             } catch { message = error.localizedDescription }
         }
     }
@@ -194,6 +251,7 @@ final class Workspace: ObservableObject {
             do {
                 records = try await store.records()
                 if review {
+                    filters = CatalogFilters()
                     scope = .unreviewed
                     search = ""
                     selectedID = batch.outcomes.first { $0.status == .imported }?.record
@@ -204,19 +262,34 @@ final class Workspace: ObservableObject {
 
     func edit(_ record: Material? = nil) {
         editingError = nil
-        guard !busy, batch == nil else { return }
+        guard !busy, batch == nil, record?.deleted != true else { return }
         let matches = record.map { item in records.filter { other in
             other.id != item.id && [Field.doi, .arxiv].contains { key in
                 guard let id = item.metadata.identifier(key) else { return false }
                 return id == other.metadata.identifier(key)
             }
         }.map(\.id) } ?? []
-        editor = EditorSession(matches: matches, record: record)
+        guard let record, !record.verified, let url = store?.pdfURL(for: record) else {
+            editor = EditorSession(matches: matches, record: record)
+            return
+        }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let evidence = try await Task.detached(priority: .userInitiated) { try PDFExtraction.inspect(url) }.value
+                editor = EditorSession(matches: matches, record: record, savedEvidence: evidence)
+            } catch {
+                editor = EditorSession(matches: matches, record: record)
+                editingError = "PDF preview unavailable. " + error.localizedDescription
+            }
+        }
     }
 
     private func reveal(_ id: UUID) {
         if !visible.contains(where: { $0.id == id }) {
-            scope = .all
+            filters = CatalogFilters()
+            scope = records.first(where: { $0.id == id })?.deleted == true ? .deleted : .all
             search = ""
         }
         selectedID = id
@@ -255,6 +328,20 @@ final class Workspace: ObservableObject {
                 if editor != nil { editingError = error.localizedDescription }
                 else { message = error.localizedDescription }
             }
+        }
+    }
+
+    func manage(_ items: [Material], _ operation: CatalogOperation) {
+        guard let store, !items.isEmpty, !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do { try await store.manage(items, operation: operation) }
+            catch { message = error.localizedDescription }
+            do {
+                records = try await store.records()
+                selectedID = visible.first?.id
+            } catch { message = error.localizedDescription }
         }
     }
 

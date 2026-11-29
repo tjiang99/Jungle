@@ -24,7 +24,7 @@ extension LibraryTests {
         duplicate[.doi] = "doi:10.5555/abc"
         let matches = try await store.potentialMatches(duplicate)
         XCTAssertEqual(matches, [id])
-        XCTAssertEqual(try db.rows("PRAGMA user_version") { $0.text(0) }, ["2"])
+        XCTAssertEqual(try db.rows("PRAGMA user_version") { $0.text(0) }, ["3"])
     }
 
     func testRecursiveDiscoveryAndInterruptedPublication() async throws {

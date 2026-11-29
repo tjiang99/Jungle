@@ -2,11 +2,16 @@ import Foundation
 
 enum Field: String, CaseIterable, Identifiable {
     case title, collaboration, year, type, journal, volume, issue, pages, doi, arxiv, inspire, website
+    case arxivSubmitted, publicationDate, publicationReference, affiliation, institution, degree, editors, publisher, edition, isbn, event
     case category, noteID, revisionLabel, documentDate
     case citationKey, bibtex, abstract, summary, notePath, vault
     var id: Self { self }
     var label: String {
         switch self {
+        case .publicationDate: return "Publication date"
+        case .arxivSubmitted: return "arXiv submission date"
+        case .publicationReference: return "Publication reference"
+        case .isbn: return "ISBN"
         case .noteID: return "Analysis note ID"
         case .revisionLabel: return "Revision"
         case .documentDate: return "Document date"
@@ -38,6 +43,9 @@ enum ReadingState: String, CaseIterable, Identifiable, Codable {
 }
 
 enum Origin: String, Codable {
+    case inspireCatalog = "INSPIRE-HEP"
+    case crossrefCatalog = "Crossref"
+    case identifierLink = "From document identifier"
     case header = "Document header"
     case layout = "First-page typography"
     case abstractSection = "PDF abstract"
@@ -85,6 +93,7 @@ struct Material: Identifiable, Equatable {
     let pdfPath: String?
     let hash: String?
     let originalName: String?
+    var deleted = false
 
     var displayTitle: String {
         let title = metadata[.title].trimmingCharacters(in: .whitespacesAndNewlines)
@@ -103,10 +112,12 @@ struct Material: Identifiable, Equatable {
 enum LibraryError: LocalizedError {
     case message(String)
     case duplicate(UUID)
+    case upgradeRequired(String)
 
     var errorDescription: String? {
         switch self {
         case .message(let message): return message
+        case .upgradeRequired(let version): return "This library uses schema v" + version + " and requires an upgrade."
         case .duplicate: return "This exact PDF is already in your library."
         }
     }

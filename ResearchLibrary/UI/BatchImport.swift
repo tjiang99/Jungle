@@ -21,6 +21,7 @@ final class BatchImport: ObservableObject, Identifiable {
     @Published private(set) var current = ""
     @Published private(set) var cancelled = false
     @Published private(set) var diagnostics: ImportDiagnostics?
+    @Published var preserveFolders = false
     @Published var reportError: String?
     @Published private(set) var elapsed: TimeInterval = 0
     private var task: Task<Void, Never>?
@@ -59,13 +60,17 @@ final class BatchImport: ObservableObject, Identifiable {
                 current = url.lastPathComponent
                 do {
                     let draft = try await store.prepare(url)
-                    let values = draft.extraction.metadata
+                    var values = draft.extraction.metadata
+                    if preserveFolders, let name = discovery.collections[url] { values.collections = [name] }
                     let matches = try await store.potentialMatches(values)
                     try Task.checkCancellation()
                     let id = try await store.insert(values, reading: .unread, draft: draft, confirmed: false)
                     outcomes.append(ImportOutcome(url: url, status: .imported, record: id, potential: matches))
                 } catch LibraryError.duplicate(let id) {
-                    outcomes.append(ImportOutcome(url: url, status: .exact, record: id))
+                    do {
+                        if preserveFolders, let name = discovery.collections[url] { try await store.addCollection(name, to: id) }
+                        outcomes.append(ImportOutcome(url: url, status: .exact, record: id))
+                    } catch { outcomes.append(ImportOutcome(url: url, status: .failed, reason: error.localizedDescription)) }
                 } catch is CancellationError { break }
                 catch { outcomes.append(ImportOutcome(url: url, status: .failed, reason: error.localizedDescription)) }
             }
@@ -96,6 +101,9 @@ struct BatchSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(batch.phase == .done ? "Import results" : "Import materials").font(.title2.bold())
             Text(status).foregroundStyle(.secondary)
+            if batch.phase == .preview && !batch.discovery.collections.isEmpty {
+                Toggle("Preserve folders as nested collections", isOn: $batch.preserveFolders)
+            }
             if batch.phase == .importing {
                 ProgressView(value: Double(batch.outcomes.count), total: Double(max(1, batch.discovery.files.count)))
                 Text(batch.current).lineLimit(1).font(.caption)
@@ -108,9 +116,21 @@ struct BatchSheet: View {
                     }
                 }
             } else {
-                List(batch.discovery.files, id: \.self) { url in Text(url.path).lineLimit(1).truncationMode(.middle) }
+                List(batch.discovery.files, id: \.self) { url in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(url.lastPathComponent)
+                        if let path = batch.discovery.collections[url] {
+                            Text(path).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.help(url.path)
+                }
             }
-            if !batch.discovery.unreadable.isEmpty { Text("Unreadable locations: \(batch.discovery.unreadable.count)").foregroundStyle(.secondary) }
+            if batch.discovery.skippedLinks > 0 { Text("Skipped symbolic links: \(batch.discovery.skippedLinks)").font(.caption) }
+            if !batch.discovery.unreadable.isEmpty {
+                DisclosureGroup("Unreadable locations (\(batch.discovery.unreadable.count))") {
+                    ScrollView { Text(batch.discovery.unreadable.map(\.path).joined(separator: "\n")).textSelection(.enabled) }.frame(maxHeight: 70)
+                }
+            }
             if let d = batch.diagnostics {
                 Text("\(d.successful) imported · \(d.failed) failed · \(d.exactDuplicates) exact duplicates · \(d.potentialDuplicates) possible matches")
                     .font(.callout)
@@ -139,7 +159,7 @@ struct BatchSheet: View {
                     }
                 }
             }
-        }.padding(18).frame(width: 640, height: 460).interactiveDismissDisabled()
+        }.padding(18).frame(minWidth: 450, idealWidth: 640, maxWidth: .infinity, minHeight: 330, idealHeight: 460, maxHeight: .infinity).interactiveDismissDisabled()
     }
     private var status: String {
         switch batch.phase {

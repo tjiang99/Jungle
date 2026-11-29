@@ -43,8 +43,10 @@ final class Statement {
 
 final class SQLite {
     private let handle: OpaquePointer
+    private let url: URL
 
     init(at url: URL, create: Bool) throws {
+        self.url = url
         var pointer: OpaquePointer?
         var flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW
         if create { flags |= SQLITE_OPEN_CREATE }
@@ -93,13 +95,19 @@ final class SQLite {
         }
     }
 
-    func migrate(create: Bool) throws {
+    func migrate(create: Bool, allowUpgrade: Bool = true) throws {
         try transaction {
-            let version = try rows("PRAGMA user_version") { $0.text(0) }.first
+            let version = try rows("PRAGMA user_version") { $0.text(0) ?? "" }.first ?? ""
             let identity = try rows("PRAGMA application_id") { $0.text(0) }.first
             if identity == "1380731202" {
-                if version == "2" { return }
-                if version == "1" { try upgradeToV2(); return }
+                if version == "3" { return }
+                if version == "1" || version == "2" {
+                    guard allowUpgrade else { throw LibraryError.upgradeRequired(version) }
+                    try backup(version: version)
+                    if version == "1" { try upgradeToV2() }
+                    try upgradeToV3()
+                    return
+                }
             }
             guard create, identity == "0", version == "0",
                   try rows("SELECT name FROM sqlite_master", map: { _ in true }).isEmpty else {
@@ -117,7 +125,38 @@ final class SQLite {
                 """)
             try execute("PRAGMA application_id = 1380731202")
             try upgradeToV2()
+            try upgradeToV3()
         }
+    }
+    // The caller holds BEGIN IMMEDIATE. A second reader includes committed WAL pages
+    // and cannot race another writer between the backup and the schema change.
+    private func backup(version: String) throws {
+        let folder = url.deletingLastPathComponent().appendingPathComponent("Backups")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let target = folder.appendingPathComponent("before-v3-from-v" + version + "-" + UUID().uuidString + ".sqlite")
+        let staging = target.appendingPathExtension("partial")
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let source = try SQLite(at: url, create: false)
+        let saved = try SQLite(at: staging, create: true)
+        guard let backup = sqlite3_backup_init(saved.handle, "main", source.handle, "main") else {
+            throw LibraryError.message(String(cString: sqlite3_errmsg(saved.handle)))
+        }
+        let copied = sqlite3_backup_step(backup, -1)
+        let finished = sqlite3_backup_finish(backup)
+        guard copied == SQLITE_DONE, finished == SQLITE_OK else {
+            throw LibraryError.message("Could not create a complete database backup, SQLite code " + String(copied) + ".")
+        }
+        guard try saved.rows("PRAGMA integrity_check", map: { $0.text(0) }) == ["ok"],
+              try saved.rows("PRAGMA user_version", map: { $0.text(0) }) == [version] else {
+            throw LibraryError.message("The database backup could not be verified.")
+        }
+        try FileManager.default.moveItem(at: staging, to: target)
+    }
+
+    private func upgradeToV3() throws {
+        try execute("ALTER TABLE materials ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+        try execute("CREATE TABLE pending_pdf_removal(hash TEXT PRIMARY KEY NOT NULL)")
+        try execute("PRAGMA user_version = 3")
     }
     private func upgradeToV2() throws {
         try execute("ALTER TABLE materials ADD COLUMN doi_key TEXT")

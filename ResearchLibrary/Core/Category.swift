@@ -5,11 +5,41 @@ enum Category: String, CaseIterable, Identifiable, Codable {
     case analysis = "Analysis notes"
     case other = "Other research materials"
     var id: Self { self }
-    var types: [String] {
+    var types: [String] { MaterialType.allCases.filter { $0.category == self }.map(\.rawValue) }
+
+}
+
+enum MaterialType: String, CaseIterable, Identifiable {
+    case journal = "Journal article", preprint = "Preprint", analysis = "Analysis note"
+    case thesis = "Thesis", book = "Book", chapter = "Book chapter", proceedings = "Conference proceeding"
+    case presentation = "Presentation", lecture = "Lecture note", report = "Technical report"
+    case other = "Other", unclassified = "Unclassified"
+    var id: Self { self }
+    var category: Category {
         switch self {
-        case .publications: return ["Journal article", "Preprint", "Thesis", "Book", "Conference paper"]
-        case .analysis: return ["Analysis note", "Internal note"]
-        case .other: return ["Conference presentation", "Technical report", "Technical material", "Other"]
+        case .journal, .preprint, .thesis, .book, .chapter, .proceedings: return .publications
+        case .analysis: return .analysis
+        default: return .other
+        }
+    }
+    static func legacy(_ name: String) -> Self? {
+        switch name {
+        case "Conference paper": return .proceedings
+        case "Conference presentation": return .presentation
+        case "Internal note": return .analysis
+        case "Technical material": return .other
+        default: return Self(rawValue: name)
+        }
+    }
+    var specificFields: [Field] {
+        switch self {
+        case .analysis: return [.noteID, .revisionLabel, .documentDate, .website]
+        case .thesis: return [.institution, .degree, .year, .website]
+        case .book, .chapter: return [.editors, .publisher, .edition, .isbn, .year, .website]
+        case .presentation, .lecture: return [.event, .institution, .documentDate, .website]
+        case .report: return [.institution, .publicationReference, .year, .website]
+        case .journal, .preprint, .proceedings: return [.collaboration, .year, .journal, .doi, .arxiv, .website]
+        default: return [.year, .website]
         }
     }
 }
@@ -17,10 +47,17 @@ enum Category: String, CaseIterable, Identifiable, Codable {
 extension Metadata {
     var category: Category {
         if let selected = Category(rawValue: self[.category]) { return selected }
-        if let byType = Category.allCases.first(where: { $0.types.contains(self[.type]) }) { return byType }
+        if let type = MaterialType.legacy(self[.type]) { return type.category }
         if [.doi, .arxiv, .journal, .bibtex].contains(where: { !self[$0].isEmpty }) { return .publications }
         return .other
     }
+
+    var typeName: String {
+        if let mapped = MaterialType.legacy(self[.type]) { return mapped.rawValue }
+        if !self[.type].isEmpty { return self[.type] }
+        return category == .analysis ? MaterialType.analysis.rawValue : MaterialType.unclassified.rawValue
+    }
+    var kind: MaterialType { MaterialType(rawValue: typeName) ?? .other }
 
     func identifier(_ field: Field) -> String? {
         var value = self[field].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

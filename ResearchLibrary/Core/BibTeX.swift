@@ -27,7 +27,8 @@ enum BibTeX {
         field("author", authors.joined(separator: " and "))
         for (name, key) in [("collaboration", Field.collaboration), ("year", .year), ("journal", .journal),
                             ("volume", .volume), ("number", .issue), ("pages", .pages), ("doi", .doi),
-                            ("eprint", .arxiv), ("url", .website), ("reportnumber", .noteID)] {
+                            ("eprint", .arxiv), ("url", .website), ("reportnumber", .noteID), ("school", .institution),
+                            ("editor", .editors), ("publisher", .publisher), ("edition", .edition), ("isbn", .isbn)] {
             field(name, confirmed(key))
         }
         if !confirmed(.arxiv).isEmpty { field("archivePrefix", "arXiv") }

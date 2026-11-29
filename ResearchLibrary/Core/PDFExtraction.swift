@@ -44,8 +44,8 @@ enum PDFExtraction {
         }
         // Match a whole identifier line. Inline citations and multi-identifier front matter stay unresolved.
         let identifiers: [(Field, String)] = [
-            (.doi, #"^(?:doi\s*:\s*(?:https?://(?:dx\.)?doi\.org/)?|https?://(?:dx\.)?doi\.org/)(10\.\d{4,9}/[^\s]+)$"#),
-            (.arxiv, #"^arxiv\s*:\s*(\d{4}\.\d{4,5}(?:v\d+)?|[a-z][a-z.\-]+/\d{7}(?:v\d+)?)(?:\s+\[[^\]]+\])?(?:\s+\d{1,2}\s+[a-z]{3}\s+\d{4})?$"#)
+            (.doi, #"^(?:(?:publication\s+)?doi(?:\s*:\s*|\s+)(?:https?://(?:dx\.)?doi\.org/)?|https?://(?:dx\.)?doi\.org/)(10\.\d{4,9}/[^\s]+)$"#),
+            (.arxiv, #"^arxiv\s*:\s*(\d{4}\.\d{4,5}(?:v\d+)?|[a-z][a-z.\-]+/\d{7}(?:v\d+)?)(?:\s+\[[^\]]+\])?(?:\s+\d{1,2}\s+[a-z]{3,9}\s+\d{4})?$"#)
         ]
         for (field, pattern) in identifiers {
             if let candidate = uniqueCapture(pattern, in: lines) {
@@ -69,7 +69,7 @@ enum PDFExtraction {
 
     private static func frontMatter(_ text: String) -> [String] {
         let stop = #"^(?:(?:\d+(?:\.\d+)*[.)]?|[ivx]+\.)\s+)?(?:abstract|summary|overview|introduction|references|bibliography|works cited|literature cited)\b|^\[\d+\]|^\d+\.\s+\p{Lu}\."#
-        return Array(text.components(separatedBy: .newlines).compactMap(clean).prefix(32).prefix {
+        return Array(text.components(separatedBy: .newlines).compactMap(clean).prefix(128).prefix {
             $0.range(of: stop, options: [.regularExpression, .caseInsensitive]) == nil
         })
     }
@@ -88,7 +88,10 @@ enum PDFExtraction {
         let input = try FileHandle(forReadingFrom: url)
         defer { try? input.close() }
         var digest = SHA256()
-        while let chunk = try input.read(upToCount: 1024 * 1024), !chunk.isEmpty { digest.update(data: chunk) }
+        while let chunk = try input.read(upToCount: 1024 * 1024), !chunk.isEmpty {
+            try Task.checkCancellation()
+            digest.update(data: chunk)
+        }
         return digest.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }

@@ -14,19 +14,21 @@ struct ResearchLibraryApp: App {
             CommandGroup(after: .newItem) {
                 Button("New Reference…") { workspace.edit() }
                     .keyboardShortcut("n").disabled(unavailable)
-                Button("Import PDF…") { workspace.importPDF() }
+                Button("Import PDF Files…") { workspace.importPDF() }
                     .keyboardShortcut("i").disabled(unavailable)
-                Button("Import Folder…") { workspace.importFolder() }.disabled(unavailable)
+                Button("Import Directory…") { workspace.importFolder() }.disabled(unavailable)
                 Divider()
                 Button("Last Import Results…") { workspace.batch = workspace.lastBatch }
                     .disabled(unavailable || workspace.lastBatch == nil)
                 Button("New Temporary Library") { workspace.temporaryLibrary() }
-                    .disabled(workspace.busy || workspace.editor != nil || workspace.batch != nil)
+                    .disabled(workspace.busy || workspace.editor != nil || workspace.batch != nil || workspace.lookupItem != nil || workspace.showTemplate)
                 Button("Choose Library Folder…") { workspace.chooseLibrary() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
-                    .disabled(workspace.busy || workspace.editor != nil || workspace.batch != nil)
+                    .disabled(workspace.busy || workspace.editor != nil || workspace.batch != nil || workspace.lookupItem != nil || workspace.showTemplate)
             }
             CommandMenu("References") {
+                ManagementActions(model: workspace, items: workspace.visible.filter { workspace.selectionIDs.contains($0.id) }, shortcuts: true).disabled(unavailable)
+                Divider()
                 ExportActions(model: workspace).disabled(unavailable)
                 Divider()
                 Button("Select Obsidian Vault…") { workspace.chooseVault() }.disabled(unavailable)
@@ -35,5 +37,5 @@ struct ResearchLibraryApp: App {
             SidebarCommands()
         }
     }
-    private var unavailable: Bool { workspace.store == nil || workspace.busy || workspace.editor != nil || workspace.batch != nil }
+    private var unavailable: Bool { workspace.store == nil || workspace.busy || workspace.editor != nil || workspace.batch != nil || workspace.lookupItem != nil || workspace.showTemplate }
 }

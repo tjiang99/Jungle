@@ -45,7 +45,7 @@ struct ImportDiagnostics: Codable {
                 byMaterialType[type, default: 0] += 1
                 for key in m.populatedKeys where fieldsPresent[key] != nil { fieldsPresent[key, default: 0] += 1 }
                 if !item.verified { requiringReview += 1 }
-                if m[.website].isEmpty { missingWebsite += 1 }
+                if m[.website].isEmpty || m.origins["website"] == .identifierLink { missingWebsite += 1 }
                 if m[.notePath].isEmpty || m[.vault].isEmpty { missingObsidianLink += 1 }
                 if !m[.bibtex].isEmpty { withStoredBibTeX += 1 }
             }

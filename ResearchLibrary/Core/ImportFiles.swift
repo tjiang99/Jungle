@@ -5,6 +5,7 @@ import Darwin
 struct Discovery {
     var files: [URL] = []
     var unreadable: [URL] = []
+    var collections: [URL: String] = [:]
     var skippedLinks = 0
 }
 
@@ -18,6 +19,8 @@ enum ImportFiles {
     static func discover(_ inputs: [URL], library: URL) throws -> Discovery {
         var result = Discovery()
         var visited = Set<String>()
+        let folders = inputs.map(\.standardizedFileURL).filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+            .sorted { $0.path.count < $1.path.count }
         var stack = inputs
         while let item = stack.popLast() {
             try Task.checkCancellation()
@@ -32,6 +35,10 @@ enum ImportFiles {
                     stack += try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey, .isPackageKey], options: [.skipsHiddenFiles])
                 } else if info.isRegularFile == true && url.pathExtension.lowercased() == "pdf" {
                     result.files.append(url)
+                    if let folder = folders.first(where: { within(url, $0) }) {
+                        let parent = folder.deletingLastPathComponent().pathComponents.count
+                        result.collections[url] = url.deletingLastPathComponent().pathComponents.dropFirst(parent).joined(separator: "/")
+                    }
                 }
             } catch { result.unreadable.append(url) }
         }

@@ -18,34 +18,75 @@ enum FrontPageMetadata {
                 propose(.title, title)
             } else if let page, let title = layoutTitle(page, lines: lines) {
                 propose(.title, title, .layout)
-            } else if isHeader(data[.title]) {
+            } else if data[.title].isEmpty || isHeader(data[.title]) {
                 data[.title] = ""
                 data.origins.removeValue(forKey: "title")
                 propose(.title, lines.first { !isHeader($0) && (8...240).contains($0.count) && $0.contains(where: \.isLetter) }, .candidate)
             }
         }
-        propose(.collaboration, capture(#"^collaboration\s*:\s*(.+)$"#) ?? capture(#"^(?:the\s+)?(LHCb collaboration)$"#))
-        propose(.noteID, capture(#"^(?:(?:analysis note|note|document)(?:\s+ID)?\s*:\s*)?(LHCb-ANA-\d{4}-\d{2,5})(?:\s+.*)?$"#))
+        let collaboration = capture(#"^collaboration\s*:\s*(.+)$"#)
+            ?? capture(#"^(?:the\s+)?([\p{L}][\p{L}\d-]*(?:\s+[\p{L}\d-]+){0,2}\s+collaboration)(?:\s*:.*)?$"#)
+        propose(.collaboration, collaboration)
+        if data.authors.isEmpty, let titleEnd = lines.lastIndex(where: { data[.title].hasSuffix($0) }) {
+            let following = Array(lines.dropFirst(titleEnd + 1))
+            if let author = following.first, following.count > 1,
+               author.range(of: #"^(?:[\p{Lu}][\p{L}'’.-]*\s+){1,4}[\p{Lu}][\p{L}'’-]+$"#, options: .regularExpression) != nil,
+               isAffiliation(following[1]), !isAffiliation(author) {
+                data.authors = [author]
+                data.origins["authors"] = .layout
+                propose(.affiliation, following.dropFirst().prefix(while: isAffiliation).joined(separator: "\n"), .layout)
+            }
+        }
+        if !data[.arxiv].isEmpty {
+            propose(.arxivSubmitted, capture(#"^arxiv\s*:\s*\S+\s+(?:\[[^\]]+\]\s+)?(\d{1,2}\s+[a-z]{3,9}\s+\d{4})$"#))
+        }
+        propose(.journal, capture(#"^(?:accepted by|journal)\s*:\s*(.+)$"#))
+        propose(.publicationReference, capture(#"^(?:journal ref(?:erence)?|publication ref(?:erence)?)\s*:\s*(.+)$"#))
+        propose(.noteID, capture(#"^(?:(?:analysis note|note|document)(?:\s+ID)?\s*:\s*)?(LHCb-(?:ANA|INT)-\d{4}-\d{2,5})(?:[\s,;/]+.*|-v\d+(?:\.\d+)*)?$"#))
         propose(.revisionLabel, capture(#"^(?:revision|version)\s*[: ]\s*(\S.{0,35})$"#)
-                ?? capture(#"^LHCb-ANA-\d{4}-\d{2,5}\s+(v\d+(?:\.\d+)*)$"#))
+                ?? capture(#"^LHCb-(?:ANA|INT)-\d{4}-\d{2,5}[\s,;/-]+(?:rev(?:ision)?\.?\s*|version\s*)?(v?\d+(?:\.\d+)*)$"#))
         propose(.documentDate, capture(#"^(?:document date|date|revised)\s*:\s*(\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]+\s+\d{4})$"#))
         propose(.year, capture(#"^(?:publication year|published|year)\s*:\s*((?:18|19|20)\d{2})(?:-\d{2}-\d{2})?$"#))
+        if let date = capture(#"^(?:published|publication date)\s*:\s*(\d{4}-\d{2}-\d{2}|\d{1,2}\s+[a-z]{3,9}\s+\d{4})$"#) {
+            propose(.publicationDate, date)
+            if data[.year].isEmpty {
+                propose(.year, PDFExtraction.uniqueCapture(#"^(?:.*\s)?((?:18|19|20)\d{2})(?:-\d{2}-\d{2})?$"#, in: [date]))
+            }
+        }
         let site = capture(#"^(?:document (?:URL|website)|original (?:URL|website)|record URL)\s*:\s*(https?://\S+)$"#)
             ?? capture(#"^(https?://(?:cds\.cern\.ch/record/\d+|arxiv\.org/abs/[\w./-]+|doi\.org/\S+))/?$"#)
         if let site, let url = URL(string: site), url.host != nil { propose(.website, site) }
 
+        if data[.website].isEmpty && data[.noteID].isEmpty {
+            if !data[.arxiv].isEmpty { propose(.website, "https://arxiv.org/abs/" + data[.arxiv], .identifierLink) }
+            else if !data[.doi].isEmpty { propose(.website, "https://doi.org/" + data[.doi], .identifierLink) }
+        }
+
         let types: [(String, String)] = [
             ("Analysis note", #"(?:LHCb\s+)?analysis note"#), ("Internal note", #"internal note"#),
             ("Thesis", #"(?:(?:Ph\.?D\.?|doctoral|master'?s?)\s+)?thesis"#),
-            ("Conference presentation", #"(?:conference\s+)?presentation"#), ("Technical report", #"technical report"#),
-            ("Book", #"book"#), ("Journal article", #"journal article"#), ("Preprint", #"preprint"#)
+            ("Presentation", #"(?:conference\s+)?presentation"#), ("Technical report", #"technical report"#),
+            ("Book chapter", #"book chapter"#), ("Lecture note", #"lecture notes?"#),
+            ("Conference proceeding", #"conference (?:contribution|proceedings?|paper)"#), ("Book", #"book"#), ("Journal article", #"journal article"#), ("Preprint", #"preprint"#)
         ]
         if !data[.noteID].isEmpty { propose(.type, "Analysis note") }
         else if let match = types.first(where: { capture("^(?:(?:document|material) type\\s*:\\s*)?(" + $0.1 + ")$") != nil }) {
             propose(.type, match.0)
         }
+        if data[.type].isEmpty {
+            let body = pages.prefix(2).joined(separator: "\n")
+            if body.range(of: #"\b(?:in these lectures|these lecture notes|lectures delivered at)\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
+                propose(.type, "Lecture note", .candidate)
+            } else if !data[.journal].isEmpty { propose(.type, "Journal article", .candidate) }
+            else if !data[.arxiv].isEmpty { propose(.type, "Preprint", .candidate) }
+        }
         if !data[.type].isEmpty || !data[.doi].isEmpty || !data[.arxiv].isEmpty { propose(.category, data.category.rawValue) }
         if let section = overview(pages) { propose(.abstract, section.1, section.0) }
+    }
+
+    private static func isAffiliation(_ line: String) -> Bool {
+        line.range(of: #"\b(depart(?:ment|amento)|university|universit[éà]|institute|institut|laborator[yie]|faculty|school of)\b"#,
+                   options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     private static func isHeader(_ line: String) -> Bool {
@@ -63,8 +104,13 @@ enum FrontPageMetadata {
         let sizes = candidates.map(\.1).sorted()
         guard sizes.count >= 2 else { return nil }
         let median = sizes[(sizes.count - 1) / 2]
-        return candidates.filter { !isHeader($0.0) && (8...240).contains($0.0.count) && $0.1 >= median * 1.18 }
-            .max(by: { $0.1 < $1.1 })?.0
+        let prominent = candidates.filter { !isHeader($0.0) && (8...240).contains($0.0.count) && $0.1 >= median * 1.18 }
+        guard let largest = prominent.max(by: { $0.1 < $1.1 }),
+              let start = candidates.firstIndex(where: { $0.0 == largest.0 }) else { return nil }
+        let title = candidates[start...].prefix(3).prefix {
+            abs($0.1 - largest.1) < 0.15 && !isHeader($0.0) && !$0.0.localizedCaseInsensitiveContains("collaboration")
+        }.map(\.0).joined(separator: " ")
+        return title.isEmpty ? nil : title
     }
 
     private static func overview(_ pages: [String]) -> (Origin, String)? {
@@ -85,9 +131,10 @@ enum FrontPageMetadata {
                 }
                 if let rest = Range(match.range(at: 2), in: line), !line[rest].isEmpty { body.append(String(line[rest])) }
             } else if origin != nil {
-                if line.range(of: #"^(?:\d+(?:\.\d+)*[.)]?\s+\p{L}|keywords?\b|contents$|methods?$|results?$|acknowledg|conclusions?$)"#, options: [.regularExpression, .caseInsensitive]) != nil { break }
+                let sectionNumber = line.range(of: #"^\d{1,2}(?:\.\d{1,2})*[.)]?\s+\p{Lu}"#, options: .regularExpression) != nil
+                if sectionNumber || line.range(of: #"^(?:key\s?words?\b|contents$|methods?$|results?$|acknowledg|conclusions?$)"#, options: [.regularExpression, .caseInsensitive]) != nil { break }
                 body.append(line)
-                if body.count >= 20 { break }
+                if body.count >= 60 { break }
             }
         }
         guard let origin, !body.isEmpty else { return nil }

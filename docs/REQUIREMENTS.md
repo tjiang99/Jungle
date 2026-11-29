@@ -4,7 +4,7 @@ ResearchLibrary is an offline native macOS catalog. A researcher chooses three i
 
 ## Catalog and review
 
-- Support publications, analysis notes and other materials. Retain optional subtypes such as theses, presentations, technical reports and books. Preserve ordered authors, original BibTeX, identifiers and user edits.
+- Support journal articles, preprints, analysis notes, theses, books, book chapters, conference proceedings, presentations, lecture notes, technical reports, other, unclassified and custom types. Preserve ordered authors, original BibTeX, identifiers and user edits.
 - Show note ID, revision, document date, summary, source website, vault note and PDF for analysis notes. Publication fields are optional.
 - Distinguish user-written summaries from extracted abstracts and labelled opening sections. Display extraction provenance and allow human confirmation at field level. Store unknown bibliographic fields as absent.
 - Retain the v0.1 single-PDF review, editable references without attachments, three-column reader, search, sorting, collections, tags, reading state and relaunch persistence.
@@ -23,4 +23,13 @@ ResearchLibrary is an offline native macOS catalog. A researcher chooses three i
 
 ## Privacy and validation
 
-The designated production folder is ~/Documents/LHCb/ResearchLibrary. The user runs any import of ~/Documents/LHCb/CharmlessBdecay locally. Development uses synthetic fixtures and temporary libraries and vaults. ResearchLibrary performs no online lookup or AI processing. Future external processing requires explicit authorization. Verify the release icon, local package, schema compatibility, desktop workflows and batch responsiveness on the available Mac.
+The user chooses the production directory. Recommend ~/Library/Application Support/ResearchLibrary/Library on this Mac. The user runs any import of ~/Documents/LHCb/CharmlessBdecay locally. Development uses synthetic fixtures and temporary libraries and vaults. Public bibliographic lookup requires an explicit user action and a confirmed public identifier. Internal identifiers, titles and documents stay local. Verify the release icon, local package, schema compatibility, desktop workflows and batch responsiveness on the available Mac.
+
+
+## v0.3 acceptance
+
+- Audit native interfaces at compact and wide sizes and in both appearances. Include the 731 × 557 review case, long multilingual values, visible actions and independent scroll areas.
+- Provide single and multiple selection, context menus, collection removal, reversible library deletion, confirmed purge and managed PDF actions. Protect originals, remaining references and interrupted operations.
+- Make folder import discoverable. Preview recursive results, optionally retain nested collections, identify duplicates before staging and preserve the review queue across launches.
+- Suggest type-specific fields from evidence and preserve legacy data and field-level provenance. Verify against public research PDFs. Keep publication and arXiv submission dates independent.
+- Back up catalogs before migrations. Provide a portable local release, an editable original icon, native screenshot evidence, test measurements and manual acceptance steps.

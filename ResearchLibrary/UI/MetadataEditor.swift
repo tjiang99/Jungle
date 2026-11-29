@@ -9,6 +9,7 @@ struct MetadataEditor: View {
     @State private var authors: String
     @State private var collections: String
     @State private var tags: String
+    @State private var customType = false
     @State private var section = "Reference"
 
     init(model: Workspace, session: EditorSession) {
@@ -22,6 +23,8 @@ struct MetadataEditor: View {
         _tags = State(initialValue: session.metadata.tags.joined(separator: "\n"))
     }
 
+    @State private var compactPage = "Fields"
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
@@ -29,101 +32,27 @@ struct MetadataEditor: View {
                     .font(.title2).foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(session.draft != nil ? "Review PDF" : (session.record == nil ? "New reference" : "Edit metadata")).font(.title2.bold())
-                    if let draft = session.draft {
-                        Text("\(draft.originalName) · \(draft.extraction.pageCount) pages").lineLimit(1).foregroundStyle(.secondary)
+                    if let evidence = session.evidence {
+                        Text("\(session.draft?.originalName ?? session.record?.originalName ?? "PDF") · \(evidence.pageCount) \(evidence.pageCount == 1 ? "page" : "pages")").lineLimit(1).foregroundStyle(.secondary)
                     }
                 }
             }.padding(16)
             Divider()
-            HStack(alignment: .top, spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Picker("Fields", selection: $section) {
-                        ForEach(sections, id: \.self) { Text($0) }
-                    }.pickerStyle(.segmented).labelsHidden().padding(14)
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 11) {
-                            switch section {
-                            case "Reference":
-                                Picker("Category", selection: Binding(get: { metadata.category }, set: { newCategory in
-                                    metadata[.category] = newCategory.rawValue
-                                    if !newCategory.types.contains(metadata[.type]) { metadata[.type] = "" }
-                                })) { ForEach(Category.allCases) { Text($0.rawValue).tag($0) } }
-                                field(.title)
-                                if metadata.category == .analysis {
-                                    lines("Short summary", value: binding(.summary))
-                                    field(.noteID)
-                                    field(.revisionLabel)
-                                    field(.documentDate)
-                                    field(.website)
-                                } else {
-                                lines("Authors", value: $authors, hint: "One author per line", source: session.metadata.origins["authors"])
-                                field(.collaboration)
-                                }
-                                HStack(alignment: .top) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        caption("Material type")
-                                        Picker("Material type", selection: binding(.type)) {
-                                            Text("Unspecified").tag("")
-                                            ForEach(metadata.category.types, id: \.self) { Text($0) }
-                                        }.labelsHidden()
-                                    }
-                                    field(.year).frame(width: 92)
-                                }
-                                if metadata.category == .publications { field(.doi); field(.arxiv) }
-                                if metadata.category == .other { field(.website) }
-                            case "Overview":
-                                if metadata.category != .analysis { lines("Short summary", value: binding(.summary), height: 90) }
-                                lines("Abstract / extracted overview", value: binding(.abstract), source: metadata.origins["abstract"], height: 120)
-                            case "Publication":
-                                field(.journal)
-                                HStack { field(.volume); field(.issue) }
-                                field(.pages)
-                                field(.inspire)
-                                field(.website)
-                                lines("Abstract", value: binding(.abstract), height: 98)
-                            case "Review":
-                                Text("Checked fields will be saved as confirmed.").font(.caption).foregroundStyle(.secondary)
-                                Button("Confirm all fields") { keepPending.removeAll() }
-                                ForEach(metadata.populatedKeys.sorted(), id: \.self) { key in
-                                    Toggle(isOn: Binding(get: { !keepPending.contains(key) }, set: { checked in
-                                        if checked { keepPending.remove(key) } else { keepPending.insert(key) }
-                                    })) {
-                                        VStack(alignment: .leading) {
-                                            Text(Field(rawValue: key)?.label ?? key.capitalized)
-                                            Text(metadata.origins[key]?.rawValue ?? "Source unrecorded").font(.caption).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                }
-                            case "Citation":
-                                citationFields
-                            default:
-                                if metadata.category != .publications {
-                                    DisclosureGroup("Optional citation") { citationFields }
-                                }
-                                Picker("Reading status", selection: $reading) {
-                                    ForEach(ReadingState.allCases) { Text($0.rawValue).tag($0) }
-                                }
-                                lines("Collections", value: $collections, hint: "One collection per line")
-                                lines("Tags", value: $tags, hint: "One tag per line")
-                            }
-                        }.padding(.horizontal, 16).padding(.bottom, 16)
+            GeometryReader { bounds in
+                if let evidence = session.evidence, bounds.size.width >= 680 {
+                    HSplitView {
+                        form.frame(minWidth: 342, maxWidth: .infinity)
+                        openingPages(evidence).frame(minWidth: 208, idealWidth: bounds.size.width * 0.37, maxWidth: .infinity)
                     }
-                }.frame(maxWidth: .infinity)
-                if let draft = session.draft {
-                    Divider()
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("Opening pages", systemImage: "text.alignleft").font(.headline)
-                        Text("Suggestions come from first-page text. PDF attributes are labelled separately.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Divider()
-                        ScrollView {
-                            let text = draft.extraction.openingText
-                            Text(text.isEmpty ? "No selectable text. Enter the available details manually." : text)
-                                .font(.system(.callout, design: .serif)).lineSpacing(3).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }.padding(14).frame(width: 244).background(Color(nsColor: .controlBackgroundColor))
-                }
+                } else if let evidence = session.evidence {
+                    VStack(spacing: 0) {
+                        Picker("Review panel", selection: $compactPage) {
+                            Text("Fields").tag("Fields")
+                            Text("Opening pages").tag("Opening pages")
+                        }.pickerStyle(.segmented).labelsHidden().padding(10)
+                        if compactPage == "Fields" { form } else { openingPages(evidence) }
+                    }
+                } else { form }
             }
             if session.record?.verified == false {
                 HStack {
@@ -145,10 +74,94 @@ struct MetadataEditor: View {
                     .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).accessibilityIdentifier("saveMetadata")
             }.padding(14)
         }
-        .frame(width: session.draft == nil ? 500 : 730, height: 562)
+        .frame(minWidth: 360, idealWidth: session.evidence == nil ? 520 : 731, maxWidth: .infinity,
+               minHeight: 340, idealHeight: 557, maxHeight: .infinity)
         .disabled(model.busy)
     }
 
+    private var form: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Picker("Fields", selection: $section) {
+                ForEach(sections, id: \.self) { Text($0) }
+            }.pickerStyle(.menu).padding(.horizontal, 16).padding(.vertical, 10)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 11) {
+                    switch section {
+                    case "Reference":
+                        typePicker
+                        field(.title)
+                        if metadata.kind == .analysis {
+                            lines("Short summary", value: binding(.summary))
+                        } else {
+                            let people = [.lecture, .presentation].contains(metadata.kind) ? "Authors / speakers" : "Authors"
+                            lines(people, value: $authors, hint: "One name per line", source: session.metadata.origins["authors"])
+                        }
+                        ForEach(metadata.kind.specificFields) { field($0) }
+                        if metadata.kind == .unclassified && metadata.category == .publications {
+                            field(.doi)
+                            field(.arxiv)
+                        }
+                    case "Overview":
+                        if metadata.category != .analysis { lines("Short summary", value: binding(.summary), height: 90) }
+                        lines("Abstract / extracted overview", value: binding(.abstract), source: metadata.origins["abstract"], height: 120)
+                    case "Publication":
+                        field(.publicationDate)
+                        field(.publicationReference)
+                        field(.arxivSubmitted)
+                        field(.affiliation)
+                        field(.journal)
+                        field(.doi)
+                        field(.arxiv)
+                        HStack { field(.volume); field(.issue) }
+                        field(.pages)
+                        field(.inspire)
+                        field(.website)
+                        lines("Abstract", value: binding(.abstract), height: 98)
+                    case "Review":
+                        Text("Checked fields will be saved as confirmed.").font(.caption).foregroundStyle(.secondary)
+                        Button("Confirm all fields") { keepPending.removeAll() }
+                        ForEach(metadata.populatedKeys.sorted(), id: \.self) { key in
+                            Toggle(isOn: Binding(get: { !keepPending.contains(key) }, set: { checked in
+                                if checked { keepPending.remove(key) } else { keepPending.insert(key) }
+                            })) {
+                                VStack(alignment: .leading) {
+                                    Text(Field(rawValue: key)?.label ?? key.capitalized)
+                                    Text(metadata.origins[key]?.rawValue ?? "Source unrecorded").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    case "Citation":
+                        citationFields
+                    default:
+                        if metadata.category != .publications {
+                            DisclosureGroup("Optional citation") { citationFields }
+                        }
+                        Picker("Reading status", selection: $reading) {
+                            ForEach(ReadingState.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        lines("Collections", value: $collections, hint: "One collection per line")
+                        lines("Tags", value: $tags, hint: "One tag per line")
+                    }
+                }.padding(.horizontal, 16).padding(.bottom, 16)
+            }
+        }
+    }
+
+    private func openingPages(_ evidence: Extraction) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Opening pages", systemImage: "text.alignleft").font(.headline)
+            Text("Extracted from the first three pages.")
+                .font(.caption).foregroundStyle(.secondary)
+            Divider()
+            ScrollView {
+                let text = evidence.openingText
+                Text(text.isEmpty ? "No selectable text. Enter the available details manually." : text)
+                    .font(.system(.callout, design: .serif)).lineSpacing(3).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }.padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(Color(nsColor: .controlBackgroundColor))
+
+    }
     @ViewBuilder private var citationFields: some View {
         field(.citationKey)
         lines("BibTeX", value: binding(.bibtex), height: 150, monospaced: true)
@@ -173,7 +186,25 @@ struct MetadataEditor: View {
         }
     }
     private var sections: [String] {
-        metadata.category == .publications ? ["Reference", "Publication", "Overview", "Citation", "Organize", "Review"] : ["Reference", "Overview", "Organize", "Review"]
+        metadata.kind == .analysis ? ["Reference", "Overview", "Organize", "Review"] : ["Reference", "Publication", "Overview", "Citation", "Organize", "Review"]
+    }
+
+    private var typePicker: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Picker("Material type", selection: Binding(get: {
+                customType || MaterialType(rawValue: metadata.typeName) == nil ? "Custom…" : metadata.typeName
+            }, set: { value in
+                customType = value == "Custom…"
+                metadata[.type] = customType ? "" : value
+                metadata[.category] = (MaterialType(rawValue: value)?.category ?? .other).rawValue
+            })) {
+                ForEach(MaterialType.allCases) { Text($0.rawValue).tag($0.rawValue) }
+                Text("Custom…").tag("Custom…")
+            }
+            if customType || MaterialType(rawValue: metadata.typeName) == nil {
+                TextField("Custom type", text: binding(.type)).textFieldStyle(.roundedBorder)
+            }
+        }
     }
 
     private func binding(_ field: Field) -> Binding<String> {
@@ -193,7 +224,7 @@ struct MetadataEditor: View {
     private func field(_ key: Field) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             caption(key.label, source: metadata[key] == session.metadata[key] ? session.metadata.origins[key.rawValue] : .manual)
-            TextField(key.label, text: binding(key)).labelsHidden().textFieldStyle(.roundedBorder)
+            TextField(key.label, text: binding(key), axis: .vertical).lineLimit(1...5).labelsHidden().textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("field-\(key.rawValue)")
         }
     }

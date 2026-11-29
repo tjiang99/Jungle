@@ -11,8 +11,8 @@ extension Workspace {
         case .selection: items = visible.filter { selectionIDs.contains($0.id) }
         case .collection:
             guard case .collection(let name) = scope else { return }
-            items = records.filter { $0.metadata.collections.contains(name) }
-        case .library: items = records
+            items = records.filter(Scope.collection(name).includes)
+        case .library: items = records.filter(Scope.all.includes)
         }
         busy = true
         Task {
@@ -137,7 +137,7 @@ struct TemplateSheet: View {
                 Button("Cancel") { model.showTemplate = false }
                 Button("Save Template") { model.templateText = text; model.showTemplate = false }.keyboardShortcut(.defaultAction)
             }
-        }.padding().frame(width: 500, height: 340)
+        }.padding().frame(minWidth: 360, idealWidth: 500, maxWidth: .infinity, minHeight: 250, idealHeight: 340, maxHeight: .infinity)
     }
 }
 

@@ -18,7 +18,7 @@ struct MaterialDetail: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
-                    Label(item.metadata[.type].isEmpty ? item.metadata.category.rawValue : item.metadata[.type],
+                    Label(item.metadata.typeName,
                           systemImage: "doc.text").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     Spacer()
                     Menu {
@@ -36,7 +36,7 @@ struct MaterialDetail: View {
                     }
                     .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Reading status, \(item.reading.rawValue)").accessibilityIdentifier("readingMenu")
                 }
-                Text(item.displayTitle).font(.title2.weight(.semibold)).lineLimit(3).textSelection(.enabled)
+                Text(item.displayTitle).help(item.displayTitle).font(.title2.weight(.semibold)).lineLimit(3).textSelection(.enabled)
                 let byline = (item.metadata.authors + [item.metadata[.year]]).filter { !$0.isEmpty }.joined(separator: " · ")
                 if !byline.isEmpty { Text(byline).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
                 if !item.metadata[.summary].isEmpty {
@@ -50,8 +50,8 @@ struct MaterialDetail: View {
                 }
                 HStack {
                     Picker("View", selection: $tab) {
-                        ForEach(item.metadata.category == .publications ? ["PDF", "Metadata", "Citation"] : ["PDF", "Metadata"], id: \.self) { Text($0) }
-                    }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                        ForEach(item.metadata.kind == .analysis ? ["PDF", "Metadata"] : ["PDF", "Metadata", "Citation"], id: \.self) { Text($0) }
+                    }.pickerStyle(.menu).labelsHidden().accessibilityIdentifier("detailTab")
                     Spacer()
                     Menu {
                         if !item.metadata[.notePath].isEmpty { Button("Open Linked Note") { model.openNote(item) } }
@@ -65,7 +65,7 @@ struct MaterialDetail: View {
             Divider()
             switch tab {
             case "PDF":
-                if let url { PDFReader(url: url) }
+                if let url { PDFReader(url: url, preferences: model.preferences, recordID: item.id) }
                 else { ContentUnavailableView("No PDF attached", systemImage: "doc") }
             case "Citation":
                 ScrollView {
@@ -83,8 +83,12 @@ struct MaterialDetail: View {
             default:
                 ScrollView {
                     VStack(alignment: .leading, spacing: 13) {
+                        if PublicIdentifier(item.metadata) != nil {
+                            Button("Fetch Metadata…") { model.lookupItem = item }.accessibilityIdentifier("fetchMetadata")
+                        }
+                        information(.title)
                         if !item.metadata.authors.isEmpty { value("Authors", item.metadata.authors.joined(separator: "\n")) }
-                        ForEach(item.metadata.category == .analysis ? [Field.noteID, .revisionLabel, .documentDate, .summary, .abstract] : [Field.collaboration, .year, .journal, .volume, .issue, .pages, .doi, .arxiv, .inspire, .website, .summary, .abstract]) {
+                        ForEach(metadataFields) {
                             if !item.metadata[$0].isEmpty { information($0) }
                         }
                         if !item.metadata.collections.isEmpty { value("Collections", item.metadata.collections.joined(separator: ", ")) }
@@ -103,8 +107,14 @@ struct MaterialDetail: View {
         }
     }
 
+    private var metadataFields: [Field] {
+        let details: [Field] = [.publicationReference, .publicationDate, .affiliation, .collaboration, .journal, .volume, .issue, .pages, .doi, .arxiv, .arxivSubmitted, .inspire, .summary, .abstract]
+        return (item.metadata.kind.specificFields + details).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+    }
     private func information(_ field: Field) -> some View {
-        value(field == .abstract ? "Abstract / overview · " + (item.metadata.origins[field.rawValue]?.rawValue ?? "Source unrecorded") : field.label, item.metadata[field].isEmpty ? "—" : item.metadata[field])
+        let label = [field.label, item.metadata.origins[field.rawValue]?.rawValue,
+                     item.metadata.pendingFields?.contains(field.rawValue) == true ? "Needs review" : nil].compactMap { $0 }.joined(separator: " · ")
+        return value(label, item.metadata[field].isEmpty ? "—" : item.metadata[field])
     }
     private func value(_ label: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -116,6 +126,9 @@ struct MaterialDetail: View {
 
 private struct PDFReader: View {
     let url: URL
+    let preferences: UserDefaults
+    let recordID: UUID
+    private var pageKey: String { "lastPDFPage." + recordID.uuidString }
     @State private var document: PDFDocument?
     @State private var failed = false
     @State private var reader = PDFView()
@@ -124,7 +137,7 @@ private struct PDFReader: View {
         Group {
             if let document {
                 VStack(spacing: 0) {
-                    NativePDF(reader: reader, document: document)
+                    NativePDF(reader: reader, document: document, initialPage: preferences.integer(forKey: pageKey))
                     Divider()
                     HStack(spacing: 12) {
                         Button { reader.goToPreviousPage(nil) } label: { Image(systemName: "chevron.left") }
@@ -152,7 +165,12 @@ private struct PDFReader: View {
             else { failed = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: reader)) { _ in
-            if let doc = reader.document, let current = reader.currentPage { page = doc.index(for: current) + 1 }
+            if let doc = reader.document, let current = reader.currentPage {
+                let index = doc.index(for: current)
+                guard (0..<doc.pageCount).contains(index) else { return }
+                page = index + 1
+                preferences.set(index, forKey: pageKey)
+            }
         }
     }
 }
@@ -160,11 +178,13 @@ private struct PDFReader: View {
 private struct NativePDF: NSViewRepresentable {
     let reader: PDFView
     let document: PDFDocument
+    let initialPage: Int
     func makeNSView(context: Context) -> PDFView {
         reader.displayMode = .singlePageContinuous
         reader.displaysPageBreaks = true
         reader.document = document
         reader.autoScales = true
+        if let target = document.page(at: max(0, min(initialPage, document.pageCount - 1))) { reader.go(to: target) }
         return reader
     }
     func updateNSView(_ nsView: PDFView, context: Context) {}

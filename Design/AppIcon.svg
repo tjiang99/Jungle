@@ -1,6 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <rect x="64" y="64" width="896" height="896" rx="198" fill="#2e4056"/>
-  <path d="M247 294a29 29 0 0 1 29-29h334a29 29 0 0 1 29 29v412a29 29 0 0 1-29 29H276a29 29 0 0 1-29-29z" fill="#abbfd1" transform="rotate(-10 443 500)"/>
-  <rect x="362" y="297" width="388" height="486" rx="28" fill="#f2f5f5"/>
-  <path d="M572 297h92v177l-46-30-46 30z" fill="#608ab0"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>ResearchLibrary</title>
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#3d91dc"/><stop offset="1" stop-color="#1e55ab"/>
+    </linearGradient>
+    <path id="sheet" d="M242 490q-18-10-3-25l273-272q15-15 34-5l238 125q19 10 4 26L515 611q-15 15-34 5z"/>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="198" fill="#f9fbfe" stroke="#e3eaf3" stroke-width="3"/>
+  <g stroke="#f9fbfe" stroke-width="18" stroke-linejoin="round">
+    <use href="#sheet" transform="translate(0 208)" fill="#8fb9df"/>
+    <use href="#sheet" transform="translate(0 115)" fill="#528cca"/>
+    <use href="#sheet" transform="translate(0 22)" fill="url(#paper)"/>
+  </g>
+  <path d="m613 254 70 37-92 92-7-42-63 5z" fill="#e9f5ff"/>
 </svg>

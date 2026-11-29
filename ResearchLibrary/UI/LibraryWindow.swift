@@ -2,18 +2,25 @@ import SwiftUI
 
 struct LibraryWindow: View {
     @ObservedObject var model: Workspace
+    @State private var sidebarScope: Scope? = .all
+    @State private var listSelection = Set<UUID>()
     @FocusState private var searching: Bool
+    @State private var visibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
         Group {
             if let store = model.store {
-                NavigationSplitView {
+                NavigationSplitView(columnVisibility: $visibility) {
                     sidebar(store: store)
                         .navigationSplitViewColumnWidth(min: 150, ideal: 185, max: 260)
                 } content: {
                     catalog.navigationSplitViewColumnWidth(min: 230, ideal: 310, max: 560)
                 } detail: {
-                    if let item = model.selected {
+                    if let item = model.selected, item.deleted {
+                        ContentUnavailableView { Label("Recently Deleted", systemImage: "trash") } description: { Text(item.displayTitle) } actions: {
+                            ManagementActions(model: model, items: model.visible.filter { model.selectionIDs.contains($0.id) })
+                        }
+                    } else if let item = model.selected {
                         MaterialDetail(model: model, item: item, url: store.pdfURL(for: item)).id(item.id)
                     } else {
                         ContentUnavailableView("Select a reference", systemImage: "doc.text.magnifyingglass",
@@ -21,14 +28,24 @@ struct LibraryWindow: View {
                     }
                 }
                 .navigationSplitViewStyle(.balanced)
+                .onAppear {
+                    switch model.preferences.string(forKey: "libraryColumns") {
+                    case "detail": visibility = .detailOnly
+                    case "double": visibility = .doubleColumn
+                    default: visibility = .all
+                    }
+                }
+                .onChange(of: visibility) { _, value in
+                    model.preferences.set(value == .detailOnly ? "detail" : value == .doubleColumn ? "double" : "all", forKey: "libraryColumns")
+                }
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
                         Menu { ExportActions(model: model) } label: { Label("Export BibTeX", systemImage: "square.and.arrow.up") }
                             .accessibilityIdentifier("exportMenu")
                         Button { model.edit() } label: { Label("New Reference", systemImage: "square.and.pencil") }
                             .help("New reference (⌘N)").accessibilityIdentifier("newReference")
-                        Button { model.importFolder() } label: { Label("Import Folder", systemImage: "folder.badge.plus") }.accessibilityIdentifier("importFolder")
-                        Button { model.importPDF() } label: { Label("Import PDF", systemImage: "square.and.arrow.down") }
+                        Button { model.importFolder() } label: { Label("Import Directory", systemImage: "folder.badge.plus") }.accessibilityIdentifier("importFolder")
+                        Button { model.importPDF() } label: { Label("Import PDF Files", systemImage: "square.and.arrow.down") }
                             .help("Import PDF (⌘I)").accessibilityIdentifier("importPDF")
                     }
                 }
@@ -50,14 +67,31 @@ struct LibraryWindow: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).disabled(model.busy)
             }
         }
+        .background(WindowPreferences(name: model.windowPreferenceName))
         .overlay(alignment: .bottomTrailing) {
             if model.busy { ProgressView().controlSize(.small).padding(10).background(.regularMaterial, in: Capsule()).padding(12) }
+        }
+        .sheet(item: $model.lookupItem) { item in
+            if let id = PublicIdentifier(item.metadata) { CatalogLookupSheet(model: model, item: item, identifier: id) }
         }
         .sheet(isPresented: $model.showTemplate) { TemplateSheet(model: model, text: model.templateText) }
         .sheet(item: $model.batch) { batch in BatchSheet(batch: batch, model: model) }
         .sheet(item: $model.editor) { session in
             MetadataEditor(model: model, session: session).interactiveDismissDisabled(model.busy)
         }
+        .alert("Upgrade this library?", isPresented: Binding(get: { model.upgradeRequest != nil }, set: { if !$0 { model.upgradeRequest = nil } }),
+               presenting: model.upgradeRequest) { request in
+            Button("Cancel", role: .cancel) {}
+            Button("Back Up and Upgrade") { model.approveUpgrade(request) }
+        } message: { request in
+            Text("\(request.url.path) uses schema v\(request.version). ResearchLibrary will save a verified database copy in Backups, then upgrade the catalog to v3.")
+        }
+        .confirmationDialog("Permanently delete \(model.purgeSelection.count) selected reference(s)?",
+                            isPresented: Binding(get: { !model.purgeSelection.isEmpty }, set: { if !$0 { model.purgeSelection = [] } }),
+                            titleVisibility: .visible, presenting: model.purgeSelection) { items in
+            Button("Delete Permanently", role: .destructive) { model.manage(items, .purge) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("Unreferenced managed PDF copies will also be deleted. This action cannot be undone.") }
         .alert("ResearchLibrary", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
             Button("OK") { model.message = nil }
         } message: { Text(model.message ?? "") }
@@ -65,28 +99,39 @@ struct LibraryWindow: View {
 
     private func sidebar(store: LibraryStore) -> some View {
         VStack(spacing: 0) {
-            List(selection: $model.scope) {
+            List(selection: $sidebarScope) {
                 Section("Library") {
                     scopeRow(.all, "books.vertical")
                     scopeRow(.unreviewed, "checklist")
+                    scopeRow(.deleted, "trash")
                 }
-                Section("Material categories") {
-                    ForEach(Category.allCases) { category in scopeRow(.category(category), "folder") }
+                Section("Material types") {
+                    let types = Set(model.records.filter(Scope.all.includes).map(\.metadata.typeName)).sorted()
+                    ForEach(types, id: \.self) { name in scopeRow(.type(name), "doc.text") }
                 }
                 Section("Reading status") {
                     ForEach(ReadingState.allCases) { state in scopeRow(.state(state), state.symbol) }
                 }
                 Section("Collections") {
-                    let names = Set(model.records.flatMap(\.metadata.collections)).sorted()
+                    let paths = model.records.filter(Scope.all.includes).flatMap(\.metadata.collections)
+                    let names = CollectionBranch.roots(paths)
                     if names.isEmpty { Text("No collections").font(.callout).foregroundStyle(.tertiary) }
-                    ForEach(names, id: \.self) { name in scopeRow(.collection(name), "folder") }
+                    OutlineGroup(names, children: \.children) { branch in
+                        scopeRow(.collection(branch.path), "folder", label: branch.name)
+                    }
                 }
                 Section("Tags") {
-                    let tags = Set(model.records.flatMap(\.metadata.tags)).sorted()
+                    let tags = Set(model.records.filter(Scope.all.includes).flatMap(\.metadata.tags)).sorted()
                     if tags.isEmpty { Text("No tags").font(.callout).foregroundStyle(.tertiary) }
                     ForEach(tags, id: \.self) { tag in scopeRow(.tag(tag), "tag") }
                 }
             }.listStyle(.sidebar)
+            .onChange(of: model.scope, initial: true) { _, scope in sidebarScope = scope }
+            .onChange(of: sidebarScope) { _, scope in
+                Task { @MainActor in
+                    if sidebarScope == scope, model.scope != scope { model.scope = scope }
+                }
+            }
             Divider()
             Button { model.chooseLibrary() } label: {
                 HStack {
@@ -99,9 +144,12 @@ struct LibraryWindow: View {
         }
     }
 
-    private func scopeRow(_ scope: Scope, _ symbol: String) -> some View {
-        Label(scope.name, systemImage: symbol)
-            .badge(model.records.filter(scope.includes).count)
+    private func scopeRow(_ scope: Scope, _ symbol: String, label: String? = nil) -> some View {
+        Label {
+            Text(label ?? scope.name).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        } icon: { Image(systemName: symbol) }
+            .help(label ?? scope.name)
+            .badge(model.scopeCounts[scope, default: 0])
             .tag(scope)
     }
 
@@ -111,6 +159,7 @@ struct LibraryWindow: View {
                 HStack {
                     Text(model.scope?.name ?? "All Materials").font(.title2.bold()).lineLimit(1)
                     Spacer()
+                    if model.scope != .deleted { FilterMenu(model: model) }
                     Menu {
                         Picker("Sort by", selection: $model.ordering) { ForEach(Ordering.allCases, id: \.self) { Text($0.rawValue) } }
                     } label: { Image(systemName: "arrow.up.arrow.down") }
@@ -130,11 +179,16 @@ struct LibraryWindow: View {
             if model.visible.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: model.records.isEmpty ? "tray" : "magnifyingglass").font(.title).foregroundStyle(.secondary)
-                    Text(model.records.isEmpty ? "Your library is empty" : "No matching materials").font(.headline)
-                    if model.records.isEmpty { Button("Import PDF…") { model.importPDF() } }
+                    Text(model.scope == .deleted ? "Recently Deleted is empty" : model.records.isEmpty ? "Your library is empty" : "No matching materials").font(.headline)
+                    if model.filters != CatalogFilters() { Button("Clear Filters") { model.filters = CatalogFilters() } }
+                    if model.records.isEmpty && model.scope != .deleted {
+                        Button("Import PDF Files…") { model.importPDF() }
+                        Button("Import Directory…") { model.importFolder() }
+                        Text("Or drop files and folders here.").font(.caption).foregroundStyle(.secondary)
+                    }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(model.visible, selection: Binding(get: { model.selectionIDs }, set: model.select)) { item in
+                List(model.visible, selection: $listSelection) { item in
                     VStack(alignment: .leading, spacing: 5) {
                         Text(item.displayTitle).font(.headline).lineLimit(2)
                         let byline = ([item.metadata[.collaboration]].filter { !$0.isEmpty } + item.metadata.authors).joined(separator: " · ")
@@ -144,15 +198,34 @@ struct LibraryWindow: View {
                             Text(item.reading.rawValue).accessibilityIdentifier("rowReadingState")
                             if !item.metadata[.year].isEmpty { Text("·"); Text(item.metadata[.year]) }
                             Spacer()
+                            if !item.verified || item.metadata[.title].isEmpty {
+                                Image(systemName: "checklist").help(item.verified ? "Missing title" : "Metadata needs review")
+                            }
                             if item.pdfPath != nil { Image(systemName: "paperclip") }
                         }.font(.caption).foregroundStyle(.secondary)
-                    }.padding(.vertical, 5).tag(item.id)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 5).contentShape(Rectangle()).tag(item.id)
                 }.listStyle(.inset)
+                .environment(\.defaultMinListRowHeight, 64)
+                .contextMenu(forSelectionType: UUID.self) { ids in
+                    ManagementActions(model: model, items: model.visible.filter { ids.contains($0.id) })
+                }
             }
             Divider()
-            Text("\(model.visible.count) \(model.visible.count == 1 ? "material" : "materials")")
-                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.vertical, 8)
+            HStack {
+                Text("\(model.visible.count) \(model.visible.count == 1 ? "material" : "materials")")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Menu("Import") {
+                    Button("Import PDF Files…") { model.importPDF() }
+                    Button("Import Directory…") { model.importFolder() }
+                }.fixedSize().help("Choose files or a directory, or drop them onto the library window")
+            }.padding(.horizontal, 14).padding(.vertical, 6)
         }
+        .onChange(of: model.selectionIDs, initial: true) { _, ids in listSelection = ids }
+        .onChange(of: listSelection) { _, ids in model.select(ids) }
         .background { Button("Find") { searching = true }.keyboardShortcut("f").hidden() }
     }
 }

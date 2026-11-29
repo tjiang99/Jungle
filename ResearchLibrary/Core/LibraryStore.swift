@@ -20,9 +20,10 @@ final class ImportDraft {
 actor LibraryStore {
     nonisolated let root: URL
     private let db: SQLite
+    private(set) var cleanupWarning: String?
     private static let columns = "id, metadata_json, reading, imported, modified, revision, verified, pdf_path, sha256, original_name"
 
-    init(root selected: URL) throws {
+    init(root selected: URL, allowUpgrade: Bool = true) throws {
         let files = FileManager.default
         root = selected.resolvingSymlinksInPath().standardizedFileURL
         let database = root.appendingPathComponent("library.sqlite")
@@ -38,15 +39,17 @@ actor LibraryStore {
             }
         }
         db = try SQLite(at: database, create: create)
-        try db.migrate(create: create)
+        try db.migrate(create: create, allowUpgrade: allowUpgrade)
         for name in ["PDFs", "Exports", "Backups"] {
             try files.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
         }
         try StagedPDF.recover(in: root.appendingPathComponent("PDFs"), db: db)
+        do { try Self.finishRemovals(root: root, db: db) }
+        catch { cleanupWarning = error.localizedDescription }
     }
 
     func records() throws -> [Material] {
-        try db.rows("SELECT \(Self.columns) FROM materials ORDER BY imported DESC, id", map: Self.decode)
+        try db.rows("SELECT \(Self.columns),deleted FROM materials ORDER BY imported DESC, id", map: Self.decode)
     }
 
     private static func decode(_ row: Statement) throws -> Material {
@@ -58,7 +61,7 @@ actor LibraryStore {
         if metadata.pendingFields == nil && row.text(6) != "1" { metadata.pendingFields = metadata.populatedKeys }
         return Material(id: id, metadata: metadata, reading: state, imported: Date(timeIntervalSince1970: created),
                         modified: Date(timeIntervalSince1970: updated), revision: revision, verified: row.text(6) == "1",
-                        pdfPath: row.text(7), hash: row.text(8), originalName: row.text(9))
+                        pdfPath: row.text(7), hash: row.text(8), originalName: row.text(9), deleted: row.text(10) == "1")
     }
 
     private func checkDuplicate(_ hash: String) throws {
@@ -73,6 +76,7 @@ actor LibraryStore {
         }
         guard source.standardizedFileURL.path == sourceFile.standardizedFileURL.path,
               !ImportFiles.within(sourceFile, root) else { throw LibraryError.message("Choose a source outside the managed library, without symbolic links.") }
+        try checkDuplicate(PDFExtraction.hash(sourceFile))
         let snapshot = try StagedPDF(in: root.appendingPathComponent("PDFs"))
         let hash = try snapshot.copy(from: sourceFile)
         try checkDuplicate(hash)
@@ -83,7 +87,7 @@ actor LibraryStore {
     }
 
     func potentialMatches(_ metadata: Metadata, excluding id: UUID? = nil) throws -> [UUID] {
-        try db.rows("SELECT id FROM materials WHERE (doi_key=? OR arxiv_key=?) AND id != ?",
+        try db.rows("SELECT id FROM materials WHERE (doi_key=? OR arxiv_key=?) AND id != ? AND deleted=0",
                     [metadata.identifier(.doi), metadata.identifier(.arxiv), id?.uuidString ?? ""]) { UUID(uuidString: $0.text(0) ?? "") }.compactMap { $0 }
     }
 
@@ -138,14 +142,113 @@ actor LibraryStore {
         }
     }
 
-    func update(_ material: Material, metadata: Metadata, reading: ReadingState, confirmReview: Bool = true) throws {
+    func update(_ material: Material, metadata: Metadata, reading: ReadingState, confirmReview: Bool = true, catalogOrigins: [String: Origin] = [:]) throws {
         var reviewed = metadata
         reviewed.review(changesFrom: material.metadata)
+        reviewed.origins.merge(catalogOrigins) { _, verified in verified }
         let json = String(decoding: try JSONEncoder().encode(reviewed), as: UTF8.self)
         try db.execute("""
             UPDATE materials SET metadata_json=?, reading=?, modified=?, revision=revision+1, verified=?, doi_key=?, arxiv_key=?
-            WHERE id=? AND revision=?
+            WHERE id=? AND revision=? AND deleted=0
             """, [json, reading.rawValue, String(Date().timeIntervalSince1970), (confirmReview ? reviewed.pendingFields?.isEmpty != false : material.verified) ? "1" : "0", reviewed.identifier(.doi), reviewed.identifier(.arxiv), material.id.uuidString, String(material.revision)])
         guard db.changed == 1 else { throw LibraryError.message("The record changed in another window or process. Reopen the editor to use the latest version.") }
+    }
+}
+
+enum CatalogOperation {
+    case trash, restore, purge, removeFromCollection(String)
+}
+
+extension LibraryStore {
+    func manage(_ items: [Material], operation: CatalogOperation) throws {
+        try db.transaction {
+            for item in items {
+                let match = [item.id.uuidString, String(item.revision)]
+                switch operation {
+                case .trash, .restore:
+                    let restore: Bool
+                    if case .restore = operation { restore = true } else { restore = false }
+                    if restore, let hash = item.hash {
+                        guard let url = pdfURL(for: item), FileManager.default.fileExists(atPath: url.path),
+                              try PDFExtraction.hash(url) == hash else {
+                            throw LibraryError.message("The managed PDF is missing or has changed. Repair its copy before restoring the reference.")
+                        }
+                    }
+                    try db.execute("UPDATE materials SET deleted=?, revision=revision+1 WHERE id=? AND revision=? AND deleted=?",
+                                   [restore ? "0" : "1"] + match + [restore ? "1" : "0"])
+                case .removeFromCollection(let path):
+                    var metadata = item.metadata
+                    metadata.collections.removeAll { $0 == path || $0.hasPrefix(path + "/") }
+                    try update(item, metadata: metadata, reading: item.reading, confirmReview: false)
+                    continue
+                case .purge:
+                    if let hash = item.hash {
+                        guard pdfURL(for: item) != nil else { throw LibraryError.message("The managed PDF path needs repair before permanent deletion.") }
+                        try db.execute("INSERT OR IGNORE INTO pending_pdf_removal VALUES (?)", [hash])
+                    }
+                    try db.execute("DELETE FROM materials WHERE id=? AND revision=? AND deleted=1", match)
+                }
+                guard db.changed == 1 else {
+                    throw LibraryError.message("The selection changed. Refresh your selection and try again.")
+                }
+            }
+        }
+        if case .purge = operation {
+            do { try Self.finishRemovals(root: root, db: db); cleanupWarning = nil }
+            catch {
+                let message = "Records were deleted. Managed PDF cleanup will retry when the library opens. " + error.localizedDescription
+                cleanupWarning = message
+                throw LibraryError.message(message)
+            }
+        }
+    }
+
+    private static func finishRemovals(root: URL, db: SQLite) throws {
+        try db.transaction {
+            for hash in try db.rows("SELECT hash FROM pending_pdf_removal", map: { $0.text(0) ?? "" }) {
+                guard hash.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil else {
+                    throw LibraryError.message("Invalid managed file cleanup entry.")
+                }
+                let path = "PDFs/" + hash + ".pdf"
+                if try db.rows("SELECT 1 FROM materials WHERE pdf_path=? OR sha256=? LIMIT 1", [path, hash], map: { _ in true }).isEmpty {
+                    let file = root.appendingPathComponent(path)
+                    guard file.deletingLastPathComponent().resolvingSymlinksInPath().path == root.appendingPathComponent("PDFs").path else {
+                        throw LibraryError.message("The managed PDF folder was replaced.")
+                    }
+                    var info = stat()
+                    if lstat(file.path, &info) == 0 {
+                        guard (info.st_mode & S_IFMT) == S_IFREG, try PDFExtraction.hash(file) == hash else {
+                            throw LibraryError.message("An unexpected file occupies the managed PDF path.")
+                        }
+                        try FileManager.default.removeItem(at: file)
+                    } else if errno != ENOENT {
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                }
+                try db.execute("DELETE FROM pending_pdf_removal WHERE hash=?", [hash])
+            }
+        }
+    }
+
+    func addCollection(_ name: String, to id: UUID) throws {
+        try db.transaction {
+            guard let item = try db.rows("SELECT \(Self.columns),deleted FROM materials WHERE id=?",
+                                         [id.uuidString], map: Self.decode).first, !item.deleted else {
+                throw LibraryError.message("This PDF is in Recently Deleted. Restore it to add it to a collection.")
+            }
+            var values = item.metadata
+            guard !values.collections.contains(name) else { return }
+            values.collections.append(name)
+            try update(item, metadata: values, reading: item.reading, confirmReview: false)
+        }
+    }
+}
+
+extension LibraryStore {
+    func applyCatalog(_ proposal: CatalogProposal, selected: Set<String>, to item: Material) throws {
+        let updated = proposal.apply(selected, to: item.metadata)
+        guard updated != item.metadata else { return }
+        try update(item, metadata: updated, reading: item.reading,
+                   catalogOrigins: updated.origins.filter { $0.value == proposal.origin })
     }
 }

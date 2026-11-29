@@ -31,10 +31,13 @@ final class BatchFlowTests: XCTestCase {
         let start = app.buttons["startBatch"]
         XCTAssertTrue(start.waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "value BEGINSWITH '3 PDFs found'")).firstMatch.exists)
+        capture("directory-preview", app.windows["library"])
+        app.checkBoxes["Preserve folders as nested collections"].click()
         start.click()
         let review = app.buttons["Review imported materials"]
         XCTAssertTrue(review.waitForExistence(timeout: 12))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "value BEGINSWITH '1 imported · 1 failed · 1 exact'")).firstMatch.exists)
+        capture("directory-results", app.windows["library"])
         app.buttons["Save Report…"].click()
         let saveReport = app.buttons["Save"]
         XCTAssertTrue(saveReport.waitForExistence(timeout: 8))

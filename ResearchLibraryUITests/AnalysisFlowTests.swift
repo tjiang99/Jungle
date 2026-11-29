@@ -46,6 +46,7 @@ final class AnalysisFlowTests: XCTestCase {
         XCTAssertEqual(identifier.value as? String, "LHCb-ANA-2026-012")
         XCTAssertEqual(app.textFields["field-revisionLabel"].value as? String, "v3")
         XCTAssertFalse(app.textFields["field-doi"].exists)
+        capture("analysis-review", app.windows["library"])
         app.buttons["saveMetadata"].click()
         XCTAssertTrue(app.staticTexts["pageCounter"].waitForExistence(timeout: 8))
         app.menuButtons["noteActions"].click()
