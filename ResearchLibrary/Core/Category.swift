@@ -35,10 +35,12 @@ enum MaterialType: String, CaseIterable, Identifiable {
         switch self {
         case .analysis: return [.noteID, .revisionLabel, .documentDate, .website]
         case .thesis: return [.institution, .degree, .year, .website]
-        case .book, .chapter: return [.editors, .publisher, .edition, .isbn, .year, .website]
+        case .book: return [.editors, .publisher, .edition, .isbn, .year, .website]
+        case .chapter: return [.bookTitle, .editors, .publisher, .edition, .isbn, .year, .website]
         case .presentation, .lecture: return [.event, .institution, .documentDate, .website]
         case .report: return [.institution, .publicationReference, .year, .website]
-        case .journal, .preprint, .proceedings: return [.collaboration, .year, .journal, .doi, .arxiv, .website]
+        case .proceedings: return [.bookTitle, .event, .year, .doi, .arxiv, .website]
+        case .journal, .preprint: return [.collaboration, .year, .journal, .doi, .arxiv, .website]
         default: return [.year, .website]
         }
     }

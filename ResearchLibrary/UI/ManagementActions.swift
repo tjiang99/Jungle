@@ -34,6 +34,7 @@ struct ManagementActions: View {
                     .keyboardShortcut(shortcuts ? KeyboardShortcut("r", modifiers: [.command, .shift]) : nil)
                 Button("Delete Permanently…", role: .destructive) { model.purgeSelection = items }
             } else {
+                RepairActions(model: model, items: items)
                 if let item = items.first, items.count == 1 {
                     if let url = model.store?.pdfURL(for: item) {
                         Button("Open PDF in Default App") {
@@ -52,9 +53,12 @@ struct ManagementActions: View {
                         Button("Switch to Indexed Original…") { model.relinkPDF(item) }
                     }
                     if !item.metadata[.notePath].isEmpty { Button("Open Associated Note") { model.openNote(item) } }
-                    if PublicIdentifier(item.metadata) != nil {
-                        Button("Fetch Metadata…") { model.lookupItem = item }
+                    if !PublicIdentifier.options(item.metadata, includePending: true).isEmpty {
+                        Button("Fetch Metadata…") { model.bibOnly = false; model.lookupItem = item }
                     }
+                    Button("Fetch BibTeX…") { model.bibOnly = true; model.lookupItem = item }.disabled(PublicIdentifier.options(item.metadata, includePending: true).isEmpty)
+                    Button("Generate BibTeX…") { model.repair = RepairRequest(items: [item], mode: .generate) }.disabled(!item.metadata[.bibtex].isEmpty)
+                    Button("Edit BibTeX…") { model.edit(item, section: "Citation") }
                     Button("Copy BibTeX") { model.copyBib(item) }
                     if let url = URL(string: item.metadata[.website]), ["http","https"].contains(url.scheme?.lowercased()), url.host != nil {
                         Button("Copy Website Link") {

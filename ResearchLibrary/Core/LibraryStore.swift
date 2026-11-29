@@ -129,6 +129,7 @@ actor LibraryStore {
                 catch { draft?.snapshot.retainForRecovery = true }
             }
         }) {
+            try checkCitation(reviewed, excluding: nil)
             var relative: String?
             if let draft {
                 guard draft.staged.deletingLastPathComponent().standardizedFileURL.path == root.appendingPathComponent("PDFs").path else {
@@ -161,11 +162,16 @@ actor LibraryStore {
         reviewed.review(changesFrom: material.metadata)
         reviewed.origins.merge(catalogOrigins) { _, verified in verified }
         let json = String(decoding: try JSONEncoder().encode(reviewed), as: UTF8.self)
-        try db.execute("""
+        func write() throws {
+            try db.execute("""
             UPDATE materials SET metadata_json=?, reading=?, modified=?, revision=revision+1, verified=?, doi_key=?, arxiv_key=?
             WHERE id=? AND revision=? AND deleted=0
             """, [json, reading.rawValue, String(Date().timeIntervalSince1970), (confirmReview ? reviewed.pendingFields?.isEmpty != false : material.verified) ? "1" : "0", reviewed.identifier(.doi), reviewed.identifier(.arxiv), material.id.uuidString, String(material.revision)])
-        guard db.changed == 1 else { throw LibraryError.message("The record changed in another window or process. Reopen the editor to use the latest version.") }
+            guard db.changed == 1 else { throw LibraryError.message("The record changed in another window or process. Reopen the editor to use the latest version.") }
+        }
+        if reviewed[.bibtex] != material.metadata[.bibtex] || reviewed[.citationKey] != material.metadata[.citationKey] {
+            try db.withWriter { try checkCitation(reviewed, excluding: material.id); try write() }
+        } else { try write() }
     }
 }
 
@@ -267,6 +273,6 @@ extension LibraryStore {
         let updated = proposal.apply(selected, to: item.metadata)
         guard updated != item.metadata else { return }
         try update(item, metadata: updated, reading: item.reading,
-                   catalogOrigins: updated.origins.filter { $0.value == proposal.origin })
+                   catalogOrigins: updated.origins)
     }
 }

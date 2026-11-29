@@ -1,36 +1,17 @@
 import Foundation
 
-struct PublicIdentifier: Equatable {
-    let field: Field
-    let value: String
-
-    init?(_ metadata: Metadata) {
-        guard metadata.category != .analysis, metadata[.noteID].isEmpty,
-              [.journal, .preprint, .proceedings, .lecture, .book, .chapter, .thesis].contains(metadata.kind)
-                || (metadata.kind == .unclassified && metadata.category == .publications) else { return nil }
-        for field in [Field.arxiv, .doi] where metadata.pendingFields?.contains(field.rawValue) != true {
-            guard let value = metadata.identifier(field), value.count <= 180 else { continue }
-            let pattern = field == .arxiv ? #"^(?:\d{4}\.\d{4,5}|[a-z][a-z.-]+/\d{7})$"# : #"^10\.\d{4,9}/[a-z0-9._();:/-]+$"#
-            guard value.range(of: pattern, options: .regularExpression) != nil,
-                  !value.components(separatedBy: "/").contains(where: { $0 == "." || $0 == ".." || $0.isEmpty }) else { continue }
-            self.field = field
-            self.value = value
-            return
-        }
-        return nil
-    }
-}
-
 struct CatalogProposal {
     let origin: Origin
     var metadata: Metadata
     var bibliographyWarning: String?
+    var bibliographyOrigin: Origin?
 
     // The key and the supplied BibTeX are selected together.
     func keys(for original: Metadata) -> [String] {
         var keys = metadata.populatedKeys.subtracting(["citationKey"])
         keys = keys.filter { value($0, in: metadata) != value($0, in: original) }
         if !metadata[.bibtex].isEmpty && metadata[.citationKey] != original[.citationKey] { keys.insert("bibtex") }
+        if let local = original.identifier(.arxiv), metadata.identifier(.arxiv) == local { keys.remove("arxiv") }
         let front = ["title", "authors", "type", "doi", "arxiv", "publicationReference", "year", "publicationDate"]
         let long = ["abstract", "bibtex"]
         return front.filter(keys.contains) + keys.subtracting(front + long).sorted() + long.filter(keys.contains)
@@ -45,16 +26,17 @@ struct CatalogProposal {
         var result = original
         for key in selected.intersection(keys(for: original)) {
             if key == "authors" { result.authors = metadata.authors } else { result.fields[key] = metadata.fields[key] }
-            result.origins[key] = origin
+            result.origins[key] = key == "bibtex" ? bibliographyOrigin ?? origin : origin
             result.pendingFields?.remove(key)
-            if key == "type", let type = MaterialType(rawValue: result[.type]) {
+            if key == "type", let type = MaterialType(rawValue: result[.type]),
+               original[.category].isEmpty || (original.pendingFields?.contains("category") == true && original.origins["category"] != .manual) {
                 result[.category] = type.category.rawValue
                 result.origins["category"] = origin
                 result.pendingFields?.remove("category")
             }
             if key == "bibtex" {
                 result[.citationKey] = metadata[.citationKey]
-                result.origins["citationKey"] = origin
+                result.origins["citationKey"] = bibliographyOrigin ?? origin
                 result.pendingFields?.remove("citationKey")
             }
         }
@@ -65,7 +47,10 @@ struct CatalogProposal {
 private final class CatalogRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        let allowed = request.url?.scheme == "https" && request.url?.host == task.originalRequest?.url?.host
+        let from = task.originalRequest?.url?.host
+        let to = request.url?.host
+        let doiHosts = ["doi.org", "data.crossref.org", "api.crossref.org", "data.datacite.org", "api.datacite.org", "data.crosscite.org"]
+        let allowed = request.url?.scheme == "https" && (from == to || (from == "doi.org" && doiHosts.contains(to ?? "")))
         completionHandler(allowed ? request : nil)
     }
 }
@@ -80,49 +65,143 @@ struct PublicCatalog {
         config.urlCredentialStorage = nil
         return URLSession(configuration: config, delegate: CatalogRedirects(), delegateQueue: nil)
     }()
-    init(session: URLSession? = nil) { self.session = session ?? Self.publicSession }
+    private let cache: CatalogCache?
+    init(session: URLSession? = nil) {
+        self.session = session ?? Self.publicSession
+        cache = session == nil ? .shared : nil
+    }
 
-    private struct Missing: Error {}
-    private let malformed = LibraryError.message("The catalog response could not be matched to this identifier.")
-    private func get(_ url: URL) async throws -> Data {
-        let (data, response) = try await session.data(from: url)
+    private let malformed = CatalogFailure.invalid
+    private func get(_ url: URL, accept: String? = nil) async throws -> Data {
+        if let cache { try await cache.wait(for: url.host ?? "") }
+        try Task.checkCancellation()
+        var request = URLRequest(url: url)
+        if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw malformed }
-        if http.statusCode == 404 { throw Missing() }
-        guard http.statusCode == 200 else { throw LibraryError.message("The public catalog returned HTTP \(http.statusCode). Try again later.") }
-        guard data.count <= 12_000_000 else { throw LibraryError.message("The catalog response is too large.") }
+        if [404, 410].contains(http.statusCode) { throw CatalogFailure.missing }
+        if http.statusCode == 429 {
+            let delay = TimeInterval(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 10
+            await cache?.backoff(url.host ?? "", seconds: delay)
+        }
+        guard http.statusCode == 200 else { throw CatalogFailure.http(http.statusCode) }
+        guard data.count <= 12_000_000 else { throw CatalogFailure.invalid }
         return data
     }
 
     func fetch(_ id: PublicIdentifier) async throws -> CatalogProposal {
-        let route = id.field == .doi ? "doi/" : "arxiv/"
-        let url = URL(string: "https://inspirehep.net/api/")!.appendingPathComponent(route + id.value)
+        if let hit = await cache?.cached(id) { return hit }
+        let result: CatalogProposal
         do {
-            let json = try await get(url)
-            var proposal = try inspire(json, id: id)
-            let bib = url.appending(queryItems: [URLQueryItem(name: "format", value: "bibtex")])
-            try await bibliography(bib, into: &proposal)
-            return proposal
-        } catch is Missing {
-            guard id.field == .doi else { throw LibraryError.message("INSPIRE has no record for this arXiv identifier.") }
-            let work = URL(string: "https://api.crossref.org/works/")!.appendingPathComponent(id.value)
-            do {
-                var proposal = try crossref(try await get(work), id: id)
-                try await bibliography(work.appendingPathComponent("transform/application/x-bibtex"), into: &proposal)
-                return proposal
-            } catch is Missing { throw LibraryError.message("Neither INSPIRE nor Crossref has a record for this DOI.") }
+            let base = URL(string: "https://inspirehep.net/api")!
+            let raw: Data
+            switch id.field {
+            case .reportNumber, .title:
+                let query = id.field == .reportNumber ? "reportnumber:\"" + id.value + "\"" :
+                    "title:\"" + PublicIdentifier.words(id.value).joined(separator: " ") + "\" and author:\"" + id.searchAuthor + "\""
+                let url = base.appendingPathComponent("literature").appending(queryItems: [.init(name: "q", value: query), .init(name: "size", value: "2")])
+                let hits = try object(try await get(url), key: "hits")
+                guard let total = hits["total"] as? Int, let rows = hits["hits"] as? [Object] else { throw malformed }
+                guard total > 0 else { throw CatalogFailure.missing }
+                guard total == 1, rows.count == 1 else { throw CatalogFailure.ambiguous }
+                raw = try JSONSerialization.data(withJSONObject: rows[0])
+            default:
+                let route = id.field == .doi ? "doi" : id.field == .inspire ? "literature" : "arxiv"
+                raw = try await get(base.appendingPathComponent(route).appendingPathComponent(id.value))
+            }
+            var proposal = try inspire(raw, id: id)
+            guard !proposal.metadata[.inspire].isEmpty else { throw malformed }
+            let bib = base.appendingPathComponent("literature/" + proposal.metadata[.inspire])
+                .appending(queryItems: [.init(name: "format", value: "bibtex")])
+            try await bibliography(bib, origin: .inspireCatalog, into: &proposal)
+            if proposal.metadata[.bibtex].isEmpty, let doi = proposal.metadata.identifier(.doi) {
+                try await doiBib(doi, into: &proposal)
+            }
+            result = proposal
+        } catch CatalogFailure.missing {
+            if id.field == .doi { result = try await doiFallback(id) }
+            else if id.field == .arxiv { result = try await arxivFallback(id) }
+            else { throw CatalogFailure.missing }
         }
+        if !result.metadata[.bibtex].isEmpty { await cache?.save(result, for: id) }
+        return result
     }
 
-    private func bibliography(_ url: URL, into proposal: inout CatalogProposal) async throws {
+    private func bibliography(_ url: URL, accept: String? = nil, origin: Origin, into proposal: inout CatalogProposal) async throws {
         do {
-            let data = try await get(url)
+            let data = try await get(url, accept: accept)
             guard let source = String(data: data, encoding: .utf8) else { throw malformed }
             proposal.metadata[.citationKey] = try BibTeX.key(in: source)
             proposal.metadata[.bibtex] = source
+            proposal.bibliographyOrigin = origin
+            proposal.bibliographyWarning = BibTeX.fieldWarning(in: source)
         } catch {
             try Task.checkCancellation()
-            proposal.bibliographyWarning = "The provider's BibTeX could not be retrieved or validated."
+            proposal.bibliographyWarning = origin.rawValue + " BibTeX · " + error.localizedDescription
         }
+    }
+
+    private func doiBib(_ doi: String, into proposal: inout CatalogProposal) async throws {
+        try await bibliography(URL(string: "https://doi.org")!.appendingPathComponent(doi),
+                               accept: "application/x-bibtex", origin: .doiResolver, into: &proposal)
+    }
+    private func doiFallback(_ id: PublicIdentifier) async throws -> CatalogProposal {
+        let work = URL(string: "https://api.crossref.org/works")!.appendingPathComponent(id.value)
+        do {
+            var p = try crossref(try await get(work), id: id)
+            try await bibliography(work.appendingPathComponent("transform/application/x-bibtex"), origin: .crossrefCatalog, into: &p)
+            if p.metadata[.bibtex].isEmpty { try await doiBib(id.value, into: &p) }
+            return p
+        } catch CatalogFailure.missing {
+            let url = URL(string: "https://api.datacite.org/dois")!.appendingPathComponent(id.value)
+            do {
+                let record = try object(try await get(url), key: "data")
+                guard let a = record["attributes"] as? Object, (a["doi"] as? String)?.lowercased() == id.value else { throw malformed }
+                var m = Metadata()
+                m[.doi] = id.value
+                m[.title] = values(a, "titles", "title").first ?? ""
+                m.authors = values(a, "creators", "name")
+                m[.publisher] = a["publisher"] as? String ?? ""
+                if let year = a["publicationYear"] as? Int { m[.year] = String(year) }
+                var p = CatalogProposal(origin: .dataCite, metadata: m)
+                try await doiBib(id.value, into: &p)
+                return p
+            } catch CatalogFailure.missing {
+                var m = Metadata(); m[.doi] = id.value
+                var p = CatalogProposal(origin: .doiResolver, metadata: m)
+                let doiURL = URL(string: "https://doi.org")!.appendingPathComponent(id.value)
+                let data = try await get(doiURL, accept: "application/x-bibtex")
+                guard let source = String(data: data, encoding: .utf8) else { throw malformed }
+                p.metadata[.citationKey] = try BibTeX.key(in: source)
+                p.metadata[.bibtex] = source
+                return p
+            }
+        }
+    }
+
+    private func arxivFallback(_ id: PublicIdentifier) async throws -> CatalogProposal {
+        let url = URL(string: "https://export.arxiv.org/api/query")!.appending(queryItems: [.init(name: "id_list", value: id.value)])
+        let data = try await get(url)
+        guard let doc = try? XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever]) else { throw malformed }
+        let entries = try doc.nodes(forXPath: "/*[local-name()='feed']/*[local-name()='entry']")
+        guard !entries.isEmpty else { throw CatalogFailure.missing }
+        guard entries.count == 1, let entry = entries.first else { throw CatalogFailure.ambiguous }
+        func values(_ path: String) throws -> [String] {
+            try entry.nodes(forXPath: path).compactMap { $0.stringValue?.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        }
+        var m = Metadata()
+        m[.arxiv] = try values("*[local-name()='id']").first?.components(separatedBy: "/abs/").last ?? ""
+        guard m.identifier(.arxiv) == id.value else { throw malformed }
+        m[.arxiv] = id.value
+        m[.title] = try values("*[local-name()='title']").first ?? ""
+        m.authors = try values("*[local-name()='author']/*[local-name()='name']")
+        m[.doi] = try values("*[local-name()='doi']").first ?? ""
+        m[.publicationReference] = try values("*[local-name()='journal_ref']").first ?? ""
+        if !m[.publicationReference].isEmpty { m[.type] = MaterialType.journal.rawValue; m[.publicationStatus] = "Published" }
+        var p = CatalogProposal(origin: .arxivCatalog, metadata: m)
+        try await bibliography(URL(string: "https://arxiv.org/bibtex")!.appendingPathComponent(id.value), origin: .arxivCatalog, into: &p)
+        if p.metadata[.bibtex].isEmpty, let doi = m.identifier(.doi) { try await doiBib(doi, into: &p) }
+        return p
     }
 
     private typealias Object = [String: Any]
@@ -142,7 +221,17 @@ struct PublicCatalog {
         let record = try object(data, key: "metadata")
         let arxiv = values(record, "arxiv_eprints", "value")
         let dois = values(record, "dois", "value")
-        guard (id.field == .doi ? dois : arxiv).contains(where: { $0.lowercased() == id.value }) else { throw malformed }
+        let reports = values(record, "report_numbers", "value")
+        let names = values(record, "authors", "full_name")
+        let titles = values(record, "titles", "title")
+        switch id.field {
+        case .inspire: guard (record["control_number"] as? Int).map(String.init) == id.value else { throw malformed }
+        case .reportNumber: guard reports.contains(where: { $0.caseInsensitiveCompare(id.value) == .orderedSame }) else { throw malformed }
+        case .title:
+            guard titles.contains(where: { PublicIdentifier.words($0) == PublicIdentifier.words(id.value) }),
+                  names.contains(where: { PublicIdentifier.sameAuthor($0, id.author) }) else { throw CatalogFailure.ambiguous }
+        default: guard (id.field == .doi ? dois : arxiv).contains(where: { $0.lowercased() == id.value }) else { throw malformed }
+        }
         var m = Metadata()
         m[.title] = values(record, "titles", "title").first ?? ""
         m.authors = values(record, "authors", "full_name")
@@ -153,6 +242,9 @@ struct PublicCatalog {
         m[.collaboration] = unique(values(record, "collaborations", "value")) ?? ""
         m[.publicationReference] = unique(values(record, "publication_info", "pubinfo_freetext")) ?? ""
         m[.journal] = unique(values(record, "publication_info", "journal_title")) ?? ""
+        m[.volume] = unique(values(record, "publication_info", "journal_volume")) ?? ""
+        m[.reportNumber] = unique(reports) ?? ""
+        if !m[.journal].isEmpty { m[.publicationStatus] = "Published" }
         m[.publicationDate] = unique(values(record, "imprints", "date")) ?? ""
         let publications = record["publication_info"] as? [Object] ?? []
         m[.year] = unique(publications.compactMap { ($0["year"] as? Int).map(String.init) }) ?? ""
@@ -182,6 +274,8 @@ struct PublicCatalog {
         }
         if let date = record["published"] as? Object, let parts = (date["date-parts"] as? [[Int]])?.first,
            let year = parts.first { m[.year] = String(year) }
+        m[.volume] = record["volume"] as? String ?? ""
+        if record["type"] as? String == "journal-article" { m[.type] = MaterialType.journal.rawValue; m[.publicationStatus] = "Published" }
         m[.website] = "https://doi.org/" + doi
         m[.pages] = record["page"] as? String ?? ""
         return CatalogProposal(origin: .crossrefCatalog, metadata: m)

@@ -10,8 +10,13 @@ extension XCTestCase {
             return
         }
         let expected = environment["RESEARCHLIBRARY_VISUAL_APP"]
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "org.researchlibrary.ResearchLibrary")
-            .first(where: { expected == nil ? $0.bundleURL?.deletingLastPathComponent().lastPathComponent == "Debug" : $0.bundleURL?.path == expected }) else {
+        let candidates = NSWorkspace.shared.runningApplications.filter {
+            $0.localizedName == "ResearchLibrary" && (expected == nil ? $0.bundleURL?.deletingLastPathComponent().lastPathComponent == "Debug" : $0.bundleURL?.path == expected)
+        }
+        let testedPID = window.debugDescription.firstMatch(of: #/\bpid:\s*(\d+)/#).flatMap { Int32($0.1) }
+        let app = testedPID.flatMap { pid in candidates.first { $0.processIdentifier == pid } }
+            ?? candidates.first(where: \.isActive) ?? (candidates.count == 1 ? candidates.first : nil)
+        guard let app else {
             return XCTFail("Cannot locate the isolated app for " + name)
         }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(URL(fileURLWithPath: run).lastPathComponent)

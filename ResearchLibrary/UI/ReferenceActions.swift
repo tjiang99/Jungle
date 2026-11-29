@@ -62,6 +62,7 @@ extension Workspace {
             message = "Select a vault separate from the managed library."
             return nil
         }
+        do { try VaultNotes.validateRoot(folder) } catch { message = error.localizedDescription; return nil }
         preferences.set(folder.path, forKey: vaultPreference)
         return folder
     }
@@ -75,11 +76,13 @@ extension Workspace {
         }
         do {
             let id = item.metadata[.vault]
-            guard let path = (item.location != nil && id.hasPrefix("/") ? id : preferences.string(forKey: "linkedVault." + id)) else {
+            guard let path = (id.hasPrefix("/") ? id : preferences.string(forKey: "linkedVault." + id)) else {
                 throw LibraryError.message("Link the note in its current vault to establish its location on this Mac.")
             }
-            let note = try VaultNotes.existing(item.metadata[.notePath], in: URL(fileURLWithPath: path))
-            guard try NSWorkspace.shared.open(VaultNotes.uri(for: note)) else { throw LibraryError.message("macOS could not open the Obsidian URI.") }
+            performIndexWork { store in
+                let note = try await store.locateManagedNote(item, vault: URL(fileURLWithPath: path))
+                guard try NSWorkspace.shared.open(VaultNotes.uri(for: note)) else { throw LibraryError.message("Install or open Obsidian, then retry the note link.") }
+            }
         } catch { message = error.localizedDescription }
     }
     func linkNote(_ item: Material, create: Bool) {
@@ -87,47 +90,22 @@ extension Workspace {
         let panel: NSSavePanel
         if create {
             panel = NSSavePanel()
-            panel.nameFieldStringValue = item.displayTitle.replacingOccurrences(of: "/", with: "-") + ".md"
+            panel.nameFieldStringValue = NoteFiles.basename(item.displayTitle) + ".md"
             panel.prompt = "Create Note"
         } else {
             let picker = NSOpenPanel()
             picker.prompt = "Link Note"
+            picker.message = "Linking adds a document identity and return link to the selected note."
             panel = picker
         }
         panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
         panel.directoryURL = vault
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        var created = false
-        do {
-            let path: String
-            if create {
-                path = try VaultNotes.create(url, in: vault, template: templateText, item: item, pdf: store.pdfURL(for: item))
-                created = true
-            } else {
-                path = try VaultNotes.relative(url, in: vault)
-                _ = try VaultNotes.existing(path, in: vault)
-            }
-            let key = "vaultID." + vault.path
-            let id = preferences.string(forKey: key) ?? UUID().uuidString
-            preferences.set(id, forKey: key)
-            preferences.set(vault.path, forKey: "linkedVault." + id)
-            var metadata = item.metadata
-            metadata[.vault] = id
-            metadata[.notePath] = path
-            metadata.pendingFields?.subtract(["vault", "notePath"])
-            busy = true
-            Task {
-                defer { busy = false }
-                do {
-                    try await store.update(item, metadata: metadata, reading: item.reading, confirmReview: false)
-                    records = try await store.records()
-                } catch {
-                    if let latest = try? await store.records() { records = latest }
-                    message = (created ? "The note was created. Use Link Existing Note to finish linking it. " : "") + error.localizedDescription
-                }
-            }
-        } catch { message = error.localizedDescription }
+        performIndexWork { _ in
+            try await store.linkManaged(item, vault: vault, target: url, create: create, template: self.templateText)
+        }
     }
+
 }
 
 struct TemplateSheet: View {

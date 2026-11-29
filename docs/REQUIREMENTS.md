@@ -42,3 +42,10 @@ The user chooses the production directory. Recommend ~/Library/Application Suppo
 - Use the same title extraction for every material type. Preserve printed scientific capitalization and notation. Display a review placeholder for unknown titles.
 - Mirror a selected Finder hierarchy into a selected note subtree. Support configurable research and analysis templates, independent notes, multiline scientific titles, move reconciliation and bidirectional URI navigation.
 - Keep production migration behind explicit approval of a verified, private dry-run manifest. Use synthetic or public fixtures for implementation tests.
+
+## Corrective release 0.4.1
+
+- Rank opening-page title candidates from spatial text, typography, on-device OCR and corroborating PDF attributes. Preserve scientific notation, print the unverified filename when necessary, and expose candidate evidence.
+- Keep local PDF versions, type proposals and public publication status distinct. Preserve individual field confirmation.
+- Support explicit public provider lookup, authoritative and locally generated BibTeX, validation, cancellable batch previews and recoverable field-level repair for existing managed and indexed records.
+- Diagnose active storage and Obsidian note routing on the user's Mac. Preserve the pilot folder and require explicit approval for production migration.

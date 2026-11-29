@@ -7,6 +7,12 @@ enum BibTeX {
         return try parser.parse()
     }
 
+    static func fieldWarning(in source: String) -> String? {
+        var parser = Parser(source)
+        guard (try? parser.parse()) != nil, let field = parser.unescapedField else { return nil }
+        return "Check LaTeX special characters in the " + field + " field before typesetting."
+    }
+
     static func entry(for item: Material) throws -> (key: String, source: String) {
         let m = item.metadata
         func confirmed(_ field: Field) -> String {
@@ -22,41 +28,104 @@ enum BibTeX {
         let citationKey = supplied.isEmpty ? "ref" + item.id.uuidString.replacingOccurrences(of: "-", with: "").lowercased() : supplied
         var fields: [(String, String)] = []
         func field(_ name: String, _ value: String) { if !value.isEmpty { fields.append((name, value)) } }
-        field("title", confirmed(.title))
+        if !confirmed(.title).isEmpty { field("title", "{" + confirmed(.title) + "}") }
         let authors = m.pendingFields?.contains("authors") == true ? [] : m.authors
-        field("author", authors.joined(separator: " and "))
+        let collaboration = confirmed(.collaboration)
+        field("author", authors.isEmpty && !collaboration.isEmpty ? "{" + collaboration + "}" : authors.joined(separator: " and "))
         for (name, key) in [("collaboration", Field.collaboration), ("year", .year), ("journal", .journal),
                             ("volume", .volume), ("number", .issue), ("pages", .pages), ("doi", .doi),
-                            ("eprint", .arxiv), ("url", .website), ("reportnumber", .noteID), ("school", .institution),
+                            ("eprint", .arxiv), ("url", .website), ("reportnumber", .reportNumber),
                             ("editor", .editors), ("publisher", .publisher), ("edition", .edition), ("isbn", .isbn)] {
             field(name, confirmed(key))
         }
+        if m.kind == .analysis && confirmed(.reportNumber).isEmpty { field("reportnumber", confirmed(.noteID)) }
+        field(m.kind == .thesis ? "school" : "institution", confirmed(.institution))
+        field("booktitle", confirmed(.bookTitle))
         if !confirmed(.arxiv).isEmpty { field("archivePrefix", "arXiv") }
         guard !fields.isEmpty else { throw LibraryError.message("Confirm at least one bibliographic field before generating BibTeX.") }
-        let article = !authors.isEmpty && [Field.title, .journal, .year].allSatisfy { !confirmed($0).isEmpty }
+        let type: String
+        switch (m.pendingFields?.contains("type") == true ? MaterialType.unclassified : m.kind) {
+        case .journal: type = "article"
+        case .book: type = "book"
+        case .chapter: type = "incollection"
+        case .thesis:
+            let degree = confirmed(.degree).lowercased()
+            if degree.contains("master") { type = "mastersthesis" }
+            else if degree.contains("doct") || degree.contains("dottor") || degree.replacingOccurrences(of: ".", with: "").contains("phd") { type = "phdthesis" }
+            else { type = "misc"; field("howpublished", "Thesis") }
+        case .proceedings: type = "inproceedings"
+        case .analysis, .report: type = "techreport"
+        default: type = !confirmed(.journal).isEmpty ? "article" : "misc"
+        }
         let body = try fields.map { "  \($0.0) = {\(try texValue($0.1))}" }.joined(separator: ",\n")
-        let result = "@\(article ? "article" : "misc"){\(citationKey),\n\(body)\n}"
+        let result = "@\(type){\(citationKey),\n\(body)\n}"
         guard try key(in: result) == citationKey else { throw LibraryError.message("Invalid citation key.") }
         return (citationKey, result)
     }
 
+    static func status(_ item: Material) -> String {
+        let m = item.metadata
+        if !m[.bibtex].isEmpty {
+            if (try? entry(for: item)) == nil { return "Incomplete citation · check entry and key" }
+            switch m.origins["bibtex"] {
+            case .inspireCatalog, .crossrefCatalog, .dataCite, .arxivCatalog, .doiResolver:
+                return "Authoritative provider entry · " + (m.origins["bibtex"]?.rawValue ?? "")
+            case .generated:
+                let required: [Field]
+                switch m.kind {
+                case .journal: required = [.title, .year, .journal]
+                case .book: required = [.title, .year, .publisher]
+                case .chapter, .proceedings: required = [.title, .year, .bookTitle]
+                case .thesis: required = [.title, .year, .degree, .institution]
+                case .analysis, .report: required = [.title, .year, .institution]
+                default: required = [.title]
+                }
+                let incomplete = required.contains { m[$0].isEmpty || m.pendingFields?.contains($0.rawValue) == true } ||
+                    (m.authors.isEmpty && m[.collaboration].isEmpty && m[.editors].isEmpty)
+                return incomplete ? "Locally generated entry · incomplete citation" : "Locally generated entry"
+            default: return "Saved BibTeX entry"
+            }
+        }
+        if m.kind == .analysis { return "Not applicable · citation optional for analysis notes" }
+        if PublicIdentifier(m) != nil { return "Ready to fetch from a public provider" }
+        return "Incomplete citation · confirm public lookup details or generate from confirmed fields"
+    }
+
     private static func texValue(_ value: String) throws -> String {
-        var escaped = false
-        var math = false
-        var depth = 0
-        var result = ""
-        for c in value {
+        let greek: [Character: String] = ["α":"alpha","β":"beta","γ":"gamma","δ":"delta","ε":"epsilon","η":"eta","θ":"theta","κ":"kappa","λ":"lambda","μ":"mu","ν":"nu","ξ":"xi","π":"pi","ρ":"rho","σ":"sigma","τ":"tau","φ":"phi","χ":"chi","ψ":"psi","ω":"omega","Γ":"Gamma","Δ":"Delta","Θ":"Theta","Λ":"Lambda","Ξ":"Xi","Π":"Pi","Σ":"Sigma","Φ":"Phi","Ψ":"Psi","Ω":"Omega","→":"to","↔":"leftrightarrow","±":"pm","∓":"mp","×":"times","≤":"leq","≥":"geq"]
+        let up = Dictionary(uniqueKeysWithValues: zip(ScientificText.supers, "0123456789+-=()"))
+        let down = Dictionary(uniqueKeysWithValues: zip(ScientificText.subs, "0123456789+-=()aehijklmnoprstuvx"))
+        var escaped = false, math = false, depth = 0, result = ""
+        var index = value.startIndex
+        func formula(_ text: String) -> String { math ? text : "\\ensuremath{" + text + "}" }
+        while index < value.endIndex {
+            let c = value[index]
+            index = value.index(after: index)
             if !escaped {
+                if (c == "^" || c == "_"), !math, value[index...].first == "{",
+                   let close = value[index...].firstIndex(of: "}") {
+                    let content = value[value.index(after: index)..<close]
+                    if !content.isEmpty && content.count <= 8 && content.allSatisfy({ $0.isLetter || $0.isNumber || "±∓+-".contains($0) }) {
+                        result += formula(String(c) + "{" + content.map { greek[$0].map { "\\" + $0 } ?? String($0) }.joined() + "}")
+                        index = value.index(after: close)
+                        continue
+                    }
+                }
+                if let symbol = greek[c] { result += formula("\\" + symbol); continue }
+                if let mapped = up[c] { result += formula("^{" + String(mapped) + "}"); continue }
+                if let mapped = down[c] { result += formula("_{" + String(mapped) + "}"); continue }
                 if c == "{" { depth += 1 }
                 if c == "}" { depth -= 1 }
                 guard depth >= 0 else { throw LibraryError.message("Unbalanced braces in a bibliographic field.") }
                 if c == "$" { math.toggle() }
+                if !math && c == "^" { result += "\\textasciicircum{}"; continue }
                 if !math && "&%#_".contains(c) { result.append("\\") }
             }
             result.append(c)
             escaped = c == "\\" && !escaped
         }
-        guard depth == 0 else { throw LibraryError.message("Unbalanced braces in a bibliographic field.") }
+        guard !math else { throw LibraryError.message("Unbalanced math delimiters in a bibliographic field.") }
+        guard depth == 0 && !escaped else { throw LibraryError.message("Unbalanced braces or trailing escape in a bibliographic field.") }
         return result
     }
 
@@ -79,6 +148,7 @@ enum BibTeX {
     private struct Parser {
         let input: [Character]
         var i = 0
+        var unescapedField: String?
         init(_ string: String) { input = Array(string) }
         var current: Character? { i < input.count ? input[i] : nil }
         var invalid: LibraryError { .message("Invalid BibTeX near character \(i + 1). Check the entry type, key, field values and delimiters.") }
@@ -118,7 +188,17 @@ enum BibTeX {
                 guard name.first?.isLetter == true, fields.insert(name).inserted else { throw invalid }
                 space()
                 guard take("=") else { throw invalid }
+                let start = i
                 repeat { space(); try value(); space() } while take("#")
+                if ["title", "booktitle", "author", "publisher", "journal"].contains(name), unescapedField == nil {
+                    var math = false, escape = false
+                    for c in input[start..<i] {
+                        if !escape && c == "$" { math.toggle() }
+                        if !math && !escape && "&%#".contains(c) { unescapedField = name; break }
+                        escape = c == "\\" && !escape
+                    }
+                    if math { unescapedField = name }
+                }
                 if !take(",") { break }
                 space()
             }

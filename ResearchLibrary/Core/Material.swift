@@ -3,12 +3,17 @@ import Foundation
 enum Field: String, CaseIterable, Identifiable {
     case title, collaboration, year, type, journal, volume, issue, pages, doi, arxiv, inspire, website
     case arxivSubmitted, publicationDate, publicationReference, affiliation, institution, degree, editors, publisher, edition, isbn, event
+    case bookTitle, reportNumber, pdfVersion, publicationStatus
     case contributorText
     case category, noteID, revisionLabel, documentDate
     case citationKey, bibtex, abstract, summary, notePath, vault
     var id: Self { self }
     var label: String {
         switch self {
+        case .bookTitle: return "Containing book or proceedings"
+        case .reportNumber: return "Report number"
+        case .pdfVersion: return "PDF version"
+        case .publicationStatus: return "Publication status"
         case .contributorText: return "Contributor byline for review"
         case .publicationDate: return "Publication date"
         case .arxivSubmitted: return "arXiv submission date"
@@ -46,6 +51,11 @@ enum ReadingState: String, CaseIterable, Identifiable, Codable {
 
 enum Origin: String, Codable {
     case inspireCatalog = "INSPIRE-HEP"
+    case ocr = "On-device OCR"
+    case generated = "Locally generated"
+    case dataCite = "DataCite"
+    case doiResolver = "DOI content negotiation"
+    case arxivCatalog = "arXiv"
     case crossrefCatalog = "Crossref"
     case identifierLink = "From document identifier"
     case header = "Document header"
@@ -59,6 +69,8 @@ enum Origin: String, Codable {
 }
 
 struct Metadata: Codable, Equatable {
+    var acknowledgedMissing: Set<String>?
+    var titleCandidates: [TitleCandidate]?
     var pendingFields: Set<String>?
     var fields: [String: String] = [:]
     var authors: [String] = []
@@ -100,7 +112,28 @@ struct Material: Identifiable, Equatable {
 
     var displayTitle: String {
         let title = metadata[.title].trimmingCharacters(in: .whitespacesAndNewlines)
-        return title.isEmpty ? "Title needs review" : title
+        return usesFilename ? (originalName ?? location.map { ($0.relative as NSString).lastPathComponent } ?? "Untitled reference") : title
+    }
+
+    var usesFilename: Bool {
+        let title = metadata[.title].trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty || (metadata.pendingFields?.contains("title") == true && TitleEvidence.rejected(title))
+    }
+
+    var reviewReasons: [String] {
+        let m = metadata
+        var checks: [(String, String, Bool)] = [("title", "Title", usesFilename), ("type", "Material type", m.kind == .unclassified)]
+        if m.kind == .analysis {
+            checks.append(("noteID", "Analysis note ID", m[.noteID].isEmpty))
+        } else if [.journal, .preprint, .thesis, .book, .chapter, .lecture, .proceedings].contains(m.kind) {
+            checks.append((m.authors.isEmpty && !m[.collaboration].isEmpty ? "collaboration" : "authors",
+                           "Authors or collaboration", m.authors.isEmpty && m[.collaboration].isEmpty))
+        }
+        if [.journal, .book, .thesis, .chapter, .proceedings].contains(m.kind) { checks.append(("year", "Year", m[.year].isEmpty)) }
+        return checks.compactMap { key, label, missing in
+            if missing { return m.acknowledgedMissing?.contains(key) == true ? nil : label + " missing or unresolved" }
+            return m.pendingFields?.contains(key) == true ? label + " awaiting confirmation" : nil
+        }
     }
 
     func matches(_ query: String) -> Bool {
@@ -129,4 +162,46 @@ enum LibraryError: LocalizedError {
 // A future provider can return a proposed summary after the user explicitly requests one.
 protocol SummaryProvider {
     func summarize(document: URL) async throws -> String
+}
+
+// v4 readers decode Origin as a closed enum. Store a compatible base origin and
+// the more precise v0.4.1 provenance alongside it so a repaired catalog can reopen in v0.4.
+extension Metadata {
+    private enum Keys: String, CodingKey {
+        case fields, authors, collections, tags, origins, preciseOrigins, titleCandidates, pendingFields, acknowledgedMissing
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        fields = try c.decode([String: String].self, forKey: .fields)
+        authors = try c.decode([String].self, forKey: .authors)
+        collections = try c.decode([String].self, forKey: .collections)
+        tags = try c.decode([String].self, forKey: .tags)
+        origins = try c.decode([String: Origin].self, forKey: .origins)
+        let precise = try c.decodeIfPresent([String: String].self, forKey: .preciseOrigins) ?? [:]
+        origins.merge(precise.compactMapValues(Origin.init(rawValue:))) { _, new in new }
+        pendingFields = try c.decodeIfPresent(Set<String>.self, forKey: .pendingFields)
+        acknowledgedMissing = try c.decodeIfPresent(Set<String>.self, forKey: .acknowledgedMissing)
+        titleCandidates = try c.decodeIfPresent([TitleCandidate].self, forKey: .titleCandidates)
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(fields, forKey: .fields)
+        try c.encode(authors, forKey: .authors)
+        try c.encode(collections, forKey: .collections)
+        try c.encode(tags, forKey: .tags)
+        let compatible = origins.mapValues { value -> Origin in
+            switch value {
+            case .ocr: return .candidate
+            case .generated: return .manual
+            case .dataCite, .arxivCatalog, .doiResolver: return .identifierLink
+            default: return value
+            }
+        }
+        try c.encode(compatible, forKey: .origins)
+        let precise = origins.filter { compatible[$0.key] != $0.value }
+        if !precise.isEmpty { try c.encode(precise, forKey: .preciseOrigins) }
+        try c.encodeIfPresent(pendingFields, forKey: .pendingFields)
+        try c.encodeIfPresent(acknowledgedMissing, forKey: .acknowledgedMissing)
+        try c.encodeIfPresent(titleCandidates, forKey: .titleCandidates)
+    }
 }

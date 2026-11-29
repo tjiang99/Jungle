@@ -6,6 +6,7 @@ struct Extraction {
     var metadata: Metadata
     var openingText: String
     var pageCount: Int
+    var ocrPages: [Int]
 }
 
 enum PDFExtraction {
@@ -19,11 +20,6 @@ enum PDFExtraction {
         guard document.pageCount > 0 else { throw LibraryError.message("This PDF contains no readable pages.") }
         var result = Metadata()
         let attributes = document.documentAttributes ?? [:]
-        if let title = clean(attributes[PDFDocumentAttribute.titleAttribute] as? String),
-           title.caseInsensitiveCompare(((originalName ?? url.lastPathComponent) as NSString).deletingPathExtension) != .orderedSame {
-            result[.title] = title
-            result.origins["title"] = .embedded
-        }
         if let author = clean(attributes[PDFDocumentAttribute.authorAttribute] as? String) {
             result.authors = names(author)
             result.origins["authors"] = .embedded
@@ -33,12 +29,6 @@ enum PDFExtraction {
             return String((document.page(at: index)?.string ?? "").prefix(24_000))
         }
         let lines = frontMatter(pages.first ?? "")
-        if result[.title].isEmpty, let first = lines.first, (8...240).contains(first.count),
-           first.range(of: #"^(arxiv|doi|https?://|authors?\b|by\s|\d|published\b|received\b)"#, options: [.regularExpression, .caseInsensitive]) == nil,
-           first.contains(where: \.isLetter) {
-            result[.title] = first
-            result.origins["title"] = .candidate
-        }
         if result.authors.isEmpty, let author = uniqueCapture(#"^(?:authors?\s*:\s*|by\s+)(.+)$"#, in: lines) {
             result.authors = names(author)
             result.origins["authors"] = .candidate
@@ -54,15 +44,23 @@ enum PDFExtraction {
                 result.origins[field.rawValue] = .candidate
             }
         }
-        FrontPageMetadata.apply(to: &result, page: document.page(at: 0), lines: lines, pages: pages)
-        if result[.title].isEmpty || result.origins["title"] == .candidate, pages.count > 1 {
-            let cover = frontMatter(pages[1])
-            if let label = uniqueCapture(#"^(?:document\s+)?title\s*:\s*(.+)$"#, in: cover), !FrontPageMetadata.isHeader(label) {
-                result[.title] = label
-                result.origins["title"] = .header
-            }
+        let evidence = try TitleEvidence.inspect(document, embedded: attributes[PDFDocumentAttribute.titleAttribute] as? String,
+                                             filename: originalName ?? url.lastPathComponent)
+        result.titleCandidates = evidence.candidates
+        if let title = evidence.winner {
+            result[.title] = title.text
+            result.origins["title"] = title.origin
         }
-        return Extraction(metadata: result, openingText: pages.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines), pageCount: document.pageCount)
+        FrontPageMetadata.apply(to: &result, lines: lines, pages: pages)
+        DocumentClassification.apply(to: &result, openings: evidence.openings, pages: pages)
+        if let title = evidence.winner, result.authors.isEmpty {
+            result.authors = evidence.byline(after: title, book: result.kind == .book)
+            if !result.authors.isEmpty { result.origins["authors"] = title.origin == .ocr ? .ocr : .layout }
+        }
+        let previewPages = Set(pages.indices).union(evidence.ocrText.keys).sorted()
+        let preview = previewPages.map { index in evidence.ocrText[index] ?? pages[index] }
+        return Extraction(metadata: result, openingText: preview.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines),
+                          pageCount: document.pageCount, ocrPages: evidence.ocrText.keys.sorted().map { $0 + 1 })
     }
 
     private static func clean(_ value: String?) -> String? {
@@ -75,7 +73,7 @@ enum PDFExtraction {
         text.components(separatedBy: CharacterSet(charactersIn: ";").union(.newlines)).compactMap(clean)
     }
 
-    private static func frontMatter(_ text: String) -> [String] {
+    static func frontMatter(_ text: String) -> [String] {
         let stop = #"^(?:(?:\d+(?:\.\d+)*[.)]?|[ivx]+\.)\s+)?(?:abstract|summary|overview|introduction|references|bibliography|works cited|literature cited)\b|^\[\d+\]|^\d+\.\s+\p{Lu}\."#
         return Array(text.components(separatedBy: .newlines).compactMap(clean).prefix(128).prefix {
             $0.range(of: stop, options: [.regularExpression, .caseInsensitive]) == nil

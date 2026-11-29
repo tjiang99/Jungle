@@ -4,6 +4,17 @@ import XCTest
 @testable import ResearchLibrary
 
 extension LibraryTests {
+    @MainActor func testCorrectedBookAndThesisReviewWindows() async throws {
+        let store = try LibraryStore(root: root)
+        for sample in RepairCorpus.cases where ["book", "doctoral"].contains(sample.name) {
+            try RepairCorpus.write(sample, to: source)
+            let draft = try await store.prepare(source)
+            XCTAssertEqual(draft.extraction.metadata[.title], sample.title)
+            try await render(MetadataEditor(model: Workspace(), session: EditorSession(draft: draft)),
+                             name: "041-" + sample.name, width: 850, height: 630, dark: false)
+        }
+    }
+
     @MainActor func testReviewAtCompactReportedAndWideSizes() async throws {
         let title = "Étude de la violation CP — 衰变振幅与不确定度 \\(B_s \\to K^+ K^-\\) " + String(repeating: "multi-channel analysis ", count: 5)
         try fixture([["Étude de la violation CP", "衰变振幅与不确定度",

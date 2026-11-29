@@ -1,0 +1,304 @@
+import AppKit
+import PDFKit
+import Vision
+
+struct TitleCandidate: Codable, Equatable, Identifiable {
+    let text: String
+    let page: Int?
+    let origin: Origin
+    let score: Int
+    var id: String { text }
+    var provenance: String {
+        let name = origin == .layout ? "Page typography" : origin.rawValue
+        return name + (page.map { " · page " + String($0) } ?? "")
+    }
+}
+
+struct TitleEvidence {
+    struct Line {
+        let text: String
+        let box: CGRect
+        let size: CGFloat
+        let bold: Bool
+        let ocr: Bool
+    }
+    var candidates: [TitleCandidate] = []
+    var openings: [[String]] = []
+    var ocrText: [Int: String] = [:]
+    var winner: TitleCandidate? { candidates.first.flatMap { $0.score >= 49 ? $0 : nil } }
+
+    static let reportPattern = #"[A-Z][A-Z0-9]{1,11}(?:[- /][A-Z]{1,9})*[- /](?:[0-9]{2,5}[-/])*[0-9]{2,7}"#
+    static func rejected(_ value: String) -> Bool {
+        let s = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (3...380).contains(s.count), s.filter(\.isLetter).count >= 3,
+              !s.contains("�"), !s.unicodeScalars.contains(where: { $0.properties.generalCategory == .privateUse }) else { return true }
+        let folded = s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+        if matches(folded, #"(?i)^(?:universit(?:y|e|a|at)\b|ecole (?:doctorale|superieure)|doctoral school|docteur\b|doctorat\b|th[èe]se$|present[ée]e? (?:par|pour)|pour obtenir|specialit[ée]\b|institut(?:e)? (?:de|des|of)\b|facult[ée] (?:de|des)\b|soutenue?\b)"#) { return true }
+        if FrontPageMetadata.isHeader(s) || matches(s, #"^(?:"# + reportPattern + #")$"#) { return true }
+        return matches(s, #"(?i)^(?:untitled(?: document)?|title(?: of (?:the )?(?:paper|document))?|document(?: title)?|untitled presentation|slides|microsoft (?:word|powerpoint).{0,20}|contents|table of contents|front matter|copyright.*|(?:first|second|third|fourth|\d+(?:st|nd|rd|th)) edition|(?:19|20)\d{2}|[a-z]+ \d{4}|[a-z]+ \d+, \d{4})$|(?:\.(?:dvi|tex|pdf|docx?|pptx?|ps)$)|^(?:template\b|.*\b(?:paper|thesis|article|manuscript) template\b|10\.\d{4,9}/|[a-z.-]+/\d{7}|\d{4}\.\d{4,5}|ISBN\b|accepted by\b|submitted (?:to|for|in)\b|a (?:doctoral |master.s )?(?:thesis|dissertation) (?:submitted|presented)|in partial fulfi[l]+ment|(?:doctor|master|bachelor) of\b|research (?:note|report)$|(?:abstract|summary|keywords|figure|table|chapter \d+|introduction|edition)\s*[:.]|(?:prepared|written|edited|presented) by\b)|\b(?:university press|universit[yéà] (?:of|press)|department of|faculty of|institute of|laboratory for|organisation for nuclear research|accelerator cent(?:er|re)|collaboration:\s|degree of|all rights reserved)\b"#)
+    }
+
+    static func matches(_ text: String, _ pattern: String) -> Bool {
+        text.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    static func inspect(_ doc: PDFDocument, embedded: String?, filename: String) throws -> Self {
+        var result = Self()
+        var ranked: [TitleCandidate] = []
+        let attribute = embedded?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !rejected(attribute), attribute.caseInsensitiveCompare((filename as NSString).deletingPathExtension) != .orderedSame {
+            ranked.append(TitleCandidate(text: attribute, page: nil, origin: .embedded, score: 61))
+        }
+        var ocrPages = 0
+        var longFrontMatter = false
+        for index in 0..<min(doc.pageCount, 6) {
+            try Task.checkCancellation()
+            guard let page = doc.page(at: index) else { continue }
+            let bounds = page.bounds(for: .cropBox)
+            let raw = String((page.string ?? "").prefix(12000))
+            let first = raw.components(separatedBy: .newlines).prefix(8).joined(separator: " ")
+            if index > 0 && matches(first, #"(?i)^\s*(?:\d+\s+)?(?:references|bibliography|table of contents|introduction)\b"#) { break }
+            var lines = textLines(page)
+            let weakLayer = raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || lines.isEmpty ||
+                raw.contains("�") || raw.unicodeScalars.filter { $0.properties.generalCategory == .privateUse }.count > 2
+            var pageRanks = rank(lines, bounds: bounds, page: index + 1, longForm: longFrontMatter || DocumentClassification.longForm(raw))
+            if ocrPages < 3 && (weakLayer || pageRanks.isEmpty && hasArt(page) && index < 3),
+               let recognized = try recognize(page) {
+                ocrPages += 1
+                if !recognized.isEmpty {
+                    let read = recognized.map(\.text).joined(separator: "\n")
+                    let extra = rank(recognized, bounds: bounds, page: index + 1, longForm: DocumentClassification.longForm(read) || longFrontMatter)
+                    pageRanks += extra
+                    if weakLayer || lines.isEmpty {
+                        lines = recognized
+                        result.ocrText[index] = read
+                    }
+                }
+            }
+            let evidence = lines.map(\.text)
+            result.openings.append(evidence)
+            longFrontMatter = longFrontMatter || DocumentClassification.longForm(evidence.joined(separator: "\n"))
+            ranked += pageRanks
+            // Once a conventional article front page is identified, body headings cannot compete.
+            if !longFrontMatter && !pageRanks.isEmpty && (evidence.contains(where: { $0.lowercased().hasPrefix("abstract") }) ||
+                pageRanks.contains(where: { $0.origin == .header || $0.score >= 72 })) { break }
+            if longFrontMatter, pageRanks.contains(where: { $0.score >= 83 }), evidence.contains(where: { DocumentClassification.longForm($0) }) { break }
+            if index >= 2 && !longFrontMatter && ranked.contains(where: { $0.score >= 49 }) { break }
+        }
+        let grouped = Dictionary(grouping: ranked, by: { $0.text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") })
+        result.candidates = grouped.values.compactMap { group in
+            guard let best = group.max(by: { $0.score < $1.score }) else { return nil }
+            let bonus = Set(group.map(\.page)).count > 1 ? 10 : 0
+            return TitleCandidate(text: best.text, page: best.page, origin: best.origin, score: best.score + bonus)
+        }.sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            if lhs.page != rhs.page { return (lhs.page ?? 0) < (rhs.page ?? 0) }
+            return lhs.text < rhs.text
+        }.prefix(6).map { $0 }
+        return result
+    }
+
+    static func person(_ s: String) -> Bool {
+        !rejected(s) && matches(s, #"^(?:[\p{Lu}][\p{L}’'.-]*\s+){1,3}[\p{Lu}][\p{L}’'-]+$"#)
+    }
+    func byline(after title: TitleCandidate, book: Bool = false) -> [String] {
+        guard let p = title.page, openings.indices.contains(p - 1) else { return [] }
+        let lines = openings[p - 1]
+        guard let i = lines.firstIndex(where: { title.text.hasSuffix($0) || $0.hasPrefix(title.text) }) else { return [] }
+        if book {
+            // Cover credits can follow an edition line, with the conjunction on a line of its own.
+            let after = Array(lines.dropFirst(i + 1).prefix(6))
+            let before = Array(lines.prefix(i).suffix(5))
+            for credit in [after, before] {
+                for (j, line) in credit.enumerated() {
+                    var names = line.replacingOccurrences(of: #"(?i)\s+(?:and|&)\s+"#, with: "\n",
+                                                          options: .regularExpression).components(separatedBy: "\n")
+                    if line.trimmingCharacters(in: .whitespaces).lowercased() == "and" || line == "&" {
+                        guard j > 0, j + 1 < credit.count else { continue }
+                        names = [credit[j - 1], credit[j + 1]]
+                    }
+                    if names.count > 1, names.allSatisfy(Self.person) {
+                        return names.map { name in
+                            name == name.uppercased() ? name.capitalized(with: Locale(identifier: "en_US_POSIX")) : name
+                        }
+                    }
+                }
+            }
+        }
+        if let byline = lines.prefix(i).last {
+            let names = byline.components(separatedBy: " and ")
+            if names.count > 1 && names.allSatisfy(Self.person) { return names }
+        }
+        let tail = lines.dropFirst(i + 1)
+        guard let line = tail.first else { return [] }
+        let names = line.components(separatedBy: " and ")
+        guard names.allSatisfy(Self.person) else { return [] }
+        let context = tail.dropFirst().prefix(3).joined(separator: " ")
+        return names.count > 1 || Self.matches(context, #"(?i)\b(universit|department|institute|cent[er]{2}|edition|faculty|laboratory|affiliation)"#) ? names : []
+    }
+
+    private static func textLines(_ page: PDFPage) -> [Line] {
+        let box = page.bounds(for: .cropBox)
+        let selections = page.selection(for: box)?.selectionsByLine() ?? []
+        var result: [Line] = []
+        for selection in selections.prefix(72) {
+            let rect = selection.bounds(for: page)
+            guard rect.width > rect.height * 0.8 || (selection.string?.count ?? 0) <= 3, let attr = selection.attributedString, attr.length > 0 else { continue }
+            if selection.numberOfTextRanges(on: page) == 1 {
+                let start = selection.range(at: 0, on: page).location
+                var runs: [Line] = []
+                attr.enumerateAttribute(.font, in: NSRange(location: 0, length: attr.length)) { value, span, _ in
+                    guard let font = value as? NSFont else { return }
+                    let text = (attr.string as NSString).substring(with: span)
+                    let boxes = (span.location..<NSMaxRange(span)).compactMap { index -> CGRect? in
+                        guard start + index < page.numberOfCharacters else { return nil }
+                        let box = page.characterBounds(at: start + index)
+                        return box.height > 1 && box.width > 0 ? box : nil
+                    }
+                    guard let first = boxes.first else { return }
+                    let box = boxes.dropFirst().reduce(first) { $0.union($1) }
+                    runs.append(Line(text: text, box: box, size: font.pointSize,
+                        bold: font.fontDescriptor.symbolicTraits.contains(.bold), ocr: false))
+                }
+                // PDFKit sometimes returns a header and the line below as one selection.
+                if runs.count >= 2, runs.allSatisfy({ $0.text.filter(\.isLetter).count >= 3 }),
+                   zip(runs, runs.dropFirst()).allSatisfy({ abs($0.box.midY - $1.box.midY) > min($0.size, $1.size) * 0.65 }) {
+                    result.append(contentsOf: runs)
+                    continue
+                }
+            }
+            var sizes: [CGFloat: Int] = [:]
+            var boldCount = 0
+            attr.enumerateAttribute(.font, in: NSRange(location: 0, length: attr.length)) { value, range, _ in
+                guard let font = value as? NSFont else { return }
+                sizes[font.pointSize, default: 0] += range.length
+                if font.fontDescriptor.symbolicTraits.contains(.bold) { boldCount += range.length }
+            }
+            let size = sizes.max { $0.value < $1.value }?.key ?? rect.height
+            var text = attr.string
+            // A separated, reduced trailing digit following prose marks a title footnote.
+            if let mark = text.range(of: #"(?<=\p{Ll})\s+[1-9]$"#, options: .regularExpression),
+               let font = attr.attribute(.font, at: attr.length - 1, effectiveRange: nil) as? NSFont,
+               font.pointSize < size * 0.9 { text.removeSubrange(mark) }
+            if text == attr.string { text = ScientificText.restoringScripts(attr, selection: selection, page: page, size: size) }
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            result.append(Line(text: text, box: rect, size: size, bold: boldCount > attr.length / 2, ocr: false))
+        }
+        // PDFKit may return a subscript as a separate line after the following prose.
+        // Attach only a small glyph sharing the end position of a larger fragment.
+        var detached: Set<Int> = []
+        for (i, piece) in result.enumerated() where piece.text.count <= 2 {
+            guard let base = result.indices.first(where: { j in
+                let other = result[j]
+                let delta = abs(piece.box.midY - other.box.midY)
+                return j != i && other.text.count > 2 && piece.size < other.size * 0.82 &&
+                    abs(piece.box.maxX - other.box.maxX) < other.size * 0.45 &&
+                    delta > other.size * 0.18 && delta < other.size * 0.95
+            }) else { continue }
+            let line = result[base]
+            result[base] = Line(text: line.text + ScientificText.script(piece.text, raised: piece.box.midY > line.box.midY),
+                                box: line.box, size: line.size, bold: line.bold, ocr: false)
+            detached.insert(i)
+        }
+        var joined: [Line] = []
+        for (i, line) in result.enumerated() where !detached.contains(i) {
+            if let previous = joined.last, abs(previous.box.midY - line.box.midY) < line.size * 0.3,
+               abs(line.box.minX - previous.box.maxX) < line.size * 0.6, line.box.midX > previous.box.midX {
+                let space = line.box.minX - previous.box.maxX > line.size * 0.18 ? " " : ""
+                joined[joined.count - 1] = Line(text: previous.text + space + line.text, box: previous.box.union(line.box),
+                                               size: max(previous.size, line.size), bold: previous.bold || line.bold, ocr: false)
+            } else { joined.append(line) }
+        }
+        return joined
+    }
+
+    private static func rank(_ lines: [Line], bounds: CGRect, page: Int, longForm: Bool) -> [TitleCandidate] {
+        let sizes = lines.map(\.size).sorted()
+        guard !sizes.isEmpty else { return [] }
+        let median = max(1, sizes[(sizes.count - 1) / 2])
+        var ranked: [TitleCandidate] = []
+        var plausible = 0
+        for (i, line) in lines.prefix(26).enumerated() {
+            let s = line.text
+            if matches(s, #"(?i)^(?:\d+[.)]?\s+)?(?:abstract|references|bibliography|contents|table of contents|introduction|summary)\b"#) { break }
+            let label = PDFExtraction.uniqueCapture(#"^(?:document\s+)?title\s*:\s*(.+)$"#, in: [s])
+            guard !rejected(label ?? s), line.box.midY > bounds.minY + bounds.height * 0.18 else { continue }
+            let ratio = line.size / median
+            var score = 48 + min(24, Int((ratio - 1) * 32)) + (line.bold ? 11 : 0)
+            score += max(-14, 8 - plausible * 5)
+            if page > 1 { score -= longForm ? 1 : 21 }
+            if s.count > 165 || s.hasSuffix(",") { score -= 20 }
+            if abs(line.box.midX - bounds.midX) < bounds.width * 0.13 { score += 5 }
+            if Self.person(s) && i + 1 < lines.count && rejected(lines[i + 1].text) { score -= 8 }
+            plausible += 1
+            var text = label ?? s
+            let prominent = ratio >= 1.12 || line.bold || (line.ocr && ratio >= 1.07)
+            if prominent || label != nil {
+                var previous = line
+                for next in lines.dropFirst(i + 1).prefix(3) {
+                    let gap = previous.box.midY - next.box.midY
+                    guard gap > 0, gap < max(1, previous.size) * 1.85,
+                          abs(next.size - line.size) < max(0.6, line.size * 0.11), next.bold == line.bold,
+                          abs(next.box.midX - line.box.midX) < bounds.width * 0.18 || abs(next.box.minX - line.box.minX) < 12,
+                          !rejected(next.text), !person(next.text) || next.bold,
+                          !next.text.lowercased().contains(" and ") || !next.text.components(separatedBy: " and ").allSatisfy(person)
+                    else { break }
+                    text += " " + next.text
+                    previous = next
+                    score += 4
+                }
+            }
+            let origin: Origin = line.ocr ? .ocr : label != nil ? .header : prominent ? .layout : .candidate
+            if label != nil { score = 113 }
+            if longForm && prominent {
+                score += 8
+                if line.size >= (sizes.last ?? line.size) * 0.96 { score += 7 }
+                if text != (label ?? s) && text.split(whereSeparator: \.isWhitespace).count >= 5 { score += 8 }
+            }
+            if text.count < 7 && !prominent && label == nil { score -= 18 }
+            if page > 1 && !longForm && label == nil && !prominent { continue }
+            ranked.append(TitleCandidate(text: ScientificText.normalizedSpacing(text), page: page, origin: origin, score: score))
+        }
+        return ranked
+    }
+
+    private static func hasArt(_ page: PDFPage) -> Bool {
+        guard let dictionary = page.pageRef?.dictionary else { return false }
+        var resources: CGPDFDictionaryRef?, objects: CGPDFDictionaryRef?
+        return CGPDFDictionaryGetDictionary(dictionary, "Resources", &resources) && resources.map {
+            CGPDFDictionaryGetDictionary($0, "XObject", &objects)
+        } == true
+    }
+    // Empty pages do not consume one of the three Vision requests.
+    private static func recognize(_ page: PDFPage) throws -> [Line]? {
+        try Task.checkCancellation()
+        let rect = page.bounds(for: .cropBox)
+        guard rect.width > 0, rect.height > 0, let ref = page.pageRef else { return nil }
+        let scale = 1600 / max(rect.width, rect.height)
+        let w = max(1, Int(rect.width * scale)), h = max(1, Int(rect.height * scale))
+        guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        let pixels = CGRect(x: 0, y: 0, width: w, height: h)
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(pixels)
+        context.concatenate(ref.getDrawingTransform(.cropBox, rect: pixels, rotate: 0, preserveAspectRatio: true))
+        context.drawPDFPage(ref)
+        guard let pixels = context.data?.assumingMemoryBound(to: UInt8.self),
+              stride(from: 0, to: context.bytesPerRow * h, by: 11).contains(where: { pixels[$0] < 205 }),
+              let image = context.makeImage() else { return nil }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        do { try VNImageRequestHandler(cgImage: image).perform([request]) }
+        catch { try Task.checkCancellation(); return [] }
+        try Task.checkCancellation()
+        return (request.results ?? []).prefix(75).compactMap { observation in
+            guard let best = observation.topCandidates(1).first, best.confidence >= 0.5 else { return nil }
+            let n = observation.boundingBox
+            let box = CGRect(x: rect.minX + n.minX * rect.width, y: rect.minY + n.minY * rect.height,
+                             width: n.width * rect.width, height: n.height * rect.height)
+            return Line(text: best.string, box: box, size: box.height, bold: false, ocr: true)
+        }.sorted { $0.box.midY > $1.box.midY }
+    }
+}

@@ -180,6 +180,8 @@ extension Workspace {
 struct LibraryHealth: View {
     @ObservedObject var model: Workspace
     @State private var automatic = false
+    @State private var report: String?
+    @State private var testing = false
     @State private var decision: ScanIssue?
     private var active: [Material] { model.records.filter { !$0.deleted } }
     private var missing: [Material] {
@@ -193,7 +195,8 @@ struct LibraryHealth: View {
     private var missingLegacyNotes: [Material] {
         active.filter { item in
             guard item.location == nil, !item.metadata[.notePath].isEmpty else { return false }
-            guard let vault = model.preferences.string(forKey: "linkedVault." + item.metadata[.vault])
+            let id = item.metadata[.vault]
+            guard let vault = id.hasPrefix("/") ? id : model.preferences.string(forKey: "linkedVault." + id)
             else { return true }
             return (try? VaultNotes.existing(item.metadata[.notePath], in: URL(fileURLWithPath: vault)))
                 == nil
@@ -232,7 +235,7 @@ struct LibraryHealth: View {
                                     + missingLegacyNotes.count, "missing note"),
                             count(model.scanIssues.count, "file conflict"),
                             count(invalid.count, "invalid website"),
-                            String(active.filter { !$0.verified }.count) + " awaiting review",
+                            String(active.filter { !$0.reviewReasons.isEmpty }.count) + " awaiting review",
                         ].joined(separator: " · ")
                     ).foregroundStyle(.secondary)
                     let copies = Dictionary(
@@ -243,6 +246,28 @@ struct LibraryHealth: View {
                         "\(copies.count) confirmed duplicate groups · \(pendingCopies.count) copies awaiting a decision"
                     ).foregroundStyle(.secondary)
                     Divider()
+                    HStack {
+                        Button("Test Obsidian Connection") {
+                            testing = true
+                            Task { report = await model.testNoteConnection(); testing = false }
+                        }.disabled(testing)
+                        Button("Select Obsidian Vault…") { if model.chooseVault() != nil { report = nil } }
+                        if testing { ProgressView().controlSize(.small) }
+                    }
+                    if let report {
+                        Text(report).font(.callout).textSelection(.enabled)
+                        if NSWorkspace.shared.urlForApplication(toOpen: URL(string: "researchlibrary://open")!)?.standardizedFileURL.path != Bundle.main.bundleURL.standardizedFileURL.path {
+                            Button("Use This App for Return Links…") {
+                                NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: "researchlibrary") { error in
+                                    Task { @MainActor in
+                                        if let error { model.message = error.localizedDescription }
+                                        self.report = await model.testNoteConnection()
+                                    }
+                                }
+                            }
+                        }
+                        Button("Copy Diagnostic Report") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(report, forType: .string) }
+                    }
                     Toggle("Create missing notes when configuring a Finder root", isOn: $automatic)
                     ForEach(model.roots) { root in
                         VStack(alignment: .leading) {

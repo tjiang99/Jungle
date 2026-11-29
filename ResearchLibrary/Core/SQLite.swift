@@ -68,6 +68,10 @@ final class SQLite {
     }
 
     deinit { sqlite3_close(handle) }
+    func withWriter<T>(_ body: () throws -> T) throws -> T {
+        if sqlite3_get_autocommit(handle) == 0 { return try body() }
+        return try transaction(body)
+    }
     var changed: Int { Int(sqlite3_changes(handle)) }
 
     func execute(_ sql: String, _ values: [String?] = []) throws {

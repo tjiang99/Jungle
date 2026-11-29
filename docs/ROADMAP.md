@@ -6,4 +6,5 @@
 | 0.2 | Category-specific records, v1 migration, batch import and recovery, local extraction and diagnostics, initial BibTeX and Obsidian workflows, application icon and local release package. |
 | 0.3 | Adaptive review, managed deletion and recovery, nested directory collections, richer types and local extraction, opt-in public metadata, tested backups and release icon. |
 | 0.4 | Indexed Finder directories, explicit copy destinations, stable identities, conflict review, mirrored note templates and Library Health. Production pilot awaits manifest approval. |
+| 0.4.1 | Correct title extraction, public BibTeX, existing-record repair and plugin-independent note navigation. Manual pilot acceptance and production migration approval remain separate. |
 | Later | Additional layout and extraction coverage from public examples, compatibility testing on additional macOS releases, and refinement informed by local pilot results. Continuous monitoring and AI-generated summaries remain deferred. |

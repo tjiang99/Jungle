@@ -258,8 +258,18 @@ enum NoteFiles {
                             throw LibraryError.message("Review the existing researchlibrary_uri before linking.")
                         }
                         lines.insert(contentsOf: identityLines, at: 1)
-                    } else if adopt && owner == item.id {
-                        return
+                    } else if adopt && owner == item.id && starts.isEmpty && ends.isEmpty {
+                        let links = front.filter { $0.hasPrefix("researchlibrary_uri:") }
+                        if links.isEmpty {
+                            lines.insert(identityLines[1], at: 1)
+                        } else if links.count == 1,
+                                  links[0].dropFirst("researchlibrary_uri:".count)
+                                    .trimmingCharacters(in: .whitespaces)
+                                    .trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) == uri {
+                            return
+                        } else {
+                            throw LibraryError.message("Review the conflicting ResearchLibrary link in this note.")
+                        }
                     } else {
                         throw LibraryError.message(
                             "This note has no intact managed property block. Review its metadata in Obsidian.")
@@ -287,6 +297,7 @@ extension LibraryStore {
         return try JSONDecoder().decode(NoteMapping.self, from: Data(raw.utf8))
     }
     func configureNotes(root id: String, vault: URL, folder: URL, automatic: Bool) throws {
+        try VaultNotes.validateRoot(vault)
         let v = vault.standardizedFileURL
         let f = folder.standardizedFileURL
         guard v.path == v.resolvingSymlinksInPath().path, f.path == f.resolvingSymlinksInPath().path,
@@ -485,5 +496,55 @@ extension LibraryStore {
         let note = try VaultNotes.existing(path, in: mapping.vault)
         try saveNoteLink(item, path: path, mapping: mapping)
         return note
+    }
+}
+
+extension LibraryStore {
+    func linkManaged(_ item: Material, vault: URL, target: URL, create: Bool, template: String) throws {
+        try VaultNotes.validateRoot(vault)
+        guard !ImportFiles.within(vault, root), !ImportFiles.within(root, vault), let catalog = try setting("catalog_id") else {
+            throw LibraryError.message("Choose a vault separate from the catalog folder.")
+        }
+        try db.transaction {
+            guard let current = try records().first(where: { $0.id == item.id && !$0.deleted }), current.revision == item.revision else {
+                throw LibraryError.message("Record changed. Reopen it before linking.")
+            }
+            let inventory = try NoteFiles.inventory(vault)
+            let owners = inventory.filter { $0.id == item.id }
+            guard owners.count <= 1 else { throw LibraryError.message("Several notes claim this record. Resolve their identities in Obsidian.") }
+            var path = try VaultNotes.relative(target, in: vault)
+            if let owner = owners.first {
+                guard create || owner.relative == path else { throw LibraryError.message("Another note already owns this record. Open the linked note.") }
+                path = owner.relative
+                if !create { try NoteFiles.edit(VaultNotes.existing(path, in: vault), item: item, catalog: catalog, adopt: true) }
+            } else if create {
+                guard item.metadata[.notePath].isEmpty else { throw LibraryError.message("This record already has a linked note. Locate it before creating another.") }
+                let names = [item.displayTitle, item.originalName.map { ($0 as NSString).deletingPathExtension } ?? ""].map(NoteFiles.basename)
+                if inventory.contains(where: { entry in
+                    let name = ((entry.relative as NSString).lastPathComponent as NSString).deletingPathExtension
+                    return entry.id == nil && names.contains(where: { $0.localizedCaseInsensitiveCompare(name) == .orderedSame })
+                }) { throw LibraryError.message("A matching note exists. Choose Link Existing Note to review it.") }
+                _ = try VaultNotes.create(target, in: vault, template: template, item: item, pdf: pdfURL(for: item), catalog: catalog)
+            } else {
+                guard try !records().contains(where: { $0.id != item.id && $0.metadata[.vault] == vault.path && $0.metadata[.notePath] == path })
+                else { throw LibraryError.message("Another record already links to this note.") }
+                try NoteFiles.edit(VaultNotes.existing(path, in: vault), item: item, catalog: catalog, adopt: true)
+            }
+            try saveNoteLink(item, path: path, mapping: NoteMapping(vault: vault, directory: "", automatic: false))
+        }
+    }
+
+    func locateManagedNote(_ item: Material, vault: URL) throws -> URL {
+        let entries = try NoteFiles.inventory(vault)
+        let owners = entries.filter { $0.id == item.id }
+        guard owners.count <= 1 else { throw LibraryError.message("Several notes claim this record. Resolve the duplicate identity in Obsidian.") }
+        if let entry = owners.first {
+            let url = try VaultNotes.existing(entry.relative, in: vault)
+            try saveNoteLink(item, path: entry.relative, mapping: NoteMapping(vault: vault, directory: "", automatic: false))
+            return url
+        }
+        // Existing v0.2–v0.4 links may predate YAML identities.
+        guard entries.contains(where: { $0.relative == item.metadata[.notePath] && $0.id == nil }) else { throw LibraryError.message("The linked note is missing or belongs to another record. Choose Link Existing Note.") }
+        return try VaultNotes.existing(item.metadata[.notePath], in: vault)
     }
 }

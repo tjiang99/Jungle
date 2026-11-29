@@ -9,12 +9,14 @@ struct MetadataEditor: View {
     @State private var authors: String
     @State private var collections: String
     @State private var tags: String
+    @State private var generatedSource: String?
     @State private var customType = false
     @State private var section = "Reference"
 
     init(model: Workspace, session: EditorSession) {
         self.model = model
         self.session = session
+        _section = State(initialValue: model.editorSection)
         _metadata = State(initialValue: session.metadata)
         _keepPending = State(initialValue: session.record?.metadata.pendingFields ?? [])
         _reading = State(initialValue: session.record?.reading ?? .unread)
@@ -58,7 +60,16 @@ struct MetadataEditor: View {
                 HStack {
                     Text("Awaiting metadata review").foregroundStyle(.secondary)
                     Spacer()
-                    Button("Confirm All and Save") { keepPending = []; save() }
+                    Button("Confirm All and Save") {
+                        keepPending = []
+                        let absent = ["title", "type", "authors", "year", "noteID"].filter { key in
+                            if key == "type" { return metadata.kind == .unclassified }
+                            if key == "authors" { return authors.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && metadata[.collaboration].isEmpty }
+                            return metadata.fields[key, default: ""].isEmpty
+                        }
+                        metadata.acknowledgedMissing = Set(absent)
+                        save()
+                    }.help("Accept the current metadata, including required fields left unknown.")
                 }.font(.callout).padding(.horizontal, 14)
             }
             if !session.matches.isEmpty {
@@ -90,6 +101,15 @@ struct MetadataEditor: View {
                     case "Reference":
                         typePicker
                         field(.title)
+                        if let candidates = session.evidence?.metadata.titleCandidates ?? metadata.titleCandidates, !candidates.isEmpty {
+                            DisclosureGroup("Title candidates") {
+                                ForEach(candidates) { c in
+                                    Button { metadata[.title] = c.text; keepPending.remove("title") } label: {
+                                        VStack(alignment: .leading) { Text(c.text); Text(c.provenance).font(.caption).foregroundStyle(.secondary) }
+                                    }.buttonStyle(.link)
+                                }
+                            }
+                        }
                         if metadata.kind == .analysis {
                             lines("Short summary", value: binding(.summary))
                         } else {
@@ -115,6 +135,9 @@ struct MetadataEditor: View {
                         HStack { field(.volume); field(.issue) }
                         field(.pages)
                         field(.inspire)
+                        field(.reportNumber)
+                        field(.pdfVersion)
+                        field(.publicationStatus)
                         field(.website)
                         lines("Abstract", value: binding(.abstract), height: 98)
                     case "Review":
@@ -150,12 +173,13 @@ struct MetadataEditor: View {
     private func openingPages(_ evidence: Extraction) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Opening pages", systemImage: "text.alignleft").font(.headline)
-            Text("Extracted from the first three pages.")
+            Text(evidence.ocrPages.isEmpty ? "PDF text from the opening pages." :
+                    "Includes on-device OCR from " + (evidence.ocrPages.count == 1 ? "page " : "pages ") + evidence.ocrPages.map(String.init).joined(separator: ", ") + ".")
                 .font(.caption).foregroundStyle(.secondary)
             Divider()
             ScrollView {
                 let text = evidence.openingText
-                Text(text.isEmpty ? "No selectable text. Enter the available details manually." : text)
+                Text(text.isEmpty ? "No readable opening-page text found. Review the PDF in the reader." : text)
                     .font(.system(.callout, design: .serif)).lineSpacing(3).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -172,6 +196,7 @@ struct MetadataEditor: View {
                     item.metadata[.bibtex] = ""
                     let generated = try BibTeX.entry(for: item)
                     metadata[.bibtex] = generated.source
+                    generatedSource = generated.source
                     metadata[.citationKey] = generated.key
                     keepPending.subtract(["bibtex", "citationKey"])
                 } catch { model.editingError = error.localizedDescription }
@@ -186,7 +211,7 @@ struct MetadataEditor: View {
         }
     }
     private var sections: [String] {
-        metadata.kind == .analysis ? ["Reference", "Overview", "Organize", "Review"] : ["Reference", "Publication", "Overview", "Citation", "Organize", "Review"]
+        metadata.kind == .analysis ? (section == "Citation" ? ["Reference", "Overview", "Citation", "Organize", "Review"] : ["Reference", "Overview", "Organize", "Review"]) : ["Reference", "Publication", "Overview", "Citation", "Organize", "Review"]
     }
 
     private var typePicker: some View {
@@ -254,6 +279,6 @@ struct MetadataEditor: View {
         metadata.collections = NSOrderedSet(array: entries(collections)).array.compactMap { $0 as? String }
         metadata.tags = NSOrderedSet(array: entries(tags)).array.compactMap { $0 as? String }
         metadata.pendingFields = keepPending.intersection(metadata.populatedKeys)
-        model.save(session, metadata, reading)
+        model.save(session, metadata, reading, generatedCitation: generatedSource == metadata[.bibtex])
     }
 }

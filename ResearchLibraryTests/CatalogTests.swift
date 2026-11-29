@@ -73,6 +73,15 @@ final class CatalogTests: XCTestCase {
         let explicit = proposal.apply(["title", "bibtex"], to: local)
         XCTAssertEqual(explicit[.title], "Source")
         XCTAssertEqual(explicit[.citationKey], "provider")
+        local[.type] = MaterialType.preprint.rawValue
+        local[.category] = Category.other.rawValue
+        local.origins["category"] = .manual
+        var publication = Metadata()
+        publication[.type] = MaterialType.journal.rawValue
+        let reclassified = CatalogProposal(origin: .inspireCatalog, metadata: publication).apply(["type"], to: local)
+        XCTAssertEqual(reclassified.kind, .journal)
+        XCTAssertEqual(reclassified[.category], Category.other.rawValue)
+        XCTAssertEqual(reclassified.origins["category"], .manual)
     }
 
     func testUnavailableAmbiguousMalformedMismatchedAndTimedOut() async throws {
@@ -113,5 +122,69 @@ final class CatalogTests: XCTestCase {
         XCTAssertEqual(after.origins["doi"], .inspireCatalog)
         XCTAssertEqual(after[.type], "Lecture note")
         print("RL-INSPIRE title=\(after[.title]) reference=\(after[.publicationReference]) date=\(after[.publicationDate]) doi=\(after[.doi]) key=\(after[.citationKey])")
+    }
+}
+
+extension CatalogTests {
+    func testSearchRejectsAmbiguityAndConfirmsAuthorAndReport() async throws {
+        var m = Metadata(); m[.type] = "Book"; m[.title] = "Particle transport"; m.authors = ["Ada Example"]
+        let title = try XCTUnwrap(PublicIdentifier(m))
+        XCTAssertEqual(title.field, .title)
+        for json in [#"{"hits":{"total":2,"hits":[{},{}]}}"#,
+                     #"{"hits":{"total":1,"hits":[{"metadata":{"titles":[{"title":"Particle transport"}],"authors":[{"full_name":"Another, Person"}],"control_number":123}}]}}"#] {
+            do { _ = try await catalog { _ in (200,json) }.fetch(title); XCTFail("Ambiguous match accepted") }
+            catch { guard case CatalogFailure.ambiguous = error else { return XCTFail(error.localizedDescription) } }
+        }
+        m[.reportNumber] = "LAB-PUB-12345"
+        let report = try XCTUnwrap(PublicIdentifier(m))
+        XCTAssertEqual(report.field, .reportNumber)
+        m[.type] = "Analysis note"
+        XCTAssertTrue(PublicIdentifier.options(m, includePending: true).isEmpty)
+        m[.type] = "Journal article"; m[.reportNumber] = "LHCb-INT-2099-432"
+        XCTAssertTrue(PublicIdentifier.options(m, includePending: true).isEmpty)
+    }
+
+    func testDataCiteAndDOINegotiationAndArXivFallback() async throws {
+        let id = try XCTUnwrap(PublicIdentifier(publicRecord))
+        let data = catalog { u in
+            switch u.host {
+            case "api.datacite.org": return (200,#"{"data":{"attributes":{"doi":"10.5555/example","titles":[{"title":"Dataset title"}],"creators":[{"name":"Example, Ada"}],"publicationYear":2020}}}"#)
+            case "doi.org": return (200,"@misc{dataset,title={{CP}}}")
+            default: return (404,"")
+            }
+        }
+        let p = try await data.fetch(id)
+        XCTAssertEqual(p.origin,.dataCite)
+        XCTAssertEqual(p.bibliographyOrigin,.doiResolver)
+        XCTAssertEqual(p.apply(["bibtex"], to: publicRecord).origins["bibtex"], .doiResolver)
+        var m = Metadata(); m[.arxiv] = "hep-ph/0508047v3"
+        let atom = """
+        <feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/hep-ph/0508047v3</id><title>Public Example</title><author><name>First Author</name></author><author><name>Second Author</name></author></entry></feed>
+        """
+        let fallback = catalog { u in
+            if u.host == "export.arxiv.org" { return (200,atom) }
+            if u.host == "arxiv.org" { return (200,"@misc{ordered,title={Public Example}}") }
+            return (404,"")
+        }
+        let result = try await fallback.fetch(XCTUnwrap(PublicIdentifier(m)))
+        XCTAssertEqual(result.metadata.authors,["First Author","Second Author"])
+        XCTAssertEqual(result.bibliographyOrigin,.arxivCatalog)
+        XCTAssertEqual(result.apply(result.defaults(for: m),to: m)[.arxiv],"hep-ph/0508047v3")
+    }
+
+    func testProviderBibtexFailurePreservesMetadataAndSavedCitation() async throws {
+        var m = publicRecord
+        m[.bibtex] = "@article{mine,title={Keep}}"; m[.citationKey] = "mine"
+        let c = catalog { url in
+            if url.path.contains("/api/doi/") { return (200,#"{"metadata":{"control_number":3,"dois":[{"value":"10.5555/example"}],"titles":[{"title":"Proposal"}]}}"#) }
+            return (503,"")
+        }
+        let proposal = try await c.fetch(XCTUnwrap(PublicIdentifier(m)))
+        XCTAssertTrue(proposal.bibliographyWarning?.contains("503") == true)
+        XCTAssertEqual(proposal.apply(proposal.defaults(for: m),to: m)[.bibtex],m[.bibtex])
+        let cache = CatalogCache(), id = try XCTUnwrap(PublicIdentifier(m))
+        await cache.save(proposal, for: id)
+        let saved = await cache.cached(id)
+        XCTAssertEqual(saved?.metadata[.title], "Proposal")
     }
 }

@@ -3,7 +3,12 @@ import SwiftUI
 struct CatalogLookupSheet: View {
     @ObservedObject var model: Workspace
     let item: Material
-    let identifier: PublicIdentifier
+    @State private var identifier: PublicIdentifier?
+    private var choices: [PublicIdentifier] { PublicIdentifier.options(item.metadata, includePending: true) }
+    init(model: Workspace, item: Material) {
+        self.model = model; self.item = item
+        _identifier = State(initialValue: PublicIdentifier.options(item.metadata, includePending: true).first)
+    }
     @State private var attempt = 0
     @State private var loading = false
     @State private var proposal: CatalogProposal?
@@ -12,12 +17,18 @@ struct CatalogLookupSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Fetch public metadata").font(.title2.bold())
+            Text(model.bibOnly ? "Fetch BibTeX" : "Fetch public metadata").font(.title2.bold())
             Text(item.displayTitle).lineLimit(3)
-            Text(identifier.field == .doi ?
-                 "Send DOI \(identifier.value) to INSPIRE-HEP. If it has no record, look up the same DOI at Crossref." :
-                 "Send arXiv ID \(identifier.value) to INSPIRE-HEP.")
-                .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            if choices.count > 1 && proposal == nil {
+                Picker("Look up", selection: $identifier) {
+                    ForEach(choices, id: \.self) { option in Text(option.label).tag(Optional(option)) }
+                }.disabled(loading)
+            }
+            if let identifier {
+                Text("Send " + identifier.label + " to INSPIRE-HEP. Fallbacks may use the same public DOI or arXiv ID at Crossref, DataCite, doi.org or arXiv.")
+                    .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                if proposal == nil { Text("Look up only material you confirm is public.").font(.callout) }
+            } else { Text("Confirm a public identifier or a public title and author in Edit Metadata.") }
             Divider()
             if loading {
                 ProgressView("Looking up identifier…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -26,7 +37,7 @@ struct CatalogLookupSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         if proposal.keys(for: item.metadata).isEmpty { Text("Your metadata already matches this record.") }
-                        ForEach(proposal.keys(for: item.metadata), id: \.self) { key in
+                        ForEach(proposal.keys(for: item.metadata).filter { !model.bibOnly || $0 == "bibtex" }, id: \.self) { key in
                             Toggle(isOn: Binding(get: { selected.contains(key) }, set: { use in
                                 if use { selected.insert(key) } else { selected.remove(key) }
                             })) {
@@ -56,7 +67,7 @@ struct CatalogLookupSheet: View {
                 if let proposal {
                     Button("Apply Selected") { save(proposal) }.disabled(selected.isEmpty || model.busy)
                         .keyboardShortcut(.defaultAction)
-                } else if !loading {
+                } else if !loading && identifier != nil {
                     Button("Look Up Identifier") { loading = true; error = nil; attempt += 1 }
                         .keyboardShortcut(.defaultAction)
                 }
@@ -64,12 +75,12 @@ struct CatalogLookupSheet: View {
         }.padding(18).frame(minWidth: 380, idealWidth: 620, maxWidth: .infinity,
                             minHeight: 300, idealHeight: 490, maxHeight: .infinity)
         .task(id: attempt) {
-            guard attempt > 0 else { return }
+            guard attempt > 0, let identifier else { return }
             defer { loading = false }
             do {
                 let proposed = try await PublicCatalog().fetch(identifier)
                 try Task.checkCancellation()
-                selected = proposed.defaults(for: item.metadata)
+                selected = proposed.defaults(for: item.metadata).filter { !model.bibOnly || $0 == "bibtex" }
                 proposal = proposed
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }

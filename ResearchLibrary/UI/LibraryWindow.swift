@@ -17,7 +17,7 @@ struct LibraryWindow: View {
                     catalog.navigationSplitViewColumnWidth(min: 230, ideal: 310, max: 560)
                 } detail: {
                     if let item = model.selected, item.deleted {
-                        ContentUnavailableView { Label("Recently Deleted", systemImage: "trash") } description: { Text(item.displayTitle) } actions: {
+                        ContentUnavailableView { Label("Recently Deleted", systemImage: "trash") } description: { ScientificTitle(value: item.displayTitle, size: 13) } actions: {
                             ManagementActions(model: model, items: model.visible.filter { model.selectionIDs.contains($0.id) })
                         }
                     } else if let item = model.selected {
@@ -79,8 +79,9 @@ struct LibraryWindow: View {
             if model.busy { ProgressView().controlSize(.small).padding(10).background(.regularMaterial, in: Capsule()).padding(12) }
         }
         .sheet(isPresented: $model.showHealth) { LibraryHealth(model:model) }
+        .sheet(item: $model.repair) { RepairSheet(model: model, request: $0) }
         .sheet(item: $model.lookupItem) { item in
-            if let id = PublicIdentifier(item.metadata) { CatalogLookupSheet(model: model, item: item, identifier: id) }
+            CatalogLookupSheet(model: model, item: item)
         }
         .sheet(isPresented: $model.showTemplate) { TemplateSheet(model: model, text: model.templateText) }
         .sheet(item: $model.batch) { batch in BatchSheet(batch: batch, model: model) }
@@ -209,7 +210,7 @@ struct LibraryWindow: View {
             } else {
                 List(model.visible, selection: $listSelection) { item in
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(item.displayTitle).font(.headline).lineLimit(2)
+                        ScientificTitle(value: item.displayTitle, size: 13).font(.headline).lineLimit(2)
                         let byline = ([item.metadata[.collaboration]].filter { !$0.isEmpty } + item.metadata.authors).joined(separator: " · ")
                         if !byline.isEmpty { Text(byline).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
                         HStack(spacing: 6) {
@@ -217,8 +218,9 @@ struct LibraryWindow: View {
                             Text(item.reading.rawValue).accessibilityIdentifier("rowReadingState")
                             if !item.metadata[.year].isEmpty { Text("·"); Text(item.metadata[.year]) }
                             Spacer()
-                            if !item.verified || item.metadata[.title].isEmpty {
-                                Image(systemName: "checklist").help(item.verified ? "Missing title" : "Metadata needs review")
+                            if item.usesFilename { Text("Unverified filename") }
+                            if !item.reviewReasons.isEmpty {
+                                Image(systemName: "checklist").help(item.reviewReasons.joined(separator: " · "))
                             }
                             if item.pdfPath != nil || item.location != nil { Image(systemName: "paperclip") }
                         }.font(.caption).foregroundStyle(.secondary)

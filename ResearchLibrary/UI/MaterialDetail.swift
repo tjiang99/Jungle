@@ -36,7 +36,8 @@ struct MaterialDetail: View {
                     }
                     .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Reading status, \(item.reading.rawValue)").accessibilityIdentifier("readingMenu")
                 }
-                Text(item.displayTitle).help(item.displayTitle).font(.title2.weight(.semibold)).lineLimit(3).textSelection(.enabled)
+                ScientificTitle(value: item.displayTitle, size: 20).help(item.displayTitle).font(.title2.weight(.semibold)).lineLimit(3).textSelection(.enabled)
+                if item.usesFilename { Text("Unverified filename · review the title").font(.caption).foregroundStyle(.secondary) }
                 let byline = (item.metadata.authors + [item.metadata[.year]]).filter { !$0.isEmpty }.joined(separator: " · ")
                 if !byline.isEmpty { Text(byline).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
                 if !item.metadata[.summary].isEmpty {
@@ -81,16 +82,21 @@ struct MaterialDetail: View {
                             Spacer()
                             Button("Copy BibTeX") { model.copyBib(item) }
                         }
-                        Text("BibTeX").font(.headline)
-                        if item.metadata[.bibtex].isEmpty { Text("No BibTeX entry").foregroundStyle(.secondary) }
-                        else { Text(item.metadata[.bibtex]).font(.system(.body, design: .monospaced)) }
+                        Text(BibTeX.status(item)).font(.headline)
+                        if let warning = BibTeX.fieldWarning(in: item.metadata[.bibtex]) { Text(warning).font(.callout) }
+                        ViewThatFits(in: .horizontal) {
+                            HStack { citationActions }
+                            VStack(alignment: .leading) { citationActions }
+                        }
+                        if !item.metadata[.bibtex].isEmpty { Text(item.metadata[.bibtex]).font(.system(.body, design: .monospaced)) }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(18).textSelection(.enabled)
                 }
             default:
                 ScrollView {
                     VStack(alignment: .leading, spacing: 13) {
-                        if PublicIdentifier(item.metadata) != nil {
-                            Button("Fetch Metadata…") { model.lookupItem = item }.accessibilityIdentifier("fetchMetadata")
+                        RepairActions(model: model, items: [item])
+                        if !PublicIdentifier.options(item.metadata, includePending: true).isEmpty {
+                            Button("Fetch Metadata…") { model.bibOnly = false; model.lookupItem = item }.accessibilityIdentifier("fetchMetadata")
                         }
                         information(.title)
                         if !item.metadata.authors.isEmpty { value("Authors", item.metadata.authors.joined(separator: "\n")) }
@@ -104,7 +110,10 @@ struct MaterialDetail: View {
                         if let name = item.originalName { value("Imported file", name) }
                         value("Added", item.imported.formatted())
                         value("Modified", item.modified.formatted())
-                        value("Metadata review", item.verified ? "Reviewed by user" : "Awaiting review")
+                        value("Metadata review", item.reviewReasons.isEmpty ? "Required fields reviewed" : item.reviewReasons.joined(separator: "\n"))
+                        value("Citation", BibTeX.status(item))
+                        value("PDF", url == nil ? "Unavailable" : "Available")
+                        value("Obsidian", item.metadata[.notePath].isEmpty ? "No linked note" : item.metadata[.notePath])
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(18).textSelection(.enabled)
                 }
             }
@@ -114,8 +123,15 @@ struct MaterialDetail: View {
         }
     }
 
+    @ViewBuilder private var citationActions: some View {
+        Button("Fetch BibTeX…") { model.bibOnly = true; model.lookupItem = item }
+            .disabled(PublicIdentifier.options(item.metadata, includePending: true).isEmpty)
+        Button("Generate BibTeX…") { model.repair = RepairRequest(items: [item], mode: .generate) }.disabled(!item.metadata[.bibtex].isEmpty)
+        Button("Edit BibTeX…") { model.edit(item, section: "Citation") }
+        Button("Export BibTeX…") { model.exportBib(.selection) }
+    }
     private var metadataFields: [Field] {
-        let details: [Field] = [.publicationReference, .publicationDate, .affiliation, .collaboration, .contributorText, .journal, .volume, .issue, .pages, .doi, .arxiv, .arxivSubmitted, .inspire, .summary, .abstract]
+        let details: [Field] = [.publicationStatus, .pdfVersion, .reportNumber, .publicationReference, .publicationDate, .affiliation, .collaboration, .contributorText, .journal, .volume, .issue, .pages, .doi, .arxiv, .arxivSubmitted, .inspire, .summary, .abstract]
         return (item.metadata.kind.specificFields + details).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
     private func information(_ field: Field) -> some View {

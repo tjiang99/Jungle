@@ -24,7 +24,7 @@ enum Scope: Hashable {
             return path.isEmpty || location.relative.hasPrefix(path + "/")
         case .deleted: return false
         case .all: return true
-        case .unreviewed: return !record.verified
+        case .unreviewed: return !record.reviewReasons.isEmpty
         case .type(let name): return record.metadata.typeName == name
         case .category(let category): return record.metadata.category == category
         case .state(let state): return record.reading == state
@@ -58,7 +58,7 @@ final class Workspace: ObservableObject {
         for item in records {
             if item.deleted { counts[.deleted, default: 0] += 1; continue }
             var scopes: Set<Scope> = [.all, .type(item.metadata.typeName), .category(item.metadata.category), .state(item.reading)]
-            if !item.verified { scopes.insert(.unreviewed) }
+            if !item.reviewReasons.isEmpty { scopes.insert(.unreviewed) }
             if let location = item.location {
                 scopes.insert(.physical(location.rootID,""))
                 var folder = ""
@@ -108,6 +108,9 @@ final class Workspace: ObservableObject {
     @Published var showHealth = false
     var pendingLink: (id: UUID, catalog: String?)?
     var catalogID: String?
+    @Published var repair: RepairRequest?
+    var bibOnly = false
+    var editorSection = "Reference"
     @Published var lookupItem: Material?
     @Published var showTemplate = false
     @Published var scope: Scope? = .all
@@ -291,9 +294,10 @@ final class Workspace: ObservableObject {
         }
     }
 
-    func edit(_ record: Material? = nil) {
+    func edit(_ record: Material? = nil, section: String = "Reference") {
         editingError = nil
         guard !busy, batch == nil, record?.deleted != true else { return }
+        editorSection = section
         let matches = record.map { item in records.filter { other in
             other.id != item.id && [Field.doi, .arxiv].contains { key in
                 guard let id = item.metadata.identifier(key) else { return false }
@@ -335,7 +339,7 @@ final class Workspace: ObservableObject {
         message = error.localizedDescription
     }
 
-    func save(_ session: EditorSession, _ metadata: Metadata, _ reading: ReadingState) {
+    func save(_ session: EditorSession, _ metadata: Metadata, _ reading: ReadingState, generatedCitation: Bool = false) {
         guard let store, !busy else { return }
         busy = true
         Task {
@@ -343,7 +347,7 @@ final class Workspace: ObservableObject {
             do {
                 let id: UUID
                 if let original = session.record {
-                    try await store.update(original, metadata: metadata, reading: reading)
+                    try await store.update(original, metadata: metadata, reading: reading, catalogOrigins: generatedCitation ? ["bibtex": .generated, "citationKey": .generated] : [:])
                     id = original.id
                 } else {
                     id = try await store.insert(metadata, reading: reading, draft: session.draft)
