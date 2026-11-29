@@ -1,0 +1,11 @@
+.DS_Store
+.build/
+.build-*/
+DerivedData/
+build/
+xcuserdata/
+*.xcuserstate
+*.xcresult
+*.sqlite*
+*.pdf
+!ResearchLibraryUITests/Fixtures/*.pdf

@@ -1,0 +1,109 @@
+import Foundation
+
+enum Field: String, CaseIterable, Identifiable {
+    case title, collaboration, year, type, journal, volume, issue, pages, doi, arxiv, inspire, website
+    case citationKey, bibtex, abstract, summary, notePath, vault
+    var id: Self { self }
+    var label: String {
+        switch self {
+        case .type: return "Material type"
+        case .pages: return "Pages / article"
+        case .doi: return "DOI"
+        case .arxiv: return "arXiv ID"
+        case .inspire: return "INSPIRE ID"
+        case .website: return "Original URL"
+        case .citationKey: return "Citation key"
+        case .bibtex: return "BibTeX"
+        case .notePath: return "Note path"
+        case .vault: return "Vault identifier"
+        default: return rawValue.capitalized
+        }
+    }
+}
+
+enum ReadingState: String, CaseIterable, Identifiable, Codable {
+    case unread = "Unread", reading = "Reading", finished = "Finished"
+    var id: Self { self }
+    var symbol: String {
+        switch self {
+        case .unread: return "circle"
+        case .reading: return "book"
+        case .finished: return "checkmark.circle"
+        }
+    }
+}
+
+enum Origin: String, Codable {
+    case embedded = "PDF attribute"
+    case candidate = "First-page suggestion"
+    case manual = "User entered"
+}
+
+struct Metadata: Codable, Equatable {
+    var fields: [String: String] = [:]
+    var authors: [String] = []
+    var collections: [String] = []
+    var tags: [String] = []
+    var origins: [String: Origin] = [:]
+
+    subscript(_ field: Field) -> String {
+        get { fields[field.rawValue] ?? "" }
+        set { fields[field.rawValue] = newValue.isEmpty ? nil : newValue }
+    }
+
+    mutating func review(changesFrom before: Metadata) {
+        for field in Field.allCases where self[field] != before[field] {
+            origins[field.rawValue] = self[field].isEmpty ? nil : .manual
+        }
+        for (key, value, old) in [("authors", authors, before.authors),
+                                   ("collections", collections, before.collections),
+                                   ("tags", tags, before.tags)] where value != old {
+            origins[key] = value.isEmpty ? nil : .manual
+        }
+    }
+
+    static let materialTypes = ["Journal article", "Preprint", "Thesis", "Book", "Conference presentation", "Internal note", "Technical material", "Other"]
+}
+
+struct Material: Identifiable, Equatable {
+    let id: UUID
+    var metadata: Metadata
+    var reading: ReadingState
+    let imported: Date
+    var modified: Date
+    var revision: Int
+    var verified: Bool
+    let pdfPath: String?
+    let hash: String?
+    let originalName: String?
+
+    var displayTitle: String {
+        let title = metadata[.title].trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? (originalName ?? "Untitled reference") : title
+    }
+
+    func matches(_ query: String) -> Bool {
+        let terms = query.split(whereSeparator: \.isWhitespace)
+        guard !terms.isEmpty else { return true }
+        let metadataValues = [displayTitle, originalName ?? ""] + metadata.authors + metadata.tags + metadata.collections
+        let text = (metadataValues + [Field.collaboration, .doi, .arxiv, .inspire, .journal, .citationKey, .year, .type].map { metadata[$0] }).joined(separator: " ")
+        return terms.allSatisfy { text.localizedStandardContains(String($0)) }
+    }
+}
+
+enum LibraryError: LocalizedError {
+    case message(String)
+    case duplicate(UUID)
+
+    var errorDescription: String? {
+        switch self {
+        case .message(let message): return message
+        case .duplicate: return "This exact PDF is already in your library."
+        }
+    }
+}
+
+// A future provider can return a proposed summary after the user explicitly requests one.
+protocol SummaryProvider {
+    func summarize(document: URL) async throws -> String
+}
