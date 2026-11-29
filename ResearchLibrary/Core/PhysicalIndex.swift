@@ -1,0 +1,523 @@
+import Darwin
+import Foundation
+
+enum FileState: String { case present, missing, changed, superseded }
+
+struct IndexedLocation: Equatable {
+    let rootID: String
+    let rootURL: URL
+    let relative: String
+    let hash: String
+    let fileID: String
+    let stamp: String
+    let state: FileState
+}
+
+struct ResearchRoot: Identifiable, Hashable {
+    let id: String
+    let url: URL
+    let fileID: String
+    let bookmark: Data?
+    let directories: [String]
+    let problem: String?
+}
+
+struct ScanIssue: Identifiable {
+    let root: String
+    let relative: String
+    let reason: String
+    let hash: String?
+    var id: String { root + "/" + relative }
+}
+
+enum PhysicalPath {
+    static func child(_ relative: String, in root: URL) throws -> URL {
+        let parts = relative.components(separatedBy: "/")
+        guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." || $0.hasPrefix(".") })
+        else {
+            throw LibraryError.message("Choose a visible relative path inside the registered directory.")
+        }
+        let url = root.appendingPathComponent(relative).standardizedFileURL
+        guard url.resolvingSymlinksInPath().standardizedFileURL.path == url.path,
+            ImportFiles.within(url, root)
+        else {
+            throw LibraryError.message(
+                "A symbolic link or path outside the registered directory cannot be used.")
+        }
+        return url
+    }
+    static func file(_ relative: String, in root: URL) throws -> URL {
+        let url = try child(relative, in: root)
+        guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw LibraryError.message("The file is unavailable.")
+        }
+        return url
+    }
+    static func info(_ url: URL, directory: Bool = false) throws -> (id: String, stamp: String) {
+        var s = stat()
+        guard lstat(url.path, &s) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        guard (s.st_mode & S_IFMT) == (directory ? S_IFDIR : S_IFREG) else {
+            throw LibraryError.message("Unexpected filesystem object.")
+        }
+        return (
+            "\(s.st_dev):\(s.st_ino):\(s.st_birthtimespec.tv_sec):\(s.st_birthtimespec.tv_nsec)",
+            "\(s.st_size):\(s.st_mtimespec.tv_sec):\(s.st_mtimespec.tv_nsec):\(s.st_ctimespec.tv_sec):\(s.st_ctimespec.tv_nsec)"
+        )
+    }
+}
+
+extension LibraryStore {
+    func researchRoots() throws -> [ResearchRoot] {
+        try db.rows(
+            "SELECT id,path,file_id,bookmark,directories,problem FROM research_roots ORDER BY path"
+        ) { row in
+            ResearchRoot(
+                id: row.text(0)!, url: URL(fileURLWithPath: row.text(1)!), fileID: row.text(2)!,
+                bookmark: row.text(3).flatMap { Data(base64Encoded: $0) },
+                directories: try JSONDecoder().decode(
+                    [String].self, from: Data((row.text(4) ?? "[]").utf8)), problem: row.text(5))
+        }
+    }
+    func indexedLocations() throws -> [UUID: IndexedLocation] {
+        let pairs = try db.rows(
+            """
+            SELECT i.document,i.root,r.path,i.relative,i.hash,i.file_id,i.stamp,i.state
+            FROM indexed_files i JOIN research_roots r ON r.id=i.root
+            """
+        ) { row -> (UUID, IndexedLocation) in
+            guard let id = UUID(uuidString: row.text(0) ?? ""),
+                let state = FileState(rawValue: row.text(7) ?? "")
+            else {
+                throw LibraryError.message("Unrecognized indexed document identity.")
+            }
+            return (
+                id,
+                IndexedLocation(
+                    rootID: row.text(1)!, rootURL: URL(fileURLWithPath: row.text(2)!), relative: row.text(3)!,
+                    hash: row.text(4)!, fileID: row.text(5)!, stamp: row.text(6)!, state: state)
+            )
+        }
+        return Dictionary(uniqueKeysWithValues: pairs)
+    }
+    func issues() throws -> [ScanIssue] {
+        try db.rows("SELECT root,relative,reason,hash FROM scan_issues ORDER BY relative") {
+            ScanIssue(root: $0.text(0)!, relative: $0.text(1)!, reason: $0.text(2)!, hash: $0.text(3))
+        }
+    }
+    func setting(_ key: String) throws -> String? {
+        try db.rows("SELECT value FROM catalog_settings WHERE key=?", [key]) { $0.text(0)! }.first
+    }
+    func setSetting(_ key: String, _ value: String) throws {
+        try db.execute("INSERT OR REPLACE INTO catalog_settings VALUES (?,?)", [key, value])
+    }
+    @discardableResult func register(_ picked: URL) throws -> String {
+        let url = picked.standardizedFileURL
+        let info = try PhysicalPath.info(url, directory: true)
+        guard url.resolvingSymlinksInPath().path == url.path,
+            !ImportFiles.within(url, root), !ImportFiles.within(root, url)
+        else {
+            throw LibraryError.message("Choose a physical directory separate from the catalog.")
+        }
+        return try db.transaction {
+            for existing in try researchRoots() {
+                if let vault = try mapping(existing.id)?.vault,
+                    ImportFiles.within(url, vault) || ImportFiles.within(vault, url)
+                {
+                    throw LibraryError.message(
+                        "Keep registered Finder roots separate from the configured vault.")
+                }
+                if existing.fileID == info.id { return existing.id }
+                if ImportFiles.within(existing.url, url) || ImportFiles.within(url, existing.url) {
+                    throw LibraryError.message("Registered research directories must be disjoint.")
+                }
+            }
+            let id = UUID().uuidString
+            let bookmark = try url.bookmarkData(
+                options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+            try db.execute(
+                "INSERT INTO research_roots(id,path,file_id,bookmark) VALUES (?,?,?,?)",
+                [id, url.path, info.id, bookmark.base64EncodedString()])
+            return id
+        }
+    }
+
+    private func rootLocation(_ root: ResearchRoot) throws -> URL {
+        if (try? PhysicalPath.info(root.url, directory: true).id) == root.fileID { return root.url }
+        var stale = false
+        if let data = root.bookmark,
+            let target = try? URL(
+                resolvingBookmarkData: data, options: [.withoutUI, .withoutMounting],
+                relativeTo: nil, bookmarkDataIsStale: &stale),
+            (try? PhysicalPath.info(target, directory: true).id) == root.fileID,
+            target.standardizedFileURL.path == target.resolvingSymlinksInPath().path
+        {
+            guard !ImportFiles.within(target, self.root), !ImportFiles.within(self.root, target) else {
+                throw LibraryError.message("The moved directory overlaps the catalog.")
+            }
+            for other in try researchRoots() {
+                if other.id != root.id
+                    && (ImportFiles.within(target, other.url) || ImportFiles.within(other.url, target))
+                {
+                    throw LibraryError.message("Two registered Finder directories now overlap.")
+                }
+                if let vault = try mapping(other.id)?.vault,
+                    ImportFiles.within(target, vault) || ImportFiles.within(vault, target)
+                {
+                    throw LibraryError.message("The moved directory overlaps a linked vault.")
+                }
+            }
+            try db.execute("UPDATE research_roots SET path=? WHERE id=?", [target.path, root.id])
+            return target
+        }
+        throw LibraryError.message(
+            "Registered directory unavailable or replaced. Reconnect or locate the original directory.")
+    }
+
+    func rescan() throws {
+        for registered in try researchRoots() {
+            try Task.checkCancellation()
+            do { try scan(registered) } catch is CancellationError { throw CancellationError() } catch {
+                try db.execute(
+                    "UPDATE research_roots SET problem=? WHERE id=?",
+                    [error.localizedDescription, registered.id])
+            }
+        }
+    }
+
+    private func scan(_ registered: ResearchRoot) throws {
+        let folder = try rootLocation(registered)
+        let scan = try ImportFiles.discover([folder], library: root)
+        guard scan.unreadable.isEmpty else {
+            throw LibraryError.message("Directory scan incomplete. Check access and rescan.")
+        }
+        let directories = scan.directories.map {
+            String($0.path.dropFirst(folder.path.count)).trimmingCharacters(
+                in: CharacterSet(charactersIn: "/"))
+        }.sorted()
+        let files = scan.files.map { String($0.path.dropFirst(folder.path.count + 1)) }
+        let seen = Set(files)
+        // Serialize the reconciliation with all catalog writers. A failed snapshot rolls back
+        // missing-state changes, conflict decisions and inserts together.
+        try db.transaction {
+            let initial = try indexedLocations().filter {
+                $0.value.rootID == registered.id && $0.value.state != .superseded
+            }
+            let byPath = Dictionary(uniqueKeysWithValues: initial.map { ($0.value.relative, $0.key) })
+            for (id, location) in initial where !seen.contains(location.relative) {
+                try db.execute("UPDATE indexed_files SET state='missing' WHERE document=?", [id.uuidString])
+            }
+            try db.execute("DELETE FROM scan_issues WHERE root=?", [registered.id])
+            let fsIDs = try files.map { try PhysicalPath.info(PhysicalPath.file($0, in: folder)).id }
+            let frequency = Dictionary(grouping: fsIDs, by: { $0 }).mapValues(\.count)
+            for (path, fsID) in zip(files, fsIDs) {
+                try Task.checkCancellation()
+                do {
+                    let url = try PhysicalPath.file(path, in: folder)
+                    let info = try PhysicalPath.info(url)
+                    guard info.id == fsID else {
+                        throw LibraryError.message("File moved while scanning. Rescan.")
+                    }
+                    let existing = byPath[path].flatMap { initial[$0] }
+                    if let existing, existing.state == .present, existing.stamp == info.stamp,
+                        existing.fileID == info.id
+                    {
+                        continue
+                    }
+                    let hash = try PDFExtraction.hash(url)
+                    guard info == (try PhysicalPath.info(url)) else {
+                        throw LibraryError.message("File changed during fingerprinting. Rescan.")
+                    }
+                    if let id = byPath[path], let existing {
+                        if hash == existing.hash {
+                            try attach(id, registered.id, path, hash, info)
+                        } else {
+                            try db.execute(
+                                "UPDATE indexed_files SET state='changed' WHERE document=?", [id.uuidString])
+                            try issue(
+                                registered.id, path,
+                                "File contents changed. Keep a separate revision or explicitly accept these bytes.",
+                                hash)
+                        }
+                        continue
+                    }
+                    let ignored = try db.rows(
+                        "SELECT 1 FROM ignored_files WHERE root=? AND relative=? AND hash=?",
+                        [registered.id, path, hash]
+                    ) { _ in true }
+                    if !ignored.isEmpty { continue }
+                    let moved = initial.filter {
+                        !seen.contains($0.value.relative) && $0.value.fileID == info.id && $0.value.hash == hash
+                    }
+                    if moved.count == 1, frequency[info.id] == 1, let id = moved.first?.key {
+                        try attach(id, registered.id, path, hash, info)
+                        continue
+                    }
+                    let matches = try db.rows(
+                        "SELECT document FROM indexed_files WHERE hash=? UNION SELECT id FROM materials WHERE sha256=?",
+                        [hash, hash]
+                    ) { $0.text(0)! }
+                    if !matches.isEmpty {
+                        try issue(
+                            registered.id, path,
+                            "Identical bytes already cataloged. Review the physical copy or relink a missing record.",
+                            hash)
+                        continue
+                    }
+                    let metadata = try PDFExtraction.inspect(url).metadata
+                    let noteID = metadata[.noteID]
+                    let related = try db.rows(
+                        "SELECT id FROM materials WHERE doi_key=? OR arxiv_key=? OR (? != '' AND json_extract(metadata_json,'$.fields.noteID')=? COLLATE NOCASE) LIMIT 1",
+                        [metadata.identifier(.doi), metadata.identifier(.arxiv), noteID, noteID]
+                    ) { _ in true }
+                    if !related.isEmpty {
+                        try issue(
+                            registered.id, path,
+                            "Related identifier with different bytes. Review as a separate version.", hash)
+                        continue
+                    }
+                    guard info == (try PhysicalPath.info(url)) else {
+                        throw LibraryError.message("File changed during extraction. Rescan.")
+                    }
+                    _ = try insertIndexed(metadata, registered.id, path, hash, info)
+                } catch is CancellationError { throw CancellationError() } catch {
+                    try issue(registered.id, path, error.localizedDescription, nil)
+                }
+            }
+            try db.execute(
+                "UPDATE research_roots SET directories=?, problem=NULL WHERE id=?",
+                [String(decoding: try JSONEncoder().encode(directories), as: UTF8.self), registered.id])
+        }
+    }
+
+    private func issue(_ root: String, _ path: String, _ reason: String, _ hash: String?) throws {
+        try db.execute(
+            "INSERT OR REPLACE INTO scan_issues VALUES (?,?,?,?)", [root, path, reason, hash])
+    }
+    private func attach(
+        _ id: UUID, _ root: String, _ path: String, _ hash: String, _ info: (id: String, stamp: String)
+    ) throws {
+        try db.execute(
+            "INSERT INTO indexed_files VALUES (?,?,?,?,?,?,'present') ON CONFLICT(document) DO UPDATE SET root=excluded.root,relative=excluded.relative,hash=excluded.hash,file_id=excluded.file_id,stamp=excluded.stamp,state='present'",
+            [id.uuidString, root, path, hash, info.id, info.stamp])
+    }
+    private func insertIndexed(
+        _ metadata: Metadata, _ root: String, _ path: String, _ hash: String,
+        _ info: (id: String, stamp: String)
+    ) throws -> UUID {
+        var values = metadata
+        values.pendingFields = values.populatedKeys
+        let id = UUID()
+        let now = String(Date().timeIntervalSince1970)
+        try db.execute("SAVEPOINT new_indexed_document")
+        do {
+            try db.execute(
+                "INSERT INTO materials(id,metadata_json,reading,imported,modified,revision,verified,original_name,doi_key,arxiv_key) VALUES (?,?,'Unread',?,?,1,0,?,?,?)",
+                [
+                    id.uuidString, String(decoding: try JSONEncoder().encode(values), as: UTF8.self), now,
+                    now, (path as NSString).lastPathComponent, values.identifier(.doi),
+                    values.identifier(.arxiv),
+                ])
+            try attach(id, root, path, hash, info)
+            try db.execute("RELEASE new_indexed_document")
+            return id
+        } catch {
+            try db.execute("ROLLBACK TO new_indexed_document")
+            try db.execute("RELEASE new_indexed_document")
+            throw error
+        }
+    }
+    enum Decision { case separate, accept, ignore }
+    func resolve(_ issue: ScanIssue, decision: Decision) throws {
+        guard let root = try researchRoots().first(where: { $0.id == issue.root }),
+            let expected = issue.hash
+        else {
+            throw LibraryError.message("Rescan after repairing the source.")
+        }
+        let url = try PhysicalPath.file(issue.relative, in: rootLocation(root))
+        try db.transaction {
+            let info = try PhysicalPath.info(url)
+            guard try PDFExtraction.hash(url) == expected,
+                try db.rows(
+                    "SELECT hash FROM scan_issues WHERE root=? AND relative=?", [root.id, issue.relative],
+                    map: { $0.text(0) }) == [expected]
+            else {
+                throw LibraryError.message("The conflict changed. Rescan before resolving it.")
+            }
+            let older = try indexedLocations().first {
+                $0.value.rootID == root.id && $0.value.relative == issue.relative
+                    && $0.value.state == .changed
+            }
+            switch decision {
+            case .ignore:
+                guard older == nil else {
+                    throw LibraryError.message("Select how to handle the changed revision.")
+                }
+                try db.execute(
+                    "INSERT OR REPLACE INTO ignored_files VALUES (?,?,?)",
+                    [root.id, issue.relative, expected])
+            case .accept:
+                guard let older else { throw LibraryError.message("No existing record at this path.") }
+                try attach(older.key, root.id, issue.relative, expected, info)
+            case .separate:
+                let values = try PDFExtraction.inspect(url).metadata
+                if let older {
+                    try db.execute(
+                        "UPDATE indexed_files SET state='superseded' WHERE document=?", [older.key.uuidString])
+                }
+                _ = try insertIndexed(values, root.id, issue.relative, expected, info)
+            }
+            guard info == (try PhysicalPath.info(url)) else {
+                throw LibraryError.message("The source changed during the decision.")
+            }
+            try db.execute(
+                "DELETE FROM scan_issues WHERE root=? AND relative=?", [root.id, issue.relative])
+        }
+    }
+
+    func relink(_ item: Material, to url: URL) throws {
+        guard let registered = try researchRoots().first(where: { ImportFiles.within(url, $0.url) })
+        else {
+            throw LibraryError.message("Select a file inside a registered research directory.")
+        }
+        let base = try rootLocation(registered)
+        let path = String(url.standardizedFileURL.path.dropFirst(base.path.count + 1))
+        let safe = try PhysicalPath.file(path, in: base)
+        try db.transaction {
+            guard let current = try indexedLocations()[item.id], current == item.location,
+                [.missing, .superseded].contains(current.state)
+            else { throw LibraryError.message("Rescan before relinking a missing file.") }
+            let info = try PhysicalPath.info(safe)
+            guard try PDFExtraction.hash(safe) == current.hash, info == (try PhysicalPath.info(safe))
+            else {
+                throw LibraryError.message(
+                    "This file has different bytes. Register it as a separate version.")
+            }
+            try attach(item.id, registered.id, path, current.hash, info)
+            try db.execute("DELETE FROM scan_issues WHERE root=? AND relative=?", [registered.id, path])
+        }
+    }
+}
+
+extension LibraryStore {
+    func importPhysical(_ sources: [URL], destination: URL?) throws {
+        let roots = try researchRoots()
+        let scan = try ImportFiles.discover(sources, library: root)
+        if !scan.unreadable.isEmpty {
+            throw LibraryError.message("Some import sources are unreadable. Check access and try again.")
+        }
+        for url in scan.files {
+            if roots.contains(where: { ImportFiles.within(url, $0.url) }) { continue }
+            guard let destination,
+                let targetRoot = roots.first(where: { ImportFiles.within(destination, $0.url) })
+            else {
+                throw LibraryError.message("Choose a destination in a registered Finder directory.")
+            }
+            let base = try rootLocation(targetRoot)
+            var directory = destination.standardizedFileURL
+            guard directory.path == directory.resolvingSymlinksInPath().path,
+                ImportFiles.within(directory, base)
+            else { throw LibraryError.message("The destination changed.") }
+            if let suffix = scan.collections[url] {
+                directory = try PhysicalPath.child(suffix, in: directory)
+            }
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let target = try PhysicalPath.child(url.lastPathComponent, in: directory)
+            if FileManager.default.fileExists(atPath: target.path) {
+                if try PDFExtraction.hash(target) == PDFExtraction.hash(url) { continue }
+                throw LibraryError.message(
+                    "A different file already exists at " + target.path + ". Choose another destination.")
+            }
+            let temp = try FileManager.default.url(
+                for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: directory, create: true
+            )
+            defer { try? FileManager.default.removeItem(at: temp) }
+            let stage = try StagedPDF(in: temp)
+            _ = try stage.copy(from: url)
+            _ = try PDFExtraction.inspect(stage.url)
+            guard link(stage.url.path, target.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        }
+    }
+}
+
+extension LibraryStore {
+    // The original managed copy stays recorded and is recoverable under the old hash.
+    func convertManaged(_ item: Material, to url: URL) throws {
+        guard item.location == nil, let hash = item.hash,
+            let registered = try researchRoots().first(where: { ImportFiles.within(url, $0.url) })
+        else {
+            throw LibraryError.message("Select the original PDF inside a registered research directory.")
+        }
+        let base = try rootLocation(registered)
+        let relative = String(url.standardizedFileURL.path.dropFirst(base.path.count + 1))
+        let safe = try PhysicalPath.file(relative, in: base)
+        try db.transaction {
+            guard
+                try db.rows(
+                    "SELECT 1 FROM materials WHERE id=? AND revision=? AND sha256=? AND deleted=0",
+                    [item.id.uuidString, String(item.revision), hash], map: { _ in true }) == [true],
+                try indexedLocations()[item.id] == nil
+            else { throw LibraryError.message("The record changed. Refresh before conversion.") }
+            let info = try PhysicalPath.info(safe)
+            guard try PDFExtraction.hash(safe) == hash, info == (try PhysicalPath.info(safe)) else {
+                throw LibraryError.message("The selected original differs from the managed copy.")
+            }
+            try attach(item.id, registered.id, relative, hash, info)
+            try db.execute("UPDATE materials SET revision=revision+1 WHERE id=?", [item.id.uuidString])
+        }
+    }
+}
+
+extension LibraryStore {
+    func locateRoot(_ registered: ResearchRoot, at selected: URL) throws {
+        let folder = selected.standardizedFileURL
+        guard folder.path == folder.resolvingSymlinksInPath().path,
+            !ImportFiles.within(folder, root), !ImportFiles.within(root, folder)
+        else {
+            throw LibraryError.message("Select a separate Finder research directory.")
+        }
+        try db.transaction {
+            let all = try researchRoots()
+            guard let current = all.first(where: { $0.id == registered.id }), current == registered else {
+                throw LibraryError.message("Refresh the directory list before relinking.")
+            }
+            for other in all {
+                if other.id != current.id
+                    && (ImportFiles.within(folder, other.url) || ImportFiles.within(other.url, folder))
+                {
+                    throw LibraryError.message("The selected directory overlaps another registered root.")
+                }
+                if let vault = try mapping(other.id)?.vault,
+                    ImportFiles.within(folder, vault) || ImportFiles.within(vault, folder)
+                {
+                    throw LibraryError.message("Select a directory separate from the configured vault.")
+                }
+            }
+            let info = try PhysicalPath.info(folder, directory: true)
+            if info.id != current.fileID {
+                let known = try indexedLocations().values.filter {
+                    $0.rootID == current.id && $0.state != .superseded
+                }
+                guard !known.isEmpty else {
+                    throw LibraryError.message("No known fingerprints can verify this replacement directory.")
+                }
+                for loc in known {
+                    guard try PDFExtraction.hash(PhysicalPath.file(loc.relative, in: folder)) == loc.hash
+                    else {
+                        throw LibraryError.message(
+                            "The selected directory does not match every cataloged file. Relink individual files instead."
+                        )
+                    }
+                }
+            }
+            let bookmark = try folder.bookmarkData(
+                options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+            try db.execute(
+                "UPDATE research_roots SET path=?, file_id=?, bookmark=?, problem=NULL WHERE id=?",
+                [folder.path, info.id, bookmark.base64EncodedString(), current.id])
+        }
+    }
+}

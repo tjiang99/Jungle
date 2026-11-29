@@ -100,12 +100,13 @@ final class SQLite {
             let version = try rows("PRAGMA user_version") { $0.text(0) ?? "" }.first ?? ""
             let identity = try rows("PRAGMA application_id") { $0.text(0) }.first
             if identity == "1380731202" {
-                if version == "3" { return }
-                if version == "1" || version == "2" {
+                if version == "4" { return }
+                if ["1", "2", "3"].contains(version) {
                     guard allowUpgrade else { throw LibraryError.upgradeRequired(version) }
                     try backup(version: version)
                     if version == "1" { try upgradeToV2() }
-                    try upgradeToV3()
+                    if version != "3" { try upgradeToV3() }
+                    try upgradeToV4()
                     return
                 }
             }
@@ -126,6 +127,7 @@ final class SQLite {
             try execute("PRAGMA application_id = 1380731202")
             try upgradeToV2()
             try upgradeToV3()
+            try upgradeToV4()
         }
     }
     // The caller holds BEGIN IMMEDIATE. A second reader includes committed WAL pages
@@ -133,7 +135,7 @@ final class SQLite {
     private func backup(version: String) throws {
         let folder = url.deletingLastPathComponent().appendingPathComponent("Backups")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let target = folder.appendingPathComponent("before-v3-from-v" + version + "-" + UUID().uuidString + ".sqlite")
+        let target = folder.appendingPathComponent("before-v4-from-v" + version + "-" + UUID().uuidString + ".sqlite")
         let staging = target.appendingPathExtension("partial")
         defer { try? FileManager.default.removeItem(at: staging) }
         let source = try SQLite(at: url, create: false)
@@ -151,6 +153,18 @@ final class SQLite {
             throw LibraryError.message("The database backup could not be verified.")
         }
         try FileManager.default.moveItem(at: staging, to: target)
+    }
+
+    private func upgradeToV4() throws {
+        try execute("CREATE TABLE research_roots(id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, file_id TEXT NOT NULL, bookmark TEXT, directories TEXT NOT NULL DEFAULT '[]', problem TEXT)")
+        try execute("CREATE TABLE indexed_files(document TEXT PRIMARY KEY, root TEXT NOT NULL, relative TEXT NOT NULL, hash TEXT NOT NULL, file_id TEXT NOT NULL, stamp TEXT NOT NULL, state TEXT NOT NULL)")
+        try execute("CREATE UNIQUE INDEX indexed_location ON indexed_files(root,relative) WHERE state != 'superseded'")
+        try execute("CREATE INDEX indexed_hash ON indexed_files(hash)")
+        try execute("CREATE TABLE scan_issues(root TEXT, relative TEXT, reason TEXT, hash TEXT, PRIMARY KEY(root,relative))")
+        try execute("CREATE TABLE ignored_files(root TEXT, relative TEXT, hash TEXT, PRIMARY KEY(root,relative))")
+        try execute("CREATE TABLE catalog_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        try execute("INSERT INTO catalog_settings VALUES ('catalog_id',?)", [UUID().uuidString])
+        try execute("PRAGMA user_version = 4")
     }
 
     private func upgradeToV3() throws {

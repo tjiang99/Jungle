@@ -3,22 +3,31 @@ import XCTest
 
 extension XCTestCase {
     @MainActor func capture(_ name: String, _ window: XCUIElement) {
-        // A window-ID capture excludes overlapping windows on multi-display desktops.
-        if let run = ProcessInfo.processInfo.environment["RESEARCHLIBRARY_VISUAL_DIRECTORY"],
-           let app = NSRunningApplication.runningApplications(withBundleIdentifier: "org.researchlibrary.ResearchLibrary")
-            .first(where: { $0.bundleURL?.deletingLastPathComponent().lastPathComponent == "Debug" }) {
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(URL(fileURLWithPath: run).lastPathComponent)
-            do {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                try "pid \(app.processIdentifier)".write(to: folder.appendingPathComponent(name + ".request"), atomically: true, encoding: .utf8)
-                for _ in 0..<30 where !FileManager.default.fileExists(atPath: folder.appendingPathComponent(name + ".done").path) {
-                    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-                }
-            } catch { XCTFail(error.localizedDescription) }
+        let environment = ProcessInfo.processInfo.environment
+        guard let run = environment["RESEARCHLIBRARY_VISUAL_DIRECTORY"] else {
+            // Xcode's multi-display screenshot service can fail even for a visible
+            // window. Reproducible visual runs use the window-ID capture driver.
+            return
         }
-        let attachment = XCTAttachment(screenshot: window.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        let expected = environment["RESEARCHLIBRARY_VISUAL_APP"]
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "org.researchlibrary.ResearchLibrary")
+            .first(where: { expected == nil ? $0.bundleURL?.deletingLastPathComponent().lastPathComponent == "Debug" : $0.bundleURL?.path == expected }) else {
+            return XCTFail("Cannot locate the isolated app for " + name)
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(URL(fileURLWithPath: run).lastPathComponent)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try "pid \(app.processIdentifier)".write(to: folder.appendingPathComponent(name + ".request"), atomically: true, encoding: .utf8)
+            let done = folder.appendingPathComponent(name + ".done")
+            for _ in 0..<60 where !FileManager.default.fileExists(atPath: done.path) {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            }
+            let bytes = try Data(contentsOf: folder.appendingPathComponent(name + ".png"))
+            XCTAssertFalse(bytes.isEmpty)
+            let attachment = XCTAttachment(data: bytes, uniformTypeIdentifier: "public.png")
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        } catch { XCTFail("Could not capture " + name + " · " + error.localizedDescription) }
     }
 }

@@ -31,6 +31,7 @@ tests.arguments = ["xcodebuild", "test", "-scheme", "ResearchLibrary", "-destina
                    "-derivedDataPath", ".build", "-parallel-testing-enabled", "NO"] + CommandLine.arguments.dropFirst()
 var environment = ProcessInfo.processInfo.environment
 environment["TEST_RUNNER_RESEARCHLIBRARY_VISUAL_DIRECTORY"] = folder.path
+environment["TEST_RUNNER_RESEARCHLIBRARY_VISUAL_APP"] = files.currentDirectoryPath + "/.build/Build/Products/Debug/ResearchLibrary.app"
 tests.environment = environment
 try tests.run()
 var failed = false
@@ -49,6 +50,10 @@ while tests.isRunning {
                 try shot.run()
                 shot.waitUntilExit()
                 if shot.terminationStatus != 0 { failed = true }
+                else if source != folder {
+                    let capture = folder.appendingPathComponent(base.lastPathComponent + ".png")
+                    try files.copyItem(at:capture,to:base.appendingPathExtension("png"))
+                }
             } else { failed = true }
             try Data().write(to: done)
         }

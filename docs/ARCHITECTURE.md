@@ -12,6 +12,20 @@ Catalog actions compare revision and deletion state for each selected record. An
 
 The existing JSON representation supports category, note ID, revision, document date, abstract/overview, editable summary, vault ID and relative note path. Fields can be absent. Legacy records derive their category from their existing subtype or bibliographic evidence. An explicit category overrides inference. New records can carry a set of pending field names. An absent set in an old reviewed record means its prior review stands. Origins and confirmation are independent. Changes to reading status or note links preserve outstanding reviews.
 
+## Indexed storage in v4
+
+The additive migration creates a stable catalog UUID, a table of registered roots, per-document indexed locations, unresolved scan issues, exact-copy exclusions and catalog settings. Managed relative paths and hashes remain in materials. An explicitly converted record may also retain its managed copy. The purge journal can address only the managed PDFs directory. Purging an indexed row remembers its last relative path and hash so an immediate rescan respects the removal.
+
+Root bookmarks and filesystem identities help locate moved directories. A user can explicitly locate a replacement root with matching known files. Each indexed document stores the root ID, relative path, SHA-256, device, inode, birth time and change stamp. A complete scan detects missing files in a SQLite writer transaction. Unchanged files avoid repeated PDFKit work. A unique same-root move with unchanged bytes and filesystem identity retains the UUID. Equal content at another path, related identifiers or changed bytes produces a review decision. Cross-root moves and copies on another volume can be relinked explicitly. Incomplete directory enumeration preserves the previous snapshot. External copies stage on the destination volume, then publish through an exclusive hard link. An interrupted published copy can be indexed by rescanning.
+
+## Note ownership and navigation
+
+Each root can map to a distinct research subtree inside a selected vault. Templates install with exclusive file creation. The renderer substitutes {{properties}}, {{title}} and {{links}} in a single pass. It serializes strings and author lists as JSON-compatible YAML 1.2 values. Rendering requires an intact YAML identity. Filenames preserve Unicode, replace unsafe characters and have a bounded byte length. A colliding linked document gets a UUID suffix. An unclaimed matching title is a link candidate.
+
+A note's library_id identifies its document. ResearchLibrary locates moved notes by this property without moving them itself. An interrupted creation can be recovered by UUID on the next scan. Explicit adoption stamps identity and the return URI while retaining the existing front matter and prose. Managed-property refreshes operate between exact YAML comment markers, coordinate file writes, compare source bytes and preserve the body. A damaged managed block or duplicate identity requires review. Obsidian handles its own internal links. [Obsidian link handling](https://help.obsidian.md/links)
+
+The app declares researchlibrary in CFBundleURLTypes. Incoming open URLs require a UUID, can include a known catalog UUID, and are held until the catalog loads. Obsidian opens a percent-encoded absolute note path. [Apple URL scheme documentation](https://developer.apple.com/documentation/xcode/defining-a-custom-url-scheme-for-your-app) · [Obsidian URI](https://help.obsidian.md/uri)
+
 ## Files and interruption recovery
 
 A store actor performs SQLite and file work outside the main actor. A draft opens a unique, mode-0600 staging file with an exclusive advisory lock. It streams and hashes a source snapshot in 1 MiB chunks. PDFKit inspects that copy. Within a SQLite writer transaction, the store rechecks the hash and publishes a same-volume hard link to the staged inode. The staging name and lock survive through commit. A failed transaction removes its new link. Successful commits leave a relative PDFs/<hash>.pdf reference.

@@ -19,7 +19,7 @@ final class ImportDraft {
 
 actor LibraryStore {
     nonisolated let root: URL
-    private let db: SQLite
+    let db: SQLite
     private(set) var cleanupWarning: String?
     private static let columns = "id, metadata_json, reading, imported, modified, revision, verified, pdf_path, sha256, original_name"
 
@@ -49,7 +49,12 @@ actor LibraryStore {
     }
 
     func records() throws -> [Material] {
-        try db.rows("SELECT \(Self.columns),deleted FROM materials ORDER BY imported DESC, id", map: Self.decode)
+        let locations = try indexedLocations()
+        return try db.rows("SELECT \(Self.columns),deleted FROM materials ORDER BY imported DESC, id") { row in
+            var item = try Self.decode(row)
+            item.location = locations[item.id]
+            return item
+        }
     }
 
     private static func decode(_ row: Statement) throws -> Material {
@@ -76,12 +81,15 @@ actor LibraryStore {
         }
         guard source.standardizedFileURL.path == sourceFile.standardizedFileURL.path,
               !ImportFiles.within(sourceFile, root) else { throw LibraryError.message("Choose a source outside the managed library, without symbolic links.") }
+        guard try !researchRoots().contains(where: { ImportFiles.within(sourceFile, $0.url) }) else {
+            throw LibraryError.message("This PDF is inside a registered Finder directory. Rescan its root to index it in place.")
+        }
         try checkDuplicate(PDFExtraction.hash(sourceFile))
         let snapshot = try StagedPDF(in: root.appendingPathComponent("PDFs"))
         let hash = try snapshot.copy(from: sourceFile)
         try checkDuplicate(hash)
         try Task.checkCancellation()
-        let extraction = try PDFExtraction.inspect(snapshot.url)
+        let extraction = try PDFExtraction.inspect(snapshot.url, originalName: source.lastPathComponent)
         try Task.checkCancellation()
         return ImportDraft(snapshot: snapshot, originalName: source.lastPathComponent, hash: hash, extraction: extraction)
     }
@@ -92,6 +100,12 @@ actor LibraryStore {
     }
 
     nonisolated func pdfURL(for material: Material) -> URL? {
+        if let location = material.location {
+            guard location.state == .present else { return nil }
+            guard let url = try? PhysicalPath.file(location.relative, in: location.rootURL),
+                  let info = try? PhysicalPath.info(url), info.id == location.fileID, info.stamp == location.stamp else { return nil }
+            return url
+        }
         guard let hash = material.hash, hash.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil,
               let relative = material.pdfPath, relative == "PDFs/\(hash).pdf" else { return nil }
         let url = root.appendingPathComponent(relative)
@@ -168,7 +182,7 @@ extension LibraryStore {
                 case .trash, .restore:
                     let restore: Bool
                     if case .restore = operation { restore = true } else { restore = false }
-                    if restore, let hash = item.hash {
+                    if restore, item.location == nil, let hash = item.hash {
                         guard let url = pdfURL(for: item), FileManager.default.fileExists(atPath: url.path),
                               try PDFExtraction.hash(url) == hash else {
                             throw LibraryError.message("The managed PDF is missing or has changed. Repair its copy before restoring the reference.")
@@ -182,8 +196,12 @@ extension LibraryStore {
                     try update(item, metadata: metadata, reading: item.reading, confirmReview: false)
                     continue
                 case .purge:
+                    if let location = try indexedLocations()[item.id] {
+                        try db.execute("INSERT OR REPLACE INTO ignored_files VALUES (?,?,?)", [location.rootID, location.relative, location.hash])
+                        try db.execute("DELETE FROM indexed_files WHERE document=?", [item.id.uuidString])
+                    }
                     if let hash = item.hash {
-                        guard pdfURL(for: item) != nil else { throw LibraryError.message("The managed PDF path needs repair before permanent deletion.") }
+                        guard item.pdfPath == "PDFs/" + hash + ".pdf" else { throw LibraryError.message("The managed PDF path needs repair before permanent deletion.") }
                         try db.execute("INSERT OR IGNORE INTO pending_pdf_removal VALUES (?)", [hash])
                     }
                     try db.execute("DELETE FROM materials WHERE id=? AND revision=? AND deleted=1", match)

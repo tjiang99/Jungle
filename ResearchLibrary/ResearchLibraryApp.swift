@@ -8,6 +8,7 @@ struct ResearchLibraryApp: App {
             LibraryWindow(model: workspace)
                 .frame(minWidth: 880, minHeight: 520)
                 .onAppear { workspace.start() }
+                .onOpenURL { workspace.navigate($0) }
         }
         .defaultSize(width: 1200, height: 760)
         .commands {
@@ -18,6 +19,9 @@ struct ResearchLibraryApp: App {
                     .keyboardShortcut("i").disabled(unavailable)
                 Button("Import Directory…") { workspace.importFolder() }.disabled(unavailable)
                 Divider()
+                Button("Register Research Directory…") { workspace.registerDirectory() }.disabled(unavailable)
+                Button("Rescan Research Directories") { workspace.scanDirectories() }.disabled(unavailable || workspace.roots.isEmpty)
+                Button("Library Health…") { workspace.showHealth = true }.disabled(unavailable)
                 Button("Last Import Results…") { workspace.batch = workspace.lastBatch }
                     .disabled(unavailable || workspace.lastBatch == nil)
                 Button("New Temporary Library") { workspace.temporaryLibrary() }

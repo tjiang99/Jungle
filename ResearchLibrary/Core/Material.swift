@@ -3,11 +3,13 @@ import Foundation
 enum Field: String, CaseIterable, Identifiable {
     case title, collaboration, year, type, journal, volume, issue, pages, doi, arxiv, inspire, website
     case arxivSubmitted, publicationDate, publicationReference, affiliation, institution, degree, editors, publisher, edition, isbn, event
+    case contributorText
     case category, noteID, revisionLabel, documentDate
     case citationKey, bibtex, abstract, summary, notePath, vault
     var id: Self { self }
     var label: String {
         switch self {
+        case .contributorText: return "Contributor byline for review"
         case .publicationDate: return "Publication date"
         case .arxivSubmitted: return "arXiv submission date"
         case .publicationReference: return "Publication reference"
@@ -94,10 +96,11 @@ struct Material: Identifiable, Equatable {
     let hash: String?
     let originalName: String?
     var deleted = false
+    var location: IndexedLocation?
 
     var displayTitle: String {
         let title = metadata[.title].trimmingCharacters(in: .whitespacesAndNewlines)
-        return title.isEmpty ? (originalName ?? "Untitled reference") : title
+        return title.isEmpty ? "Title needs review" : title
     }
 
     func matches(_ query: String) -> Bool {

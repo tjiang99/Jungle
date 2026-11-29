@@ -11,7 +11,7 @@ struct MaterialDetail: View {
         self.model = model
         self.item = item
         self.url = url
-        _tab = State(initialValue: item.pdfPath == nil ? "Metadata" : "PDF")
+        _tab = State(initialValue: url == nil ? "Metadata" : "PDF")
     }
 
     var body: some View {
@@ -55,8 +55,14 @@ struct MaterialDetail: View {
                     Spacer()
                     Menu {
                         if !item.metadata[.notePath].isEmpty { Button("Open Linked Note") { model.openNote(item) } }
+                        if item.location != nil {
+                            Button("Create Mirrored Note") { model.noteAction(item, .create) }
+                            Button("Link Existing Note…") { model.chooseNote(item) }
+                            Button("Update Managed Properties") { model.noteAction(item, .refresh) }
+                        } else {
                         Button("Link Existing Note…") { model.linkNote(item, create: false) }
                         Button("Create Note from Template…") { model.linkNote(item, create: true) }
+                        }
                     } label: { Label("Note", systemImage: "link") }.fixedSize().accessibilityIdentifier("noteActions")
                     Button { model.edit(item) } label: { Label("Edit", systemImage: "pencil") }
                         .help("Edit metadata").accessibilityIdentifier("editMetadata")
@@ -94,6 +100,7 @@ struct MaterialDetail: View {
                         if !item.metadata.collections.isEmpty { value("Collections", item.metadata.collections.joined(separator: ", ")) }
                         if !item.metadata.tags.isEmpty { value("Tags", item.metadata.tags.joined(separator: ", ")) }
                         if !item.metadata[.notePath].isEmpty { information(.vault); information(.notePath) }
+                        if let location = item.location { value("Finder path", location.relative); value("Indexed PDF", location.state.rawValue.capitalized) }
                         if let name = item.originalName { value("Imported file", name) }
                         value("Added", item.imported.formatted())
                         value("Modified", item.modified.formatted())
@@ -108,7 +115,7 @@ struct MaterialDetail: View {
     }
 
     private var metadataFields: [Field] {
-        let details: [Field] = [.publicationReference, .publicationDate, .affiliation, .collaboration, .journal, .volume, .issue, .pages, .doi, .arxiv, .arxivSubmitted, .inspire, .summary, .abstract]
+        let details: [Field] = [.publicationReference, .publicationDate, .affiliation, .collaboration, .contributorText, .journal, .volume, .issue, .pages, .doi, .arxiv, .arxivSubmitted, .inspire, .summary, .abstract]
         return (item.metadata.kind.specificFields + details).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
     private func information(_ field: Field) -> some View {

@@ -122,6 +122,9 @@ extension LibraryTests {
         metadata[.notePath] = "Run/Notes.md"
         let id = try await v3.insert(metadata, reading: .finished)
         let db = try SQLite(at: root.appendingPathComponent("library.sqlite"), create: false)
+        for table in ["research_roots", "indexed_files", "scan_issues", "ignored_files", "catalog_settings"] {
+            try db.execute("DROP TABLE " + table)
+        }
         try db.execute("ALTER TABLE materials DROP COLUMN deleted")
         try db.execute("DROP TABLE pending_pdf_removal")
         try db.execute("PRAGMA user_version=2")

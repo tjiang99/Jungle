@@ -1,6 +1,6 @@
 # ResearchLibrary requirements
 
-ResearchLibrary is an offline native macOS catalog. A researcher chooses three independent locations for application source, imported copies and Obsidian notes.
+ResearchLibrary is an offline native macOS catalog. A researcher chooses independent locations for the catalog, Finder research roots and Obsidian notes.
 
 ## Catalog and review
 
@@ -33,3 +33,12 @@ The user chooses the production directory. Recommend ~/Library/Application Suppo
 - Make folder import discoverable. Preview recursive results, optionally retain nested collections, identify duplicates before staging and preserve the review queue across launches.
 - Suggest type-specific fields from evidence and preserve legacy data and field-level provenance. Verify against public research PDFs. Keep publication and arXiv submission dates independent.
 - Back up catalogs before migrations. Provide a portable local release, an editable original icon, native screenshot evidence, test measurements and manual acceptance steps.
+
+
+## Finder and Obsidian pilot
+
+- Index Finder originals in place. Treat physical directories, virtual collections, tags and reading status independently.
+- Preserve stable UUIDs, separate same-identifier revisions, keep missing records recoverable and require a decision on ambiguous copies. Never delete indexed originals or associated notes during catalog deletion.
+- Use the same title extraction for every material type. Preserve printed scientific capitalization and notation. Display a review placeholder for unknown titles.
+- Mirror a selected Finder hierarchy into a selected note subtree. Support configurable research and analysis templates, independent notes, multiline scientific titles, move reconciliation and bidirectional URI navigation.
+- Keep production migration behind explicit approval of a verified, private dry-run manifest. Use synthetic or public fixtures for implementation tests.

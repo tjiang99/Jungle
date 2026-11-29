@@ -9,7 +9,7 @@ struct Extraction {
 }
 
 enum PDFExtraction {
-    static func inspect(_ url: URL) throws -> Extraction {
+    static func inspect(_ url: URL, originalName: String? = nil) throws -> Extraction {
         guard let document = PDFDocument(url: url) else {
             throw LibraryError.message("PDFKit could not read this file. Choose a valid PDF.")
         }
@@ -19,7 +19,8 @@ enum PDFExtraction {
         guard document.pageCount > 0 else { throw LibraryError.message("This PDF contains no readable pages.") }
         var result = Metadata()
         let attributes = document.documentAttributes ?? [:]
-        if let title = clean(attributes[PDFDocumentAttribute.titleAttribute] as? String) {
+        if let title = clean(attributes[PDFDocumentAttribute.titleAttribute] as? String),
+           title.caseInsensitiveCompare(((originalName ?? url.lastPathComponent) as NSString).deletingPathExtension) != .orderedSame {
             result[.title] = title
             result.origins["title"] = .embedded
         }
@@ -54,6 +55,13 @@ enum PDFExtraction {
             }
         }
         FrontPageMetadata.apply(to: &result, page: document.page(at: 0), lines: lines, pages: pages)
+        if result[.title].isEmpty || result.origins["title"] == .candidate, pages.count > 1 {
+            let cover = frontMatter(pages[1])
+            if let label = uniqueCapture(#"^(?:document\s+)?title\s*:\s*(.+)$"#, in: cover), !FrontPageMetadata.isHeader(label) {
+                result[.title] = label
+                result.origins["title"] = .header
+            }
+        }
         return Extraction(metadata: result, openingText: pages.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines), pageCount: document.pageCount)
     }
 

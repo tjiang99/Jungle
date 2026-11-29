@@ -42,6 +42,6 @@ final class UpgradeFlowTests: XCTestCase {
         approve.click()
         XCTAssertTrue(app.staticTexts["Preserved legacy reference"].firstMatch.waitForExistence(timeout: 8))
         let backups = try fm.contentsOfDirectory(atPath: root.appendingPathComponent("Backups").path)
-        XCTAssertEqual(backups.filter { $0.hasPrefix("before-v3-from-v2") }.count, 1)
+        XCTAssertEqual(backups.filter { $0.hasPrefix("before-v4-from-v2") }.count, 1)
     }
 }

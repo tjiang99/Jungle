@@ -13,10 +13,16 @@ enum FrontPageMetadata {
             data.origins[key.rawValue] = origin
         }
 
-        if data.origins["title"] != .embedded {
-            if let title = capture(#"^(?:document\s+)?title\s*:\s*(.+)$"#) {
-                propose(.title, title)
-            } else if let page, let title = layoutTitle(page, lines: lines) {
+        let embedded = data[.title]
+        if data.origins["title"] == .embedded && (isHeader(embedded) || embedded.lowercased().hasSuffix(".pdf")
+            || embedded.lowercased().hasSuffix(".docx") || ["untitled", "microsoft word", "powerpoint presentation", "slides"].contains(embedded.lowercased())) {
+            data[.title] = ""
+            data.origins.removeValue(forKey: "title")
+        }
+        if let labelled = capture(#"^(?:document\s+)?title\s*:\s*(.+)$"#), !isHeader(labelled) {
+            propose(.title, labelled)
+        } else if data.origins["title"] != .embedded {
+            if let page, let title = layoutTitle(page, lines: lines) {
                 propose(.title, title, .layout)
             } else if data[.title].isEmpty || isHeader(data[.title]) {
                 data[.title] = ""
@@ -27,6 +33,16 @@ enum FrontPageMetadata {
         let collaboration = capture(#"^collaboration\s*:\s*(.+)$"#)
             ?? capture(#"^(?:the\s+)?([\p{L}][\p{L}\d-]*(?:\s+[\p{L}\d-]+){0,2}\s+collaboration)(?:\s*:.*)?$"#)
         propose(.collaboration, collaboration)
+        if let collaboration, data.authors.isEmpty,
+           let start = lines.firstIndex(where: { $0.localizedCaseInsensitiveContains(collaboration + ":") }),
+           let colon = lines[start].firstIndex(of: ":") {
+            let tail = lines.dropFirst(start + 1).prefix { line in
+                let normalized = line.precomposedStringWithCompatibilityMapping.lowercased()
+                return !normalized.contains("affiliations") && !normalized.hasPrefix("arxiv:") && !normalized.hasPrefix("abstract")
+            }
+            let text = ([String(lines[start][lines[start].index(after: colon)...])] + tail).joined(separator: "\n")
+            if text.count > 30 { propose(.contributorText, String(text.prefix(12000)), .header) }
+        }
         if data.authors.isEmpty, let titleEnd = lines.lastIndex(where: { data[.title].hasSuffix($0) }) {
             let following = Array(lines.dropFirst(titleEnd + 1))
             if let author = following.first, following.count > 1,
@@ -89,8 +105,9 @@ enum FrontPageMetadata {
                    options: [.regularExpression, .caseInsensitive]) != nil
     }
 
-    private static func isHeader(_ line: String) -> Bool {
-        line.range(of: #"^(?:LHCb-(?:ANA|PUB|INT)|(?:(?:LHCb\s+)?analysis note|internal note|technical report|preprint|thesis|book|presentation)$|(?:authors?|by|doi|arxiv|https?|version|revision|abstract|collaboration|date|year|published|document|material type|publication year|original url)\b|the LHCb collaboration$|\d)"#, options: [.regularExpression, .caseInsensitive]) != nil
+    static func isHeader(_ line: String) -> Bool {
+        if line.range(of: #"^(?:©|copyright|.* manuscript no\.|(?:physics letters [ab]|physical review (?:letters|[a-e])|journal of high energy physics|astronomy (?:&|and) astrophysics)$|(?:department|faculty|university|institute) of |(?:the )?[\w -]+ collaboration$|(?:ph\.?d\.?|doctoral|master.?s) thesis$)"#, options: [.regularExpression,.caseInsensitive]) != nil { return true }
+        return line.range(of: #"^(?:LHCb-(?:ANA|PUB|INT)|(?:(?:LHCb\s+)?analysis note|internal note|technical report|preprint|thesis|book(?: chapter)?|presentation|lecture notes?|conference proceedings?|journal article|journal|abstract|title page)$|(?:authors?|by|doi|arxiv|https?|version|revision|abstract|collaboration|date|year|published|document|material type|publication year|original url)\b|the LHCb collaboration$|\d+(?:[./-]\d+)*\s*$)"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     private static func layoutTitle(_ page: PDFPage, lines: [String]) -> String? {

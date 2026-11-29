@@ -84,6 +84,9 @@ extension LibraryTests {
             } else {
                 XCTAssertEqual(m[.arxiv], "1807.06209v4")
                 XCTAssertEqual(m[.collaboration], "Planck Collaboration")
+                XCTAssertTrue(m[.contributorText].contains("N. Aghanim"))
+                XCTAssertTrue(m[.contributorText].contains("A. Zonca"))
+                XCTAssertFalse(m[.contributorText].contains("ABSTRACT"))
             }
         }
         ticks.append(Date())

@@ -3,9 +3,10 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum Scope: Hashable {
-    case all, unreviewed, deleted, type(String), category(Category), state(ReadingState), collection(String), tag(String)
+    case physical(String, String), all, unreviewed, deleted, type(String), category(Category), state(ReadingState), collection(String), tag(String)
     var name: String {
         switch self {
+        case .physical(_, let path): return path.isEmpty ? "Research directory" : (path as NSString).lastPathComponent
         case .deleted: return "Recently Deleted"
         case .all: return "All Materials"
         case .unreviewed: return "Needs review"
@@ -18,6 +19,9 @@ enum Scope: Hashable {
     func includes(_ record: Material) -> Bool {
         if record.deleted { return self == .deleted }
         switch self {
+        case .physical(let root, let path):
+            guard let location=record.location, location.rootID==root else { return false }
+            return path.isEmpty || location.relative.hasPrefix(path + "/")
         case .deleted: return false
         case .all: return true
         case .unreviewed: return !record.verified
@@ -55,6 +59,14 @@ final class Workspace: ObservableObject {
             if item.deleted { counts[.deleted, default: 0] += 1; continue }
             var scopes: Set<Scope> = [.all, .type(item.metadata.typeName), .category(item.metadata.category), .state(item.reading)]
             if !item.verified { scopes.insert(.unreviewed) }
+            if let location = item.location {
+                scopes.insert(.physical(location.rootID,""))
+                var folder = ""
+                for part in location.relative.split(separator:"/").dropLast() {
+                    folder = folder.isEmpty ? String(part) : folder + "/" + part
+                    scopes.insert(.physical(location.rootID,folder))
+                }
+            }
             scopes.formUnion(item.metadata.tags.map(Scope.tag))
             for path in item.metadata.collections {
                 var parent = ""
@@ -89,6 +101,13 @@ final class Workspace: ObservableObject {
         let primary = ids.subtracting(selection.ids).first ?? selection.primary.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
         selection = Selection(primary: primary, ids: ids)
     }
+    @Published var roots: [ResearchRoot] = []
+    @Published var noteMappings: [String:NoteMapping] = [:]
+    @Published var scanIssues: [ScanIssue] = []
+    @Published var noteProblems: [NoteProblem] = []
+    @Published var showHealth = false
+    var pendingLink: (id: UUID, catalog: String?)?
+    var catalogID: String?
     @Published var lookupItem: Material?
     @Published var showTemplate = false
     @Published var scope: Scope? = .all
@@ -131,6 +150,7 @@ final class Workspace: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
+        guard !busy else { return }
         if CommandLine.arguments.contains("--temporary-library") { temporaryLibrary(); return }
         #if DEBUG
         if ProcessInfo.processInfo.environment["RESEARCHLIBRARY_TEST_PREFERENCES"] == nil,
@@ -177,13 +197,20 @@ final class Workspace: ObservableObject {
         upgradeRequest = nil
         open(request.url, remember: request.remember, allowUpgrade: true)
     }
-    private func open(_ url: URL, remember: Bool, allowUpgrade: Bool = false) {
+    func open(_ url: URL, remember: Bool, allowUpgrade: Bool = false) {
         busy = true
         Task {
             defer { busy = false }
             do {
                 let library = try await Task.detached(priority: .userInitiated) { try LibraryStore(root: url, allowUpgrade: allowUpgrade) }.value
+                try await library.rescan()
+                let noteResults = try await library.reconcileNotes()
                 let contents = try await library.records()
+                roots = try await library.researchRoots()
+                noteMappings = try await library.mappings()
+                scanIssues = try await library.issues()
+                noteProblems = noteResults
+                catalogID = try await library.setting("catalog_id")
                 lastBatch = nil
                 store = library
                 records = contents
@@ -193,9 +220,11 @@ final class Workspace: ObservableObject {
                 selectedID = visible.first?.id
                 message = await library.cleanupWarning
                 if remember { preferences.set(library.root.path, forKey: defaultsKey) }
+                if let catalogID { preferences.set(library.root.path, forKey: "catalog."+catalogID) }
+
             } catch LibraryError.upgradeRequired(let version) {
                 upgradeRequest = UpgradeRequest(url: url, remember: remember, version: version)
-            } catch { message = error.localizedDescription }
+            } catch { pendingLink = nil; message = error.localizedDescription }
         }
     }
 
@@ -205,13 +234,14 @@ final class Workspace: ObservableObject {
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = [.pdf]
         panel.prompt = "Review PDF"
-        panel.message = "Choose a PDF to copy into your library."
+        panel.message = roots.isEmpty ? "Choose a PDF to copy into your library." : "Select PDFs to index. For external files, choose a Finder destination next."
         #if DEBUG
         if ProcessInfo.processInfo.environment["RESEARCHLIBRARY_TEST_DIRECTORY"] != nil {
             panel.directoryURL = store.root.deletingLastPathComponent()
         }
         #endif
         guard panel.runModal() == .OK else { return }
+        if !roots.isEmpty { physicalImport(panel.urls); return }
         if panel.urls.count > 1 { beginBatch(panel.urls); return }
         guard let url = panel.url else { return }
         busy = true
@@ -238,6 +268,7 @@ final class Workspace: ObservableObject {
 
     func beginBatch(_ sources: [URL]) {
         guard let store, batch == nil, editor == nil, !busy, !sources.isEmpty else { return }
+        if !roots.isEmpty { physicalImport(sources); return }
         batch = BatchImport(store: store, sources: sources)
     }
 
@@ -286,7 +317,7 @@ final class Workspace: ObservableObject {
         }
     }
 
-    private func reveal(_ id: UUID) {
+    func reveal(_ id: UUID) {
         if !visible.contains(where: { $0.id == id }) {
             filters = CatalogFilters()
             scope = records.first(where: { $0.id == id })?.deleted == true ? .deleted : .all

@@ -1,0 +1,489 @@
+import Foundation
+
+struct NoteMapping: Codable, Equatable {
+    let vault: URL
+    let directory: String
+    var automatic: Bool
+    var folder: URL { directory.isEmpty ? vault : vault.appendingPathComponent(directory) }
+}
+
+enum NoteFiles {
+    static let research = "Research Material"
+    static let analysis = "Analysis Note"
+    static let begin = "# ResearchLibrary managed properties"
+    static let end = "# End ResearchLibrary managed properties"
+    static func install(_ mapping: NoteMapping) throws {
+        let directory = try PhysicalPath.child("Templates", in: mapping.folder)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for name in [research, analysis] {
+            let url = try PhysicalPath.child(name + ".md", in: directory)
+            guard let source = Bundle.main.url(forResource: name, withExtension: "md") else {
+                throw LibraryError.message("Bundled note template is missing.")
+            }
+            do { try Data(contentsOf: source).write(to: url, options: .withoutOverwriting) } catch let
+                error as CocoaError where error.code == .fileWriteFileExists
+            { continue }
+        }
+    }
+
+    // JSON strings and flow sequences are valid YAML 1.2 values. Quote scalars
+    // even when the title looks like a date, a boolean, a number or a mapping.
+    static func properties(_ item: Material, catalog: String) throws -> String {
+        let m = item.metadata
+        var fields: [(String, Any)] = [
+            ("library_id", item.id.uuidString), ("catalog_id", catalog), ("title", m[.title]),
+            ("material_type", m.typeName),
+            ("researchlibrary_uri", recordURL(item.id, catalog: catalog).absoluteString),
+        ]
+        if m.kind == .analysis {
+            fields += [("note_identifier", m[.noteID]), ("revision", m[.revisionLabel])]
+        } else {
+            fields += [
+                ("authors", m.authors), ("year", m[.year]), ("doi", m[.doi]), ("arxiv", m[.arxiv]),
+                ("citation_key", m[.citationKey]),
+            ]
+        }
+        fields += [
+            ("website", m[.website]), ("pdf_path", item.location?.relative ?? item.pdfPath ?? ""),
+        ]
+        if let location = item.location {
+            fields.append(
+                ("pdf_uri", location.rootURL.appendingPathComponent(location.relative).absoluteString))
+        }
+        let lines = try fields.map { key, value in
+            key + ": "
+                + String(
+                    decoding: try JSONSerialization.data(
+                        withJSONObject: value, options: [.fragmentsAllowed, .withoutEscapingSlashes]),
+                    as: UTF8.self)
+        }
+        return ([begin] + lines + [end]).joined(separator: "\n")
+    }
+    static func recordURL(_ id: UUID, catalog: String) -> URL {
+        var c = URLComponents()
+        c.scheme = "researchlibrary"
+        c.host = "open"
+        c.queryItems = [
+            URLQueryItem(name: "id", value: id.uuidString), URLQueryItem(name: "catalog", value: catalog),
+        ]
+        return c.url!
+    }
+    static func recordID(_ url: URL) -> (id: UUID, catalog: String?)? {
+        guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
+            c.scheme?.lowercased() == "researchlibrary",
+            c.host == "open", c.path.isEmpty, c.user == nil, c.password == nil, c.port == nil,
+            c.fragment == nil
+        else { return nil }
+        let items = c.queryItems ?? []
+        let ids = items.filter { $0.name == "id" }
+        let catalogs = items.filter { $0.name == "catalog" }
+        guard ids.count == 1, catalogs.count <= 1, let raw = ids.first?.value,
+            let id = UUID(uuidString: raw),
+            catalogs.isEmpty || UUID(uuidString: catalogs.first?.value ?? "") != nil
+        else { return nil }
+        return (id, catalogs.first?.value)
+    }
+
+    static func basename(_ title: String) -> String {
+        let unsafe = CharacterSet(charactersIn: "/\\:#^|[]<>*?\"%").union(.controlCharacters)
+        let parts = title.components(separatedBy: unsafe).joined(separator: " ").split(
+            whereSeparator: \.isWhitespace)
+        var result = ""
+        for c in parts.joined(separator: " ") {
+            if result.utf8.count + String(c).utf8.count > 156 { break }
+            result.append(c)
+        }
+        return result.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+    }
+
+    struct Entry {
+        let relative: String
+        let id: UUID?
+    }
+    private static func identity(_ text: String) throws -> UUID? {
+        let input = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+        let lines = input.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        guard lines.first == "---" else { return nil }
+        guard let finish = lines.dropFirst().firstIndex(of: "---") else {
+            throw LibraryError.message("A note has incomplete or oversized YAML properties.")
+        }
+        let keys = try NSRegularExpression(
+            pattern: #"^(?:library_id|"library_id"|'library_id')\s*:\s*(.*)$"#)
+        let values = lines[1..<finish].compactMap { line -> String? in
+            guard let match = keys.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+                let range = Range(match.range(at: 1), in: line)
+            else { return nil }
+            return String(line[range]).components(separatedBy: " #")[0].trimmingCharacters(
+                in: CharacterSet(charactersIn: " \"'\t"))
+        }
+        guard !values.isEmpty else { return nil }
+        guard values.count == 1, let id = UUID(uuidString: values[0]) else {
+            throw LibraryError.message("A note has an invalid or repeated library_id.")
+        }
+        return id
+    }
+    static func inventory(_ vault: URL) throws -> [Entry] {
+        var entries: [Entry] = []
+        var enumerationError: Error?
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey]
+        guard
+            let list = FileManager.default.enumerator(
+                at: vault, includingPropertiesForKeys: keys,
+                options: [.skipsHiddenFiles, .skipsPackageDescendants],
+                errorHandler: { _, error in
+                    enumerationError = error
+                    return false
+                })
+        else { throw LibraryError.message("Cannot read the vault.") }
+        for case let url as URL in list {
+            try Task.checkCancellation()
+            let values = try url.resourceValues(forKeys: Set(keys))
+            if values.isSymbolicLink == true {
+                list.skipDescendants()
+                continue
+            }
+            guard values.isRegularFile == true, url.pathExtension.lowercased() == "md" else { continue }
+            let path = try VaultNotes.relative(url, in: vault)
+            let file = try FileHandle(forReadingFrom: url)
+            let bytes = try file.read(upToCount: 131072) ?? Data()
+            try file.close()
+            let id = try identity(String(decoding: bytes, as: UTF8.self))
+            entries.append(Entry(relative: path, id: id))
+        }
+        if let enumerationError { throw enumerationError }
+        return entries
+    }
+
+    static func render(_ item: Material, catalog: String, pdf: URL, mapping: NoteMapping) throws
+        -> Data
+    {
+        let name = item.metadata.kind == .analysis ? analysis : research
+        let template = try String(
+            contentsOf: PhysicalPath.file("Templates/" + name + ".md", in: mapping.folder),
+            encoding: .utf8
+        ).replacingOccurrences(of: "\r\n", with: "\n")
+        guard template.hasPrefix("---\n{{properties}}\n"),
+            template.components(separatedBy: "{{properties}}").count == 2,
+            template.contains("{{title}}"), template.contains("{{links}}")
+        else {
+            throw LibraryError.message(
+                "Template needs a YAML {{properties}} block, a {{title}} heading and {{links}}.")
+        }
+        let link =
+            "[ResearchLibrary](<" + recordURL(item.id, catalog: catalog).absoluteString + ">) · [PDF](<"
+            + pdf.absoluteString + ">)"
+        let tokens = [
+            "properties": try properties(item, catalog: catalog),
+            "title": item.metadata[.title].components(separatedBy: .newlines).joined(separator: " "),
+            "links": link,
+        ]
+        let regex = try NSRegularExpression(pattern: #"\{\{(properties|title|links)\}\}"#)
+        var body = template
+        for match in regex.matches(in: template, range: NSRange(template.startIndex..., in: template))
+            .reversed()
+        {
+            if let key = Range(match.range(at: 1), in: template),
+                let range = Range(match.range, in: body), let value = tokens[String(template[key])]
+            {
+                body.replaceSubrange(range, with: value)
+            }
+        }
+        guard try identity(body) == item.id else {
+            throw LibraryError.message(
+                "Template must produce a complete YAML header with the document identity.")
+        }
+        return Data(body.utf8)
+    }
+
+    // Coordinate with macOS document presenters. Compare the complete source
+    // before publication to catch an uncoordinated edit during rendering.
+    static func edit(_ url: URL, item: Material, catalog: String, adopt: Bool) throws {
+        var coordination: NSError?
+        var failure: Error?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: &coordination) {
+            destination in
+            do {
+                guard
+                    destination.resolvingSymlinksInPath().standardizedFileURL.path
+                        == url.standardizedFileURL.path
+                else {
+                    throw LibraryError.message("The note path changed during editing.")
+                }
+                let bytes = try Data(contentsOf: destination)
+                guard let text = String(data: bytes, encoding: .utf8) else {
+                    throw LibraryError.message("Note must be UTF-8 Markdown.")
+                }
+                let owner = try identity(text)
+                guard owner == item.id || (owner == nil && adopt) else {
+                    throw LibraryError.message(
+                        "This note belongs to a different record or has lost its library_id.")
+                }
+                let nl = text.contains("\r\n") ? "\r\n" : "\n"
+                let block = try properties(item, catalog: catalog).replacingOccurrences(of: "\n", with: nl)
+                var result = text
+                let bom = text.hasPrefix("\u{FEFF}") ? "\u{FEFF}" : ""
+                let original = String(text.dropFirst(bom.count))
+                var lines = original.components(separatedBy: nl)
+                let uri = recordURL(item.id, catalog: catalog).absoluteString
+                let identityLines = [
+                    "library_id: \"" + item.id.uuidString + "\"", "researchlibrary_uri: \"" + uri + "\"",
+                ]
+                if lines.first == "---" {
+                    guard let closing = lines.dropFirst().firstIndex(of: "---") else {
+                        throw LibraryError.message("Incomplete YAML properties. Correct them in Obsidian.")
+                    }
+                    let front = Array(lines[1..<closing])
+                    let starts = front.indices.filter { front[$0] == begin }
+                    let ends = front.indices.filter { front[$0] == end }
+                    if owner == item.id, starts.count == 1, ends.count == 1, let start = starts.first,
+                        let finish = ends.first, start < finish
+                    {
+                        let known: Set<String> = [
+                            "library_id", "catalog_id", "title", "material_type", "authors", "year", "doi",
+                            "arxiv", "citation_key", "note_identifier", "revision", "website", "pdf_path",
+                            "pdf_uri", "researchlibrary_uri",
+                        ]
+                        let inside = front[(start + 1)..<finish]
+                        guard !inside.contains(where: { $0.hasPrefix(" ") || $0.hasPrefix("\t") }) else {
+                            throw LibraryError.message(
+                                "Managed properties contain multiline YAML. Review before updating.")
+                        }
+                        let extras = inside.filter { line in
+                            !known.contains(String(line.prefix(while: { $0 != ":" })))
+                        }
+                        lines.replaceSubrange(
+                            (start + 1)...(finish + 1), with: block.components(separatedBy: nl) + extras)
+                    } else if owner == nil && adopt && starts.isEmpty && ends.isEmpty {
+                        guard !front.contains(where: { $0.contains("researchlibrary_uri") }) else {
+                            throw LibraryError.message("Review the existing researchlibrary_uri before linking.")
+                        }
+                        lines.insert(contentsOf: identityLines, at: 1)
+                    } else if adopt && owner == item.id {
+                        return
+                    } else {
+                        throw LibraryError.message(
+                            "This note has no intact managed property block. Review its metadata in Obsidian.")
+                    }
+                    result = bom + lines.joined(separator: nl)
+                } else if adopt {
+                    result = bom + (["---"] + identityLines + ["---", original]).joined(separator: nl)
+                } else {
+                    throw LibraryError.message("Missing note properties.")
+                }
+                guard bytes == (try Data(contentsOf: destination)) else {
+                    throw LibraryError.message(
+                        "The note changed during editing. Retry with the latest version.")
+                }
+                if result != text { try Data(result.utf8).write(to: destination, options: .atomic) }
+            } catch { failure = error }
+        }
+        if let error = failure ?? coordination { throw error }
+    }
+}
+
+extension LibraryStore {
+    func mapping(_ root: String) throws -> NoteMapping? {
+        guard let raw = try setting("mirror." + root) else { return nil }
+        return try JSONDecoder().decode(NoteMapping.self, from: Data(raw.utf8))
+    }
+    func configureNotes(root id: String, vault: URL, folder: URL, automatic: Bool) throws {
+        let v = vault.standardizedFileURL
+        let f = folder.standardizedFileURL
+        guard v.path == v.resolvingSymlinksInPath().path, f.path == f.resolvingSymlinksInPath().path,
+            ImportFiles.within(f, v), !ImportFiles.within(v, root), !ImportFiles.within(root, v),
+            try researchRoots().allSatisfy({
+                !ImportFiles.within($0.url, v) && !ImportFiles.within(v, $0.url)
+            }),
+            try researchRoots().contains(where: { $0.id == id })
+        else {
+            throw LibraryError.message("Select a separate vault and a research notes folder in it.")
+        }
+        let relative = String(f.path.dropFirst(v.path.count)).trimmingCharacters(
+            in: CharacterSet(charactersIn: "/"))
+        if !relative.isEmpty { _ = try PhysicalPath.child(relative, in: v) }
+        for root in try researchRoots() where root.id != id {
+            if let other = try mapping(root.id), other.vault == v,
+                ImportFiles.within(f, other.folder) || ImportFiles.within(other.folder, f)
+            {
+                throw LibraryError.message("Choose a separate mirror directory for each Finder root.")
+            }
+        }
+        let mapping = NoteMapping(vault: v, directory: relative, automatic: automatic)
+        try NoteFiles.install(mapping)
+        try setSetting(
+            "mirror." + id, String(decoding: try JSONEncoder().encode(mapping), as: UTF8.self))
+    }
+    func saveNoteLink(_ item: Material, path: String, mapping: NoteMapping) throws {
+        var m = item.metadata
+        m[.vault] = mapping.vault.path
+        m[.notePath] = path
+        guard m != item.metadata else { return }
+        m.pendingFields?.subtract(["vault", "notePath"])
+        try update(item, metadata: m, reading: item.reading, confirmReview: false)
+    }
+    enum NoteAction: Equatable {
+        case create, createSeparate
+        case link(URL)
+        case refresh
+    }
+    func associatedNote(_ item: Material, action: NoteAction) throws {
+        guard let location = item.location, let mapping = try mapping(location.rootID),
+            let catalog = try setting("catalog_id")
+        else {
+            throw LibraryError.message("Configure the research note folder for this Finder root first.")
+        }
+        try db.transaction {
+            guard
+                try db.rows(
+                    "SELECT 1 FROM materials WHERE id=? AND revision=? AND deleted=0",
+                    [item.id.uuidString, String(item.revision)], map: { _ in true }) == [true]
+            else { throw LibraryError.message("Record changed. Refresh before linking.") }
+            let entries = try NoteFiles.inventory(mapping.vault)
+            let owners = entries.filter { $0.id == item.id }
+            guard owners.count <= 1 else {
+                throw LibraryError.message(
+                    "Several notes contain this library_id. Resolve the duplicate in Obsidian.")
+            }
+            switch action {
+            case .refresh:
+                guard let note = owners.first else {
+                    throw LibraryError.message("Locate the linked note first.")
+                }
+                try NoteFiles.edit(
+                    VaultNotes.existing(note.relative, in: mapping.vault), item: item, catalog: catalog,
+                    adopt: false)
+                try saveNoteLink(item, path: note.relative, mapping: mapping)
+            case .link(let url):
+                let path = try VaultNotes.relative(url, in: mapping.vault)
+                guard owners.isEmpty || owners.first?.relative == path else {
+                    throw LibraryError.message("Another note already owns this document identity.")
+                }
+                guard
+                    try !records().contains(where: {
+                        $0.id != item.id && $0.metadata[.notePath] == path
+                            && $0.metadata[.vault] == mapping.vault.path
+                    })
+                else {
+                    throw LibraryError.message("Another library record already links to this note.")
+                }
+                try NoteFiles.edit(
+                    VaultNotes.existing(path, in: mapping.vault), item: item, catalog: catalog, adopt: true)
+                try saveNoteLink(item, path: path, mapping: mapping)
+            case .create, .createSeparate:
+                if let existing = owners.first {
+                    try saveNoteLink(item, path: existing.relative, mapping: mapping)
+                    return
+                }
+                guard item.metadata[.notePath].isEmpty else {
+                    throw LibraryError.message(
+                        "Linked note missing. Relink or explicitly clear the missing association first.")
+                }
+                let name = NoteFiles.basename(item.metadata[.title])
+                guard !name.isEmpty, let pdf = pdfURL(for: item) else {
+                    throw LibraryError.message("Review the title and locate the PDF before creating a note.")
+                }
+                let directory = (location.relative as NSString).deletingLastPathComponent
+                let folder =
+                    directory.isEmpty ? mapping.folder : try PhysicalPath.child(directory, in: mapping.folder)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let same = entries.filter {
+                    $0.id == nil
+                        && URL(fileURLWithPath: $0.relative).deletingPathExtension().lastPathComponent
+                            .localizedCaseInsensitiveCompare(name) == .orderedSame
+                }
+                guard same.isEmpty || action == .createSeparate else {
+                    throw LibraryError.message(
+                        "Review an existing note using Link Existing Note: "
+                            + same.map(\.relative).joined(separator: ", "))
+                }
+                var target = try PhysicalPath.child(name + ".md", in: folder)
+                if action == .createSeparate || FileManager.default.fileExists(atPath: target.path) {
+                    target = try PhysicalPath.child(name + " — " + item.id.uuidString + ".md", in: folder)
+                }
+                let data = try NoteFiles.render(item, catalog: catalog, pdf: pdf, mapping: mapping)
+                try data.write(to: target, options: .withoutOverwriting)
+                try saveNoteLink(
+                    item, path: VaultNotes.relative(target, in: mapping.vault), mapping: mapping)
+            }
+        }
+    }
+}
+
+struct NoteProblem: Identifiable {
+    let id: UUID
+    let detail: String
+}
+
+extension LibraryStore {
+    func reconcileNotes() throws -> [NoteProblem] {
+        var problems: [NoteProblem] = []
+        var inventories: [URL: [NoteFiles.Entry]] = [:]
+        for item in try records() where !item.deleted {
+            guard let location = item.location, let mapping = try mapping(location.rootID) else {
+                continue
+            }
+            do {
+                let entries: [NoteFiles.Entry]
+                if let cached = inventories[mapping.vault] {
+                    entries = cached
+                } else {
+                    entries = try NoteFiles.inventory(mapping.vault)
+                    inventories[mapping.vault] = entries
+                }
+                let matches = entries.filter { $0.id == item.id }
+                if matches.count == 1, let match = matches.first {
+                    if match.relative != item.metadata[.notePath]
+                        || mapping.vault.path != item.metadata[.vault]
+                    {
+                        try saveNoteLink(item, path: match.relative, mapping: mapping)
+                    }
+                } else if matches.count > 1 {
+                    throw LibraryError.message("Several notes claim this library_id.")
+                } else if !item.metadata[.notePath].isEmpty {
+                    throw LibraryError.message("Linked note missing or its identity changed.")
+                } else if mapping.automatic, location.state == .present {
+                    try associatedNote(item, action: .create)
+                    // Subsequent candidates must see files just created in this pass.
+                    inventories.removeValue(forKey: mapping.vault)
+                }
+            } catch { problems.append(NoteProblem(id: item.id, detail: error.localizedDescription)) }
+        }
+        return problems
+    }
+    func clearMissingNote(_ item: Material) throws {
+        guard let path = item.location, let mapping = try mapping(path.rootID) else {
+            throw LibraryError.message("Check the note mapping first.")
+        }
+        let entries = try NoteFiles.inventory(mapping.vault)
+        guard !entries.contains(where: { $0.id == item.id || $0.relative == item.metadata[.notePath] })
+        else {
+            throw LibraryError.message(
+                "The note or its recorded path still exists. Inspect it before changing the link.")
+        }
+        var values = item.metadata
+        values[.notePath] = ""
+        values[.vault] = ""
+        try update(item, metadata: values, reading: item.reading, confirmReview: false)
+    }
+}
+
+extension LibraryStore {
+    func mappings() throws -> [String: NoteMapping] {
+        var result: [String: NoteMapping] = [:]
+        for root in try researchRoots() { result[root.id] = try mapping(root.id) }
+        return result
+    }
+    func locateNote(_ item: Material) throws -> URL {
+        guard let loc = item.location, let mapping = try mapping(loc.rootID) else {
+            throw LibraryError.message("Configure the note folder before opening this document's note.")
+        }
+        let owners = try NoteFiles.inventory(mapping.vault).filter { $0.id == item.id }
+        guard owners.count == 1 else {
+            throw LibraryError.message("The note identity is missing or ambiguous. Check Library Health.")
+        }
+        let path = owners[0].relative
+        let note = try VaultNotes.existing(path, in: mapping.vault)
+        try saveNoteLink(item, path: path, mapping: mapping)
+        return note
+    }
+}

@@ -40,6 +40,12 @@ struct LibraryWindow: View {
                 }
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
+                        Menu {
+                            Button("Register Research Directory…") { model.registerDirectory() }
+                            Button("Rescan Research Directories") { model.scanDirectories() }.disabled(model.roots.isEmpty)
+                            Button("Library Health…") { model.showHealth = true }
+                        } label: { Label("Finder Directories", systemImage:"folder.badge.gearshape") }
+                        .accessibilityIdentifier("finderDirectories")
                         Menu { ExportActions(model: model) } label: { Label("Export BibTeX", systemImage: "square.and.arrow.up") }
                             .accessibilityIdentifier("exportMenu")
                         Button { model.edit() } label: { Label("New Reference", systemImage: "square.and.pencil") }
@@ -67,10 +73,12 @@ struct LibraryWindow: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).disabled(model.busy)
             }
         }
+        .onChange(of: model.busy) { _, busy in if !busy && model.pendingLink != nil { model.finishNavigation() } }
         .background(WindowPreferences(name: model.windowPreferenceName))
         .overlay(alignment: .bottomTrailing) {
             if model.busy { ProgressView().controlSize(.small).padding(10).background(.regularMaterial, in: Capsule()).padding(12) }
         }
+        .sheet(isPresented: $model.showHealth) { LibraryHealth(model:model) }
         .sheet(item: $model.lookupItem) { item in
             if let id = PublicIdentifier(item.metadata) { CatalogLookupSheet(model: model, item: item, identifier: id) }
         }
@@ -84,7 +92,7 @@ struct LibraryWindow: View {
             Button("Cancel", role: .cancel) {}
             Button("Back Up and Upgrade") { model.approveUpgrade(request) }
         } message: { request in
-            Text("\(request.url.path) uses schema v\(request.version). ResearchLibrary will save a verified database copy in Backups, then upgrade the catalog to v3.")
+            Text("\(request.url.path) uses schema v\(request.version). ResearchLibrary will save a verified database copy in Backups, then upgrade the catalog to v4.")
         }
         .confirmationDialog("Permanently delete \(model.purgeSelection.count) selected reference(s)?",
                             isPresented: Binding(get: { !model.purgeSelection.isEmpty }, set: { if !$0 { model.purgeSelection = [] } }),
@@ -108,6 +116,17 @@ struct LibraryWindow: View {
                 Section("Material types") {
                     let types = Set(model.records.filter(Scope.all.includes).map(\.metadata.typeName)).sorted()
                     ForEach(types, id: \.self) { name in scopeRow(.type(name), "doc.text") }
+                }
+                if !model.roots.isEmpty {
+                    Section("Finder directories") {
+                        ForEach(model.roots) { root in
+                            DisclosureGroup {
+                                OutlineGroup(CollectionBranch.roots(root.directories), children: \.children) { branch in
+                                    scopeRow(.physical(root.id,branch.path), "folder", label: branch.name)
+                                }
+                            } label: { scopeRow(.physical(root.id,""),"folder",label:root.url.lastPathComponent) }
+                        }
+                    }
                 }
                 Section("Reading status") {
                     ForEach(ReadingState.allCases) { state in scopeRow(.state(state), state.symbol) }
@@ -201,7 +220,7 @@ struct LibraryWindow: View {
                             if !item.verified || item.metadata[.title].isEmpty {
                                 Image(systemName: "checklist").help(item.verified ? "Missing title" : "Metadata needs review")
                             }
-                            if item.pdfPath != nil { Image(systemName: "paperclip") }
+                            if item.pdfPath != nil || item.location != nil { Image(systemName: "paperclip") }
                         }.font(.caption).foregroundStyle(.secondary)
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -219,6 +238,10 @@ struct LibraryWindow: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Menu("Import") {
+                    Button("Register Research Directory…") { model.registerDirectory() }
+                    Button("Rescan Research Directories") { model.scanDirectories() }.disabled(model.roots.isEmpty)
+                    Button("Library Health…") { model.showHealth = true }
+                    Divider()
                     Button("Import PDF Files…") { model.importPDF() }
                     Button("Import Directory…") { model.importFolder() }
                 }.fixedSize().help("Choose files or a directory, or drop them onto the library window")

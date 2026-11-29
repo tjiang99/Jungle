@@ -41,6 +41,17 @@ struct ManagementActions: View {
                         }
                         Button("Reveal PDF in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     }
+                    if let location=item.location {
+                        if let directory = try? PhysicalPath.child(location.relative,in:location.rootURL).deletingLastPathComponent() {
+                            Button("Reveal Containing Directory") { NSWorkspace.shared.activateFileViewerSelecting([directory]) }
+                        }
+                        if location.state == .missing || location.state == .superseded {
+                            Button("Relink Missing PDF…") { model.relinkPDF(item) }
+                        }
+                    } else if item.hash != nil && !model.roots.isEmpty {
+                        Button("Switch to Indexed Original…") { model.relinkPDF(item) }
+                    }
+                    if !item.metadata[.notePath].isEmpty { Button("Open Associated Note") { model.openNote(item) } }
                     if PublicIdentifier(item.metadata) != nil {
                         Button("Fetch Metadata…") { model.lookupItem = item }
                     }

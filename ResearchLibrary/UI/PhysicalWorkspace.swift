@@ -1,0 +1,351 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+extension Workspace {
+    func performIndexWork(_ operation: @escaping (LibraryStore) async throws -> Void) {
+        guard let store, !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do { try await operation(store) } catch { message = error.localizedDescription }
+            do {
+                roots = try await store.researchRoots()
+                noteMappings = try await store.mappings()
+                scanIssues = try await store.issues()
+                records = try await store.records()
+            } catch { message = error.localizedDescription }
+        }
+    }
+    func registerDirectory() {
+        guard
+            let url = directoryPanel(
+                "Register Directory",
+                message: "Index PDFs in this Finder directory and its subdirectories.",
+                start: store?.root.deletingLastPathComponent())
+        else { return }
+        performIndexWork { store in
+            let id = try await store.register(url)
+            try await store.rescan()
+            self.noteProblems = try await store.reconcileNotes()
+            self.scope = .physical(id, "")
+        }
+    }
+    func scanDirectories() {
+        performIndexWork { store in
+            try await store.rescan()
+            self.noteProblems = try await store.reconcileNotes()
+        }
+    }
+    func directoryPanel(_ prompt: String, message: String, start: URL?) -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = prompt
+        panel.message = message
+        panel.directoryURL = start
+        return panel.runModal() == .OK ? panel.url?.standardizedFileURL : nil
+    }
+    func locateRoot(_ root: ResearchRoot) {
+        guard
+            let target = directoryPanel(
+                "Relink Directory",
+                message: "Select the moved directory or a restored copy with matching fingerprints.",
+                start: root.url.deletingLastPathComponent())
+        else { return }
+        performIndexWork { store in
+            try await store.locateRoot(root, at: target)
+            try await store.rescan()
+            self.noteProblems = try await store.reconcileNotes()
+        }
+    }
+    func physicalImport(_ sources: [URL]) {
+        let containsExternal = sources.contains { url in
+            !roots.contains(where: { ImportFiles.within(url, $0.url) })
+        }
+        var destination: URL?
+        if containsExternal {
+            var start = roots.first?.url
+            if case .physical(let id, let path) = scope,
+                let folder = roots.first(where: { $0.id == id })?.url
+            {
+                start = path.isEmpty ? folder : folder.appendingPathComponent(path)
+            }
+            destination = directoryPanel(
+                "Copy and Index",
+                message:
+                    "Select the physical destination inside a registered Finder directory. External originals stay in place.",
+                start: start)
+            guard destination != nil else { return }
+        }
+        performIndexWork { store in
+            var copyError: Error?
+            do { try await store.importPhysical(sources, destination: destination) } catch { copyError = error }
+            try await store.rescan()
+            self.noteProblems = try await store.reconcileNotes()
+            if let copyError { throw copyError }
+        }
+    }
+    func resolveIssue(_ issue: ScanIssue, _ decision: LibraryStore.Decision) {
+        performIndexWork { store in
+            try await store.resolve(issue, decision: decision)
+            try await store.rescan()
+            self.noteProblems = try await store.reconcileNotes()
+        }
+    }
+    func relinkPDF(_ item: Material) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.prompt = item.location == nil ? "Index Matching Original" : "Relink PDF"
+        panel.message = "Select the identical PDF inside a registered Finder directory."
+        panel.directoryURL = roots.first?.url
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        performIndexWork { store in
+            if item.location == nil {
+                try await store.convertManaged(item, to: url)
+            } else {
+                try await store.relink(item, to: url)
+            }
+            try await store.rescan()
+            self.noteProblems = try await store.reconcileNotes()
+        }
+    }
+    func configureNotes(_ registered: ResearchRoot, automatic: Bool) {
+        guard
+            let vault = directoryPanel(
+                "Select Vault", message: "Select the Obsidian vault root.",
+                start: vaultURL ?? store?.root.deletingLastPathComponent()),
+            let folder = directoryPanel(
+                "Use Notes Folder",
+                message:
+                    "Select the research subtree inside this vault. The two editable templates will be installed in its Templates folder.",
+                start: vault)
+        else { return }
+        performIndexWork { store in
+            try await store.configureNotes(
+                root: registered.id, vault: vault, folder: folder, automatic: automatic)
+            self.noteProblems = try await store.reconcileNotes()
+        }
+    }
+    func noteAction(_ item: Material, _ action: LibraryStore.NoteAction) {
+        performIndexWork { store in
+            try await store.associatedNote(item, action: action)
+            self.noteProblems = try await store.reconcileNotes()
+        }
+    }
+    func chooseNote(_ item: Material) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.init(filenameExtension: "md")!]
+        panel.prompt = "Link and Add Identity"
+        panel.message =
+            "Choose an existing Markdown note. Linking adds the document UUID to its YAML properties."
+        if panel.runModal() == .OK, let url = panel.url { noteAction(item, .link(url)) }
+    }
+    func navigate(_ url: URL) {
+        guard let request = NoteFiles.recordID(url) else {
+            message = "Unrecognized ResearchLibrary document link."
+            return
+        }
+        pendingLink = request
+        if !busy, store != nil {
+            finishNavigation()
+        } else if !busy, let id = request.catalog,
+            let path = preferences.string(forKey: "catalog." + id)
+        {
+            open(URL(fileURLWithPath: path), remember: false)
+        } else if !busy {
+            message = "Choose the library containing the linked document."
+        }
+    }
+    func finishNavigation() {
+        guard !busy, upgradeRequest == nil, let link = pendingLink else { return }
+        if let requested = link.catalog, requested != catalogID {
+            if let path = preferences.string(forKey: "catalog." + requested), path != store?.root.path {
+                open(URL(fileURLWithPath: path), remember: false)
+            } else {
+                message = "Choose the library containing the linked document."
+            }
+            return
+        }
+        if records.contains(where: { $0.id == link.id }) {
+            reveal(link.id)
+            showHealth = false
+            NSApp.activate(ignoringOtherApps: true)
+            pendingLink = nil
+        } else {
+            message = "This catalog does not contain the linked document. Choose its library."
+        }
+    }
+}
+
+struct LibraryHealth: View {
+    @ObservedObject var model: Workspace
+    @State private var automatic = false
+    @State private var decision: ScanIssue?
+    private var active: [Material] { model.records.filter { !$0.deleted } }
+    private var missing: [Material] {
+        active.filter {
+            $0.location?.state == .missing || $0.location?.state == .superseded
+                || ($0.pdfPath != nil && $0.location == nil
+                    && model.store?.pdfURL(for: $0).map { !FileManager.default.fileExists(atPath: $0.path) }
+                        != false)
+        }
+    }
+    private var missingLegacyNotes: [Material] {
+        active.filter { item in
+            guard item.location == nil, !item.metadata[.notePath].isEmpty else { return false }
+            guard let vault = model.preferences.string(forKey: "linkedVault." + item.metadata[.vault])
+            else { return true }
+            return (try? VaultNotes.existing(item.metadata[.notePath], in: URL(fileURLWithPath: vault)))
+                == nil
+        }
+    }
+    private func count(_ count: Int, _ label: String) -> String {
+        String(count) + " " + label + (count == 1 ? "" : "s")
+    }
+    private var invalid: [Material] {
+        active.filter { item in
+            let value = item.metadata[.website]
+            guard !value.isEmpty else { return false }
+            guard let u = URL(string: value), ["http", "https"].contains(u.scheme?.lowercased()),
+                u.host != nil
+            else { return true }
+            return false
+        }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Library Health").font(.title2.bold())
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    let indexed = active.filter { $0.location != nil }
+                    Text(
+                        [
+                            count(indexed.count, "indexed PDF"),
+                            count(active.filter { $0.location == nil && $0.pdfPath != nil }.count, "managed PDF"),
+                            count(active.filter { !$0.metadata[.notePath].isEmpty }.count, "linked note"),
+                        ].joined(separator: " · "))
+                    Text(
+                        [
+                            count(missing.count, "missing PDF"),
+                            count(
+                                model.noteProblems.filter { $0.detail.contains("missing") }.count
+                                    + missingLegacyNotes.count, "missing note"),
+                            count(model.scanIssues.count, "file conflict"),
+                            count(invalid.count, "invalid website"),
+                            String(active.filter { !$0.verified }.count) + " awaiting review",
+                        ].joined(separator: " · ")
+                    ).foregroundStyle(.secondary)
+                    let copies = Dictionary(
+                        grouping: active.compactMap { $0.location?.hash ?? $0.hash }, by: { $0 }
+                    ).values.filter { $0.count > 1 }
+                    let pendingCopies = model.scanIssues.filter { $0.reason.hasPrefix("Identical bytes") }
+                    Text(
+                        "\(copies.count) confirmed duplicate groups · \(pendingCopies.count) copies awaiting a decision"
+                    ).foregroundStyle(.secondary)
+                    Divider()
+                    Toggle("Create missing notes when configuring a Finder root", isOn: $automatic)
+                    ForEach(model.roots) { root in
+                        VStack(alignment: .leading) {
+                            Text(root.url.path).textSelection(.enabled)
+                            if let mapping = model.noteMappings[root.id] {
+                                Text("Notes folder · " + mapping.folder.path).font(.caption).textSelection(.enabled)
+                                Text(
+                                    mapping.automatic
+                                        ? "Automatic note creation enabled" : "Create notes individually"
+                                ).font(.caption).foregroundStyle(.secondary)
+                            }
+                            if let problem = root.problem {
+                                Text(problem).foregroundStyle(.orange)
+                                Button("Locate Directory…") { model.locateRoot(root) }
+                            }
+                            HStack {
+                                Button("Configure Notes Folder…") {
+                                    model.configureNotes(root, automatic: automatic)
+                                }
+                                Button("Show Directory") {
+                                    NSWorkspace.shared.activateFileViewerSelecting([root.url])
+                                }
+                            }
+                        }
+                    }
+                    ForEach(model.scanIssues) { issue in
+                        VStack(alignment: .leading) {
+                            Text(issue.relative).bold()
+                            Text(issue.reason)
+                            if issue.hash != nil { Button("Review File Decision…") { decision = issue } }
+                        }
+                    }
+                    ForEach(missing) { item in
+                        HStack {
+                            Text(item.displayTitle)
+                            Spacer()
+                            Button("Relink PDF…") { model.relinkPDF(item) }.disabled(item.location == nil)
+                        }
+                    }
+                    ForEach(missingLegacyNotes) { item in
+                        Button("Relink note · " + item.displayTitle) { model.linkNote(item, create: false) }
+                    }
+                    ForEach(model.noteProblems) { problem in
+                        if let item = active.first(where: { $0.id == problem.id }) {
+                            VStack(alignment: .leading) {
+                                Text(item.displayTitle).bold()
+                                Text(problem.detail)
+                                HStack {
+                                    Button("Link Existing Note…") { model.chooseNote(item) }
+                                    if problem.detail.hasPrefix("Review an existing note") {
+                                        Button("Create Separate Note") { model.noteAction(item, .createSeparate) }
+                                    }
+                                    if !item.metadata[.notePath].isEmpty {
+                                        Button("Clear Missing Link") {
+                                            model.performIndexWork { store in
+                                                try await store.clearMissingNote(item)
+                                                self.model.noteProblems = try await store.reconcileNotes()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ForEach(invalid) { item in
+                        Button("Review website · " + item.displayTitle) {
+                            model.showHealth = false
+                            model.edit(item)
+                        }
+                    }
+                    Button("Review Pending Metadata") {
+                        model.showHealth = false
+                        model.scope = .unreviewed
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Divider()
+            HStack {
+                Button("Register Directory…") { model.registerDirectory() }
+                Button("Rescan") { model.scanDirectories() }.disabled(model.roots.isEmpty)
+                Spacer()
+                if model.busy { ProgressView().controlSize(.small) }
+                Button("Done") { model.showHealth = false }.keyboardShortcut(.defaultAction)
+            }
+        }.padding(18).frame(minWidth: 510, idealWidth: 650, minHeight: 370, idealHeight: 500)
+            .disabled(model.busy)
+            .confirmationDialog(
+                "Choose how to catalog this file",
+                isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } }),
+                presenting: decision
+            ) { issue in
+                Button("Register Separate Record") { model.resolveIssue(issue, .separate) }
+                if model.records.contains(where: {
+                    $0.location?.rootID == issue.root && $0.location?.relative == issue.relative
+                        && $0.location?.state == .changed
+                }) {
+                    Button("Accept New Bytes for Existing Record") { model.resolveIssue(issue, .accept) }
+                } else {
+                    Button("Ignore This Copy") { model.resolveIssue(issue, .ignore) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { issue in
+                Text(issue.relative + "\n" + issue.reason)
+            }
+    }
+}

@@ -4,6 +4,7 @@ import Darwin
 
 struct Discovery {
     var files: [URL] = []
+    var directories: [URL] = []
     var unreadable: [URL] = []
     var collections: [URL: String] = [:]
     var skippedLinks = 0
@@ -32,6 +33,7 @@ enum ImportFiles {
                 if info.isSymbolicLink == true || url.resolvingSymlinksInPath().standardizedFileURL.path != url.path {
                     result.skippedLinks += 1
                 } else if info.isDirectory == true && info.isPackage != true {
+                    result.directories.append(url)
                     stack += try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey, .isPackageKey], options: [.skipsHiddenFiles])
                 } else if info.isRegularFile == true && url.pathExtension.lowercased() == "pdf" {
                     result.files.append(url)

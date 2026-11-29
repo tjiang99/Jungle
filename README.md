@@ -1,20 +1,30 @@
 # ResearchLibrary
 
-ResearchLibrary is a standalone macOS catalog for research PDFs and references. Import copies into a library you choose, organize one document in multiple collections, review its metadata and read its PDF locally.
+ResearchLibrary is a standalone macOS catalog for research PDFs and references. Index Finder PDFs in place or retain managed copies. Each indexed document has a stable identity and can link to an editable Obsidian note.
 
-## Launch v0.3
+## Launch v0.4
 
-Open **build/ResearchLibrary-0.3/ResearchLibrary.app**, or unzip **build/ResearchLibrary-0.3-macOS.zip** and open the app. For a disposable first run, use the command below from this checkout.
+Open **build/ResearchLibrary-0.4/ResearchLibrary.app**, or unzip **build/ResearchLibrary-0.4-macOS.zip** and open the app. For a disposable first run, use the command below from this checkout.
 
 ~~~sh
-open -n build/ResearchLibrary-0.3/ResearchLibrary.app --args --temporary-library
+open -n build/ResearchLibrary-0.4/ResearchLibrary.app --args --temporary-library
 ~~~
 
 For durable storage, choose **File → Choose Library Folder**. A suitable local destination is **~/Library/Application Support/ResearchLibrary/Library**. Create an empty folder there using the picker. On this Mac, Documents is synchronized through iCloud. The previously selected ~/Documents/LHCb/ResearchLibrary remains available through the picker.
 
-Quit other copies before upgrading a library. Make a complete copy of its folder for backup. Opening v1 or v2 asks for confirmation. **Back Up and Upgrade** creates a verified, versioned SQLite snapshot in Backups before migration to v3. This snapshot contains catalog data. The PDFs directory contains the attachments. See the [migration and recovery notes](docs/ARCHITECTURE.md).
+Quit other copies before upgrading a library. Make a complete copy of its folder for backup. Opening v1, v2 or v3 asks for confirmation. **Back Up and Upgrade** creates a verified, versioned SQLite snapshot in Backups before migration to v4. This snapshot contains catalog data. The PDFs directory contains the attachments. See the [migration and recovery notes](docs/ARCHITECTURE.md).
 
-## Import and review
+## Finder and Obsidian
+
+1. Select the Finder Directories toolbar menu and choose **Register Research Directory**. ResearchLibrary indexes the PDFs already there. The sidebar mirrors the physical hierarchy. Browse the root or a subdirectory, then use **Import PDF Files**, **Import Directory** or a Finder drop. For external sources, confirm a destination inside a registered root.
+2. Open **Library Health** from that menu. Choose **Configure Notes Folder**, select a vault, then a research subtree within it. The automatic-creation checkbox applies when configuring the directory. In manual mode, select an indexed record and use **Note → Create Mirrored Note**. The two templates in the subtree's Templates folder can be edited in Obsidian.
+3. Open the note from the document inspector. New notes contain a ResearchLibrary link and a local PDF link. The catalog UUID and document UUID make the record link independent of file names. After editing catalog metadata, **Note → Update Managed Properties** refreshes the designated YAML properties. Refreshing keeps the original heading and body. A direct file URL in the body records the location at creation. After a Finder move, the record link and updated pdf_uri property lead to the current file.
+4. Rename a disposable PDF or note, then choose **Rescan Research Directories**. Startup also reconciles registered directories. Health shows missing files, note problems, duplicate groups and identity conflicts. For a changed PDF, choose whether to retain a separate version. **Relink Missing PDF** accepts matching bytes within a registered root. Removing an indexed record leaves its Finder PDF and Markdown note intact.
+5. Existing managed-copy records retain their ownership. To opt in individually, register the original's Finder directory and choose **Switch to Indexed Original** on the managed record. The app verifies identical bytes, retains its UUID and keeps the managed recovery copy. A purge can remove that managed copy under the existing cleanup policy.
+
+The [Stage A plan](docs/V0.4-PLAN.md) records the pilot inventory, private backup location and approval boundary. The [v0.4 report](docs/V0.4-REPORT.md) describes validation and open limits.
+
+## Managed-copy import and review
 
 1. Choose **Import PDF Files** for a single review or a multiple-file batch. **Import Directory** discovers PDFs recursively. You can also drop files and directories onto the library window.
 2. In the preview, check the count and folder names. Select **Preserve folders as nested collections** to keep the selected directory and its subfolders. **Import for Review** starts the queue. Cancel stops new work after the current cooperative cancellation point.
@@ -40,6 +50,6 @@ xcodebuild -scheme ResearchLibrary -configuration Release -derivedDataPath .buil
 xcodebuild test -scheme ResearchLibrary -destination 'platform=macOS' -derivedDataPath .build -parallel-testing-enabled NO
 ~~~
 
-The normal suite uses synthetic temporary libraries. The real-PDF and live-public-provider tests are opt-in. Native UI tests require a logged-in desktop with automation access. The [verification report](docs/V0.3-REPORT.md) includes the public fixture names, release measurements, screenshots, limitations and manual acceptance procedure.
+The normal suite uses synthetic temporary libraries. The real-PDF and live-public-provider tests are opt-in. Native UI tests require a logged-in desktop with automation access. The [v0.3 verification report](docs/V0.3-REPORT.md) includes the public fixture names, release measurements, screenshots, limitations and manual acceptance procedure.
 
 [Requirements](docs/REQUIREMENTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [v0.2 report](docs/V0.2-REPORT.md) · [v0.1 report](docs/V0.1-REPORT.md)
