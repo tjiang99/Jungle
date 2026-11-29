@@ -27,7 +27,7 @@ struct TitleEvidence {
     var ocrText: [Int: String] = [:]
     var winner: TitleCandidate? { candidates.first.flatMap { $0.score >= 49 ? $0 : nil } }
 
-    static let reportPattern = #"[A-Z][A-Z0-9]{1,11}(?:[- /][A-Z]{1,9})*[- /](?:[0-9]{2,5}[-/])*[0-9]{2,7}"#
+    static let reportPattern = #"[A-Z][A-Za-z0-9]{1,11}(?:[- /][A-Z][A-Za-z0-9]{0,8})*[- /](?:[0-9]{2,5}[-/])*[0-9]{2,7}"#
     static let month = #"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"#
     static func headerDate(_ text: String) -> String? {
         let value = text.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines)

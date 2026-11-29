@@ -277,10 +277,33 @@ extension LibraryStore {
 }
 
 extension LibraryStore {
+    func existingCitationKeys(excluding id: UUID? = nil) throws -> Set<String> {
+        var keys = Set<String>()
+        for item in try records() where item.id != id && !item.deleted {
+            if !item.metadata[.citationKey].isEmpty {
+                keys.insert(item.metadata[.citationKey])
+            } else if !item.metadata[.bibtex].isEmpty, let k = try? BibTeX.key(in: item.metadata[.bibtex]) {
+                keys.insert(k)
+            }
+        }
+        return keys
+    }
+
     func applyCatalog(_ proposal: CatalogProposal, selected: Set<String>, to item: Material) throws {
-        let updated = proposal.apply(selected, to: item.metadata)
+        let existing = try existingCitationKeys(excluding: item.id)
+        let resolved = selected.contains("bibtex") ? proposal.resolvingKeyCollision(avoiding: existing) : proposal
+        let updated = resolved.apply(selected, to: item.metadata)
         guard updated != item.metadata else { return }
         try update(item, metadata: updated, reading: item.reading,
                    catalogOrigins: updated.origins)
+    }
+
+    func recordLookupDiagnostic(_ status: CitationStatus, detail: String, for item: Material) throws {
+        var updated = item.metadata
+        var ev = updated.providerEvidence ?? [:]
+        ev["Last lookup status"] = status.rawValue
+        ev["Last lookup detail"] = detail
+        updated.providerEvidence = ev
+        try update(item, metadata: updated, reading: item.reading, confirmReview: false, catalogOrigins: updated.origins)
     }
 }

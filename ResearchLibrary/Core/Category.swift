@@ -62,11 +62,67 @@ extension Metadata {
     var kind: MaterialType { MaterialType(rawValue: typeName) ?? .other }
 
     func identifier(_ field: Field) -> String? {
-        var value = self[field].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let prefix = field == .doi ? #"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)"# : #"^(?:https?://arxiv\.org/abs/|arxiv:\s*)"#
-        value = value.replacingOccurrences(of: prefix, with: "", options: .regularExpression)
-        if field == .arxiv { value = value.replacingOccurrences(of: #"v[0-9]+$"#, with: "", options: .regularExpression) }
-        return value.isEmpty ? nil : value
+        var value = self[field].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return nil }
+        switch field {
+        case .doi:
+            value = value.replacingOccurrences(of: #"(?i)^(?:https?://(?:dx\.)?doi\.org/|doi\s*:\s*)"#, with: "", options: .regularExpression)
+            if let q = value.firstIndex(of: "?") { value = String(value[..<q]) }
+            if let h = value.firstIndex(of: "#") { value = String(value[..<h]) }
+            value = Self.stripTrailingIdentifierPunctuation(value).lowercased()
+            return value.isEmpty ? nil : value
+        case .arxiv:
+            value = value.replacingOccurrences(of: #"(?i)^(?:https?://(?:www\.|export\.)?arxiv\.org/(?:abs|pdf|html)/|arxiv\s*:\s*)"#, with: "", options: .regularExpression)
+            value = value.replacingOccurrences(of: #"(?i)\.pdf$"#, with: "", options: .regularExpression)
+            value = value.replacingOccurrences(of: #"\s+\[[^\]]+\].*$"#, with: "", options: .regularExpression)
+            value = value.replacingOccurrences(of: #"(?i)v[0-9]+$"#, with: "", options: .regularExpression)
+            value = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return value.isEmpty ? nil : value
+        case .isbn:
+            return Self.validISBNs(in: value).first
+        default:
+            let lowered = value.lowercased()
+            return lowered.isEmpty ? nil : lowered
+        }
+    }
+
+    var normalizedISBNs: [String] { Self.validISBNs(in: self[.isbn]) }
+
+    static func stripTrailingIdentifierPunctuation(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let last = s.last {
+            if ".,;:".contains(last) { s.removeLast(); continue }
+            if last == ")" && s.filter({ $0 == ")" }).count > s.filter({ $0 == "(" }).count { s.removeLast(); continue }
+            if last == "]" && s.filter({ $0 == "]" }).count > s.filter({ $0 == "[" }).count { s.removeLast(); continue }
+            break
+        }
+        return s
+    }
+
+    static func validISBNs(in text: String) -> [String] {
+        guard let re = try? NSRegularExpression(pattern: #"(?i)(?<![0-9A-Za-z])(?:97[89][- ]?)?(?:\d[- ]?){9}[\dX](?![0-9A-Za-z])"#) else { return [] }
+        var seen = Set<String>()
+        var result: [String] = []
+        for match in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let range = Range(match.range, in: text) else { continue }
+            let compact = text[range].replacingOccurrences(of: #"[- ]"#, with: "", options: .regularExpression).uppercased()
+            guard Self.isValidISBN(compact), seen.insert(compact).inserted else { continue }
+            result.append(compact)
+        }
+        return result
+    }
+
+    static func isValidISBN(_ compact: String) -> Bool {
+        guard compact.range(of: #"^(?:\d{9}[\dX]|97[89]\d{10})$"#, options: .regularExpression) != nil else { return false }
+        let digits = compact.map { $0 == "X" ? 10 : ($0.wholeNumberValue ?? -1) }
+        guard !digits.contains(-1) else { return false }
+        if digits.count == 10 {
+            let sum = digits.enumerated().reduce(0) { $0 + $1.element * (10 - $1.offset) }
+            return sum.isMultiple(of: 11)
+        } else {
+            let sum = digits.enumerated().reduce(0) { $0 + $1.element * ($1.offset.isMultiple(of: 2) ? 1 : 3) }
+            return sum.isMultiple(of: 10)
+        }
     }
     var populatedKeys: Set<String> {
         var keys = Set(fields.filter { !$0.value.isEmpty }.keys)

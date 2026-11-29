@@ -25,7 +25,9 @@ struct RepairProposal: Identifiable {
         switch mode {
         case .title: eligible = ["title"]
         case .classification: eligible = ["type", "category", "publicationStatus", "pdfVersion"]
-        case .fetch, .generate: eligible = ["bibtex"]
+        case .generate: eligible = ["bibtex"]
+        case .fetch:
+            eligible = ["bibtex", "doi", "arxiv", "inspire", "isbn", "journal", "bookTitle", "volume", "issue", "pages", "year", "publicationDate", "publisher", "edition", "authors", "collaboration", "type", "website"] + proposed.populatedKeys.subtracting(["citationKey", "bibtex", "doi", "arxiv", "inspire", "isbn", "journal", "bookTitle", "volume", "issue", "pages", "year", "publicationDate", "publisher", "edition", "authors", "collaboration", "type", "website", "title"]).sorted()
         case .metadata:
             eligible = ["title", "type", "category", "authors"] + proposed.populatedKeys.subtracting(["title", "type", "category", "authors"]).sorted()
         }

@@ -115,7 +115,7 @@ final class Workspace: ObservableObject {
     var pendingLink: (id: UUID, catalog: String?)?
     var catalogID: String?
     @Published var repair: RepairRequest?
-    var bibOnly = false
+    @Published var batchCitation: BatchCitationRequest?
     var editorSection = "Reference"
     @Published var lookupItem: Material?
     @Published var showTemplate = false

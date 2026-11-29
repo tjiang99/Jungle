@@ -59,6 +59,7 @@ enum Origin: String, Codable {
     case doiResolver = "DOI content negotiation"
     case arxivCatalog = "arXiv"
     case crossrefCatalog = "Crossref"
+    case openLibrary = "Open Library"
     case identifierLink = "From document identifier"
     case header = "Document header"
     case layout = "First-page typography"
@@ -213,7 +214,7 @@ extension Metadata {
             switch value {
             case .ocr: return .candidate
             case .generated: return .manual
-            case .dataCite, .arxivCatalog, .doiResolver: return .identifierLink
+            case .dataCite, .arxivCatalog, .doiResolver, .openLibrary: return .identifierLink
             default: return value
             }
         }

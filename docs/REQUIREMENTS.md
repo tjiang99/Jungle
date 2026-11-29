@@ -58,3 +58,10 @@ The user chooses the production directory. Recommend ~/Library/Application Suppo
 - Discover public candidates by DOI, arXiv, ISBN, publication URL or title and authors. Compare editions and contributor disagreements, retain provider responses, and validate exported BibTeX with a typesetter.
 - Connect an existing vault and corresponding Finder folder explicitly. Preview a single note destination, expand local variables and preserve edited note prose on repeat operations.
 - Store Abstract and My summary independently as Markdown/TeX. Render them offline in light and dark windows. Preserve unsupported expressions and prevent remote preview requests.
+
+## Experimental citation redesign 0.4.3-gemini
+
+- Treat local PDF metadata extraction as preliminary evidence and discover verified public records starting from DOI, modern/legacy arXiv, ISBN-10/ISBN-13, INSPIRE ID, mixed-case public report number, publication URL, or title plus authors/collaboration without requiring a DOI.
+- Search across INSPIRE-HEP, Crossref, DataCite, arXiv, and Open Library with evidence-based candidate scoring that distinguishes exact, likely, ambiguous, and unresolved results without blindly accepting irrelevant hits.
+- Normalize provider BibTeX formatting hazards while retaining untouched raw provider responses and provenance; never silently overwrite user-edited BibTeX; resolve citation-key collisions cleanly.
+- Surface clear citation statuses (`Ready`, `Not required`, `Identification required`, `Multiple matches`, `Incomplete metadata`, `Invalid BibTeX`, `No provider record`, `Network or provider failure`) with actionable next steps, resilient library/collection export across all reference materials, and cancellable batch lookup with explicit public-lookup consent.

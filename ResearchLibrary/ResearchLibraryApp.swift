@@ -29,10 +29,10 @@ struct ResearchLibraryApp: App {
                 Button("Last Import Results…") { workspace.batch = workspace.lastBatch }
                     .disabled(unavailable || workspace.lastBatch == nil)
                 Button("New Temporary Library") { workspace.temporaryLibrary() }
-                    .disabled(workspace.busy || workspace.editor != nil || workspace.batch != nil || workspace.lookupItem != nil || workspace.repair != nil || workspace.showTemplate)
+                    .disabled(workspace.busy || workspace.editor != nil || workspace.batch != nil || workspace.lookupItem != nil || workspace.repair != nil || workspace.batchCitation != nil || workspace.showTemplate)
                 Button("Choose Library Folder…") { workspace.chooseLibrary() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
-                    .disabled(workspace.busy || workspace.editor != nil || workspace.batch != nil || workspace.lookupItem != nil || workspace.repair != nil || workspace.showTemplate)
+                    .disabled(workspace.busy || workspace.editor != nil || workspace.batch != nil || workspace.lookupItem != nil || workspace.repair != nil || workspace.batchCitation != nil || workspace.showTemplate)
             }
             CommandMenu("References") {
                 ManagementActions(model: workspace, items: workspace.visible.filter { workspace.selectionIDs.contains($0.id) }, shortcuts: true).disabled(unavailable)
@@ -45,5 +45,5 @@ struct ResearchLibraryApp: App {
             SidebarCommands()
         }
     }
-    private var unavailable: Bool { workspace.store == nil || workspace.busy || workspace.editor != nil || workspace.batch != nil || workspace.lookupItem != nil || workspace.repair != nil || workspace.showTemplate }
+    private var unavailable: Bool { workspace.store == nil || workspace.busy || workspace.editor != nil || workspace.batch != nil || workspace.lookupItem != nil || workspace.repair != nil || workspace.batchCitation != nil || workspace.showTemplate }
 }

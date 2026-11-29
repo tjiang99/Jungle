@@ -12,3 +12,7 @@
 ## v0.4.2
 
 Delivered the two primary workflows, guarded reopening, verified backup and restore, title-region correction, public edition comparison, real-vault setup, local Markdown/math preview and per-record library review. The verification report records the limits of historical recovery. Further classification and citation decisions for unconfirmed pilot materials remain with the researcher.
+
+## v0.4.3-gemini (experimental branch)
+
+Independently audited and redesigned the citation subsystem on isolated branch `gemini/citation-redesign`: multi-provider discovery (INSPIRE-HEP, Crossref, DataCite, arXiv, Open Library), evidence-based candidate matching, five-level BibTeX validation and provider normalization, resilient library/collection export across all reference workflows, unified single-record and batch **Find Reference(s) Online** UI, and expanded benchmark and desktop UI test coverage.

@@ -1,97 +1,347 @@
 import Foundation
 
+enum CitationStatus: String, CaseIterable, Equatable {
+    case ready = "Ready"
+    case notRequired = "Not required"
+    case identificationRequired = "Identification required"
+    case multipleMatches = "Multiple matches"
+    case incompleteMetadata = "Incomplete metadata"
+    case invalidBibTeX = "Invalid BibTeX"
+    case noProviderRecord = "No provider record"
+    case providerFailure = "Network or provider failure"
+
+    var symbol: String {
+        switch self {
+        case .ready: return "checkmark.seal.fill"
+        case .notRequired: return "minus.circle"
+        case .identificationRequired: return "magnifyingglass.circle"
+        case .multipleMatches: return "list.bullet.circle"
+        case .incompleteMetadata: return "exclamationmark.circle"
+        case .invalidBibTeX: return "xmark.octagon.fill"
+        case .noProviderRecord: return "questionmark.circle"
+        case .providerFailure: return "wifi.exclamationmark"
+        }
+    }
+}
+
+struct CitationAssessment: Equatable {
+    let status: CitationStatus
+    let summary: String
+    let detail: String
+    let nextAction: String
+    let provenance: String?
+    let warnings: [String]
+    let isExportable: Bool
+}
+
+struct BibTeXExportResult {
+    let bibtex: String
+    let exportedCount: Int
+    let skipped: [(item: Material, reason: String)]
+    let renamedKeys: [(original: String, resolved: String, title: String)]
+}
+
 enum BibTeX {
-    /// Parse exactly one entry. Keep the source string itself intact for copying and export.
+    struct ParsedEntry {
+        let type: String
+        let key: String
+        let fields: [String: String]
+        let unescapedField: String?
+        let hasUndefinedMonthMacro: Bool
+        let duplicateFields: [String]
+    }
+
+    /// Parse exactly one entry (skipping leading @comment/@string/@preamble). Keep source intact for copying/export.
     static func key(in source: String) throws -> String {
         var parser = Parser(source)
         return try parser.parse()
     }
 
+    static func parseEntry(_ source: String) throws -> ParsedEntry {
+        var parser = Parser(source, tolerateDuplicateFields: true)
+        let key = try parser.parse()
+        return ParsedEntry(
+            type: parser.entryType,
+            key: key,
+            fields: parser.parsedFields,
+            unescapedField: parser.unescapedField,
+            hasUndefinedMonthMacro: parser.undefinedMonthMacro != nil,
+            duplicateFields: parser.duplicateFields
+        )
+    }
+
     static func fieldWarning(in source: String) -> String? {
-        var parser = Parser(source)
-        guard (try? parser.parse()) != nil, let field = parser.unescapedField else { return nil }
-        return "Check LaTeX special characters in the " + field + " field before typesetting."
+        guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        var parser = Parser(source, tolerateDuplicateFields: true)
+        guard (try? parser.parse()) != nil else { return nil }
+        if let field = parser.unescapedField {
+            return "Check LaTeX special characters in the " + field + " field before typesetting."
+        }
+        if let month = parser.undefinedMonthMacro {
+            return "Replace bare month macro “" + month + "” with a standard three-letter macro (e.g. " + String(month.prefix(3).lowercased()) + ") before typesetting."
+        }
+        return nil
     }
 
     static func preservingKey(_ key: String, in source: String) throws -> String {
-        var parser = Parser(source)
+        var parser = Parser(source, tolerateDuplicateFields: true)
         _ = try parser.parse()
         var letters = parser.input
-        letters.replaceSubrange(parser.keyRange,with:key)
+        letters.replaceSubrange(parser.keyRange, with: key)
         let changed = String(letters)
-        guard try self.key(in:changed) == key else { throw LibraryError.message("Review the existing citation key in Edit BibTeX.") }
+        guard try self.key(in: changed) == key else { throw LibraryError.message("Review the existing citation key in Edit BibTeX.") }
         return changed
     }
 
-    // Provider responses sometimes spell out a bare month macro that classic BibTeX does not define.
-    static func publisherBook(_ source: String, edition: String) throws -> (source: String, changes: [String]) {
-        var parser = Parser(source)
-        let key = try parser.parse()
-        var chars = parser.input, changes: [String] = []
-        if let number = Int(edition), number > 0, parser.valueRanges["edition"] == nil {
-            let formatter = NumberFormatter()
-            formatter.locale = Locale(identifier: "en_US"); formatter.numberStyle = .ordinal
-            let ordinal = formatter.string(from: NSNumber(value: number)) ?? String(number)
-            let comma = chars[..<parser.close].last(where: { !$0.isWhitespace }) == "," ? "" : ","
-            chars.insert(contentsOf: comma + " edition={" + ordinal + "}", at: parser.close)
-            changes.append("Edition " + ordinal + " from the publisher’s Crossref deposit")
+    /// Clean human-readable citation key such as Gronau:2005, Grupen:2023, LHCb:2022.
+    static func suggestedKey(for m: Metadata, fallbackID: UUID? = nil) -> String {
+        let rawCreator: String
+        if !m[.collaboration].isEmpty && (m.authors.isEmpty || m.authors.count > 10) {
+            rawCreator = m[.collaboration]
+                .replacingOccurrences(of: #"(?i)\b(?:the\s+|collaboration)\b"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if let first = m.authors.first {
+            rawCreator = surname(of: first)
+        } else if !m[.collaboration].isEmpty {
+            rawCreator = m[.collaboration]
+                .replacingOccurrences(of: #"(?i)\b(?:the\s+|collaboration)\b"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if !m[.editors].isEmpty {
+            rawCreator = surname(of: m[.editors].components(separatedBy: CharacterSet(charactersIn: ";\n")).first ?? m[.editors])
+        } else {
+            rawCreator = m[.title].split(whereSeparator: { !$0.isLetter }).first.map(String.init) ?? ""
         }
+        let cleanCreator = sanitizeKeyToken(rawCreator)
+        let year = m[.year].range(of: #"(?:18|19|20)\d{2}"#, options: .regularExpression).map { String(m[.year][$0]) } ?? ""
+        if !cleanCreator.isEmpty {
+            return year.isEmpty ? cleanCreator : cleanCreator + ":" + year
+        }
+        let suffix = fallbackID.map { String($0.uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased() } ?? "entry"
+        return "ref" + suffix
+    }
+
+    static func uniqueKey(base: String, avoiding existing: Set<String>) -> String {
+        let lowered = Set(existing.map { $0.lowercased() })
+        if !lowered.contains(base.lowercased()) { return base }
+        for scalar in UnicodeScalar("a").value...UnicodeScalar("z").value {
+            let candidate = base + String(UnicodeScalar(scalar)!)
+            if !lowered.contains(candidate.lowercased()) { return candidate }
+        }
+        var n = 2
+        while lowered.contains((base + "_" + String(n)).lowercased()) { n += 1 }
+        return base + "_" + String(n)
+    }
+
+    static func isCleanKey(_ key: String) -> Bool {
+        guard !key.isEmpty, key.count <= 80, !key.contains("://") else { return false }
+        return key.unicodeScalars.allSatisfy { s in
+            s.isASCII && (CharacterSet.alphanumerics.contains(s) || ":._-/".unicodeScalars.contains(s))
+        }
+    }
+
+    private static func surname(of name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let comma = trimmed.firstIndex(of: ",") {
+            return String(trimmed[..<comma]).trimmingCharacters(in: .whitespaces)
+        }
+        return trimmed.split(whereSeparator: \.isWhitespace).last.map(String.init) ?? trimmed
+    }
+
+    private static func sanitizeKeyToken(_ text: String) -> String {
+        let folded = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        let cleaned = text.folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+            .unicodeScalars.filter { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "-") }
+        let out = String(String.UnicodeScalarView(cleaned)).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return out.isEmpty ? folded.filter { $0.isASCII && $0.isLetter } : out
+    }
+
+    // Provider responses sometimes spell out a bare month macro, omit verified book editions,
+    // use a URL as the citation key, or leak raw HTML entities. Normalize while retaining the raw entry.
+    static func publisherBook(_ source: String, edition: String) throws -> (source: String, changes: [String]) {
+        var meta = Metadata()
+        meta[.type] = MaterialType.book.rawValue
+        meta[.edition] = edition
+        let normalized = try normalizeProvider(source, metadata: meta, provider: .crossrefCatalog)
+        return (normalized.source, normalized.changes)
+    }
+
+    static func normalizeProvider(_ rawSource: String, metadata: Metadata, provider: Origin) throws -> (source: String, key: String, changes: [String]) {
+        var working = rawSource.trimmingCharacters(in: .whitespacesAndNewlines)
+        var changes: [String] = []
+
+        // Strip leading @comment/@string/@preamble or stray prose before the actual entry
+        var parser = Parser(working, tolerateDuplicateFields: true)
+        var parsedKey = try parser.parse()
+        if parser.entryStart > 0 {
+            working = String(parser.input[parser.entryStart...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            parser = Parser(working, tolerateDuplicateFields: true)
+            parsedKey = try parser.parse()
+        }
+
+        // Remove duplicate fields if provider emitted repeated keys (keep first occurrence)
+        if !parser.duplicateFieldRanges.isEmpty {
+            var chars = parser.input
+            for range in parser.duplicateFieldRanges.sorted(by: { $0.lowerBound > $1.lowerBound }) {
+                chars.removeSubrange(range)
+            }
+            working = String(chars)
+            changes.append("Removed duplicate provider field(s): " + parser.duplicateFields.joined(separator: ", "))
+            parser = Parser(working, tolerateDuplicateFields: true)
+            parsedKey = try parser.parse()
+        }
+
+        // Fix URL-as-key or non-ASCII/dirty keys (e.g. DataCite emits https://doi.org/... as the key)
+        if !isCleanKey(parsedKey) {
+            let clean = suggestedKey(for: metadata)
+            if !clean.isEmpty, clean != parsedKey {
+                working = try preservingKey(clean, in: working)
+                changes.append("Replaced non-standard key “" + parsedKey + "” with “" + clean + "”")
+                parser = Parser(working, tolerateDuplicateFields: true)
+                parsedKey = try parser.parse()
+            }
+        }
+
+        // Apply structural edits from right to left so character indices remain valid
+        var chars = parser.input
+        var edits: [(Range<Int>, String, String)] = []
+
+        // 1. Bare full month name -> standard 3-letter BibTeX macro
         if let range = parser.valueRanges["month"] {
             let token = String(chars[range]).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let names = ["january","february","march","april","may","june","july","august","september","october","november","december"]
             if token.count > 3, names.contains(token) {
-                chars.replaceSubrange(range, with: token.prefix(3))
-                changes.append("Standard BibTeX month macro " + String(token.prefix(3)))
+                let macro = String(token.prefix(3))
+                edits.append((range, macro, "Standard BibTeX month macro " + macro))
             }
         }
+
+        // 2. Clean raw HTML entities leaked into text fields (e.g. DataCite &gt; / &amp;)
+        for fieldName in ["title", "booktitle", "journal", "publisher", "keywords", "abstract"] {
+            if let range = parser.valueRanges[fieldName] {
+                let rawVal = String(chars[range])
+                if rawVal.contains("&gt;") || rawVal.contains("&lt;") || rawVal.contains("&amp;") || rawVal.range(of: #"</?(?:i|b|em|strong|sub|sup|scp|math|mi|mo|mn|mrow)\b[^>]*>"#, options: .regularExpression) != nil {
+                    var cleaned = rawVal
+                    cleaned = cleaned.replacingOccurrences(of: "&amp;", with: "\\&")
+                    cleaned = cleaned.replacingOccurrences(of: "&gt;", with: "$>$")
+                    cleaned = cleaned.replacingOccurrences(of: "&lt;", with: "$<$")
+                    cleaned = cleaned.replacingOccurrences(of: #"</?(?:i|b|em|strong|scp|math|mi|mo|mn|mrow)\b[^>]*>"#, with: "", options: .regularExpression)
+                    cleaned = cleaned.replacingOccurrences(of: #"<sub>([^<]{1,12})</sub>"#, with: "\\ensuremath{_{\\mathrm{$1}}}", options: .regularExpression)
+                    cleaned = cleaned.replacingOccurrences(of: #"<sup>([^<]{1,12})</sup>"#, with: "\\ensuremath{^{\\mathrm{$1}}}", options: .regularExpression)
+                    if cleaned != rawVal {
+                        edits.append((range, cleaned, "Cleaned HTML/XML markup in " + fieldName))
+                    }
+                }
+            }
+        }
+
+        // Apply range replacements from end to start
+        for (range, replacement, note) in edits.sorted(by: { $0.0.lowerBound > $1.0.lowerBound }) {
+            chars.replaceSubrange(range, with: replacement)
+            changes.append(note)
+        }
+
+        // 3. Inject verified book edition if missing
+        let edition = metadata[.edition].trimmingCharacters(in: .whitespacesAndNewlines)
+        if !edition.isEmpty {
+            var reparse = Parser(String(chars), tolerateDuplicateFields: true)
+            _ = try reparse.parse()
+            if reparse.valueRanges["edition"] == nil {
+                let ordinal = formatEditionOrdinal(edition)
+                if !ordinal.isEmpty {
+                    var updatedChars = reparse.input
+                    let comma = updatedChars[..<reparse.close].last(where: { !$0.isWhitespace }) == "," ? "" : ","
+                    updatedChars.insert(contentsOf: comma + " edition={" + ordinal + "}", at: reparse.close)
+                    chars = updatedChars
+                    changes.append("Edition " + ordinal + " from the publisher’s " + provider.rawValue + " deposit")
+                }
+            }
+        }
+
         let result = String(chars)
-        guard try self.key(in: result) == key else { throw LibraryError.message("The provider citation could not be verified.") }
-        return (result, changes)
+        let verifiedKey = try self.key(in: result)
+        guard verifiedKey == parsedKey else { throw LibraryError.message("The provider citation could not be verified.") }
+        return (result, verifiedKey, changes)
+    }
+
+    private static func formatEditionOrdinal(_ edition: String) -> String {
+        if let number = Int(edition), number > 0 {
+            let formatter = NumberFormatter()
+            formatter.locale = Locale(identifier: "en_US")
+            formatter.numberStyle = .ordinal
+            return formatter.string(from: NSNumber(value: number)) ?? String(number)
+        }
+        let cleaned = edition.replacingOccurrences(of: #"(?i)\s*edition\s*$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned
     }
 
     static func entry(for item: Material) throws -> (key: String, source: String) {
+        try entry(for: item, allowPending: false)
+    }
+
+    static func entry(for item: Material, allowPending: Bool) throws -> (key: String, source: String) {
         let m = item.metadata
-        func confirmed(_ field: Field) -> String {
-            m.pendingFields?.contains(field.rawValue) == true ? "" : m[field]
+        func value(_ field: Field) -> String {
+            (!allowPending && m.pendingFields?.contains(field.rawValue) == true) ? "" : m[field]
         }
-        let supplied = confirmed(.citationKey)
+        let supplied = value(.citationKey)
         if !m[.bibtex].isEmpty {
-            guard !confirmed(.bibtex).isEmpty else { throw LibraryError.message("Review the supplied BibTeX entry before exporting it.") }
+            guard allowPending || m.pendingFields?.contains("bibtex") != true else {
+                throw LibraryError.message("Review the supplied BibTeX entry before exporting it.")
+            }
             let parsed = try key(in: m[.bibtex])
-            guard supplied.isEmpty || supplied == parsed else { throw LibraryError.message("The citation key differs from the key in the supplied entry.") }
+            guard supplied.isEmpty || supplied == parsed else {
+                throw LibraryError.message("The citation key differs from the key in the supplied entry.")
+            }
             return (parsed, m[.bibtex])
         }
-        let citationKey = supplied.isEmpty ? "ref" + item.id.uuidString.replacingOccurrences(of: "-", with: "").lowercased() : supplied
+        return try generateEntry(from: m, fallbackID: item.id, allowPending: allowPending)
+    }
+
+    static func generateEntry(from m: Metadata, fallbackID: UUID? = nil, allowPending: Bool = false) throws -> (key: String, source: String) {
+        func value(_ field: Field) -> String {
+            (!allowPending && m.pendingFields?.contains(field.rawValue) == true) ? "" : m[field]
+        }
+        let supplied = value(.citationKey)
+        let citationKey = supplied.isEmpty ? suggestedKey(for: m, fallbackID: fallbackID) : supplied
         var fields: [(String, String)] = []
-        func field(_ name: String, _ value: String) { if !value.isEmpty { fields.append((name, value)) } }
-        if !confirmed(.title).isEmpty { field("title", "{" + confirmed(.title) + "}") }
-        let authors = m.pendingFields?.contains("authors") == true ? [] : m.authors
-        let collaboration = confirmed(.collaboration)
-        field("author", authors.isEmpty && !collaboration.isEmpty ? "{" + collaboration + "}" : authors.joined(separator: " and "))
+        func field(_ name: String, _ text: String) { if !text.isEmpty { fields.append((name, text)) } }
+        let title = value(.title)
+        if !title.isEmpty { field("title", "{" + title + "}") }
+        let authors = (!allowPending && m.pendingFields?.contains("authors") == true) ? [] : m.authors
+        let collaboration = value(.collaboration)
+        let editors = value(.editors)
+        if !authors.isEmpty {
+            field("author", authors.joined(separator: " and "))
+        } else if !collaboration.isEmpty {
+            field("author", "{" + collaboration + "}")
+        }
         for (name, key) in [("collaboration", Field.collaboration), ("year", .year), ("journal", .journal),
                             ("volume", .volume), ("number", .issue), ("pages", .pages), ("doi", .doi),
                             ("eprint", .arxiv), ("url", .website), ("reportnumber", .reportNumber),
                             ("editor", .editors), ("publisher", .publisher), ("edition", .edition), ("isbn", .isbn)] {
-            field(name, confirmed(key))
+            field(name, value(key))
         }
-        if m.kind == .analysis && confirmed(.reportNumber).isEmpty { field("reportnumber", confirmed(.noteID)) }
-        field(m.kind == .thesis ? "school" : "institution", confirmed(.institution))
-        field("booktitle", confirmed(.bookTitle))
-        if !confirmed(.arxiv).isEmpty { field("archivePrefix", "arXiv") }
+        if m.kind == .analysis && value(.reportNumber).isEmpty { field("reportnumber", value(.noteID)) }
+        field(m.kind == .thesis ? "school" : "institution", value(.institution))
+        field("booktitle", value(.bookTitle))
+        if !value(.arxiv).isEmpty { field("archivePrefix", "arXiv") }
         guard !fields.isEmpty else { throw LibraryError.message("Confirm at least one bibliographic field before generating BibTeX.") }
+        let effectiveKind = (!allowPending && m.pendingFields?.contains("type") == true) ? MaterialType.unclassified : m.kind
         let type: String
-        switch (m.pendingFields?.contains("type") == true ? MaterialType.unclassified : m.kind) {
+        switch effectiveKind {
         case .journal: type = "article"
         case .book: type = "book"
         case .chapter: type = "incollection"
         case .thesis:
-            let degree = confirmed(.degree).lowercased()
+            let degree = value(.degree).lowercased()
             if degree.contains("master") { type = "mastersthesis" }
             else if degree.contains("doct") || degree.contains("dottor") || degree.replacingOccurrences(of: ".", with: "").contains("phd") { type = "phdthesis" }
+            else if !value(.institution).isEmpty { type = "phdthesis" }
             else { type = "misc"; field("howpublished", "Thesis") }
         case .proceedings: type = "inproceedings"
         case .analysis, .report: type = "techreport"
-        default: type = !confirmed(.journal).isEmpty ? "article" : "misc"
+        default: type = !value(.journal).isEmpty ? "article" : (!editors.isEmpty && !value(.publisher).isEmpty ? "book" : "misc")
         }
         let body = try fields.map { "  \($0.0) = {\(try texValue($0.1))}" }.joined(separator: ",\n")
         let result = "@\(type){\(citationKey),\n\(body)\n}"
@@ -99,37 +349,204 @@ enum BibTeX {
         return (citationKey, result)
     }
 
-    static func status(_ item: Material) -> String {
+    /// 5-level assessment: bibliographic identity, metadata completeness, BibTeX syntax, key consistency, typesetting safety.
+    static func assess(_ item: Material) -> CitationAssessment {
         let m = item.metadata
+        if m.workflow == .analysis && m[.bibtex].isEmpty {
+            return CitationAssessment(
+                status: .notRequired,
+                summary: "Not required · citation optional for analysis notes",
+                detail: "Analysis notes require only a title, PDF, summary and Obsidian note.",
+                nextAction: "No citation action required.",
+                provenance: nil,
+                warnings: [],
+                isExportable: false
+            )
+        }
+
         if !m[.bibtex].isEmpty {
-            if (try? entry(for: item)) == nil { return "Incomplete citation · check entry and key" }
-            switch m.origins["bibtex"] {
-            case .inspireCatalog, .crossrefCatalog, .dataCite, .arxivCatalog, .doiResolver:
-                let label = m.providerEvidence?["Citation formatting"] == nil ? "Authoritative provider entry" : "Provider entry with reviewed formatting"
-                return label + " · " + (m.origins["bibtex"]?.rawValue ?? "")
-            case .generated:
-                let required: [Field]
-                switch m.kind {
-                case .journal: required = [.title, .year, .journal]
-                case .book: required = [.title, .year, .publisher]
-                case .chapter, .proceedings: required = [.title, .year, .bookTitle]
-                case .thesis: required = [.title, .year, .degree, .institution]
-                case .analysis, .report: required = [.title, .year, .institution]
-                default: required = [.title]
+            let parsed: ParsedEntry
+            do {
+                parsed = try parseEntry(m[.bibtex])
+            } catch {
+                return CitationAssessment(
+                    status: .invalidBibTeX,
+                    summary: "Invalid BibTeX · check syntax and delimiters",
+                    detail: error.localizedDescription,
+                    nextAction: "Open Edit BibTeX to fix syntax, or use Find Reference Online to fetch a clean entry.",
+                    provenance: m.origins["bibtex"]?.rawValue,
+                    warnings: [error.localizedDescription],
+                    isExportable: false
+                )
+            }
+            if !m[.citationKey].isEmpty && m[.citationKey] != parsed.key {
+                let detail = "Saved citation key “\(m[.citationKey])” differs from entry key “\(parsed.key)”."
+                return CitationAssessment(
+                    status: .invalidBibTeX,
+                    summary: "Invalid BibTeX · citation key mismatch",
+                    detail: detail,
+                    nextAction: "Open Edit BibTeX to align the citation key with the entry.",
+                    provenance: m.origins["bibtex"]?.rawValue,
+                    warnings: [detail],
+                    isExportable: false
+                )
+            }
+            if m.pendingFields?.contains("bibtex") == true {
+                return CitationAssessment(
+                    status: .incompleteMetadata,
+                    summary: "Incomplete citation · BibTeX awaiting confirmation",
+                    detail: "Confirm the saved BibTeX entry before exporting.",
+                    nextAction: "Open Edit BibTeX and save to confirm.",
+                    provenance: m.origins["bibtex"]?.rawValue,
+                    warnings: [],
+                    isExportable: false
+                )
+            }
+
+            var warnings: [String] = []
+            if let warn = fieldWarning(in: m[.bibtex]) { warnings.append(warn) }
+            if !isCleanKey(parsed.key) { warnings.append("Citation key “\(parsed.key)” contains non-standard characters.") }
+
+            let origin = m.origins["bibtex"]
+            let isProvider: Bool = {
+                switch origin {
+                case .inspireCatalog, .crossrefCatalog, .dataCite, .arxivCatalog, .doiResolver, .openLibrary: return true
+                default: return false
                 }
-                let incomplete = required.contains { m[$0].isEmpty || m.pendingFields?.contains($0.rawValue) == true } ||
-                    (m.authors.isEmpty && m[.collaboration].isEmpty && m[.editors].isEmpty)
-                return incomplete ? "Locally generated entry · incomplete citation" : "Locally generated entry"
-            default: return "Saved BibTeX entry"
+            }()
+            let provenance: String
+            if isProvider {
+                let base = m.providerEvidence?["Citation formatting"] == nil ? "Authoritative provider entry" : "Provider entry with reviewed formatting"
+                provenance = base + " · " + (origin?.rawValue ?? "")
+            } else if origin == .generated {
+                provenance = "Locally generated entry"
+            } else {
+                provenance = "Saved BibTeX entry"
+            }
+
+            // Completeness check against parsed BibTeX + metadata
+            let hasTitle = !(parsed.fields["title"] ?? "").isEmpty || !m[.title].isEmpty
+            let hasCreator = !(parsed.fields["author"] ?? "").isEmpty || !(parsed.fields["editor"] ?? "").isEmpty || !(parsed.fields["collaboration"] ?? "").isEmpty || !m.authors.isEmpty || !m[.collaboration].isEmpty || !m[.editors].isEmpty
+            let hasYear = !(parsed.fields["year"] ?? "").isEmpty || !m[.year].isEmpty
+            var missingFields: [String] = []
+            if !hasTitle { missingFields.append("title") }
+            if !hasCreator { missingFields.append("author or collaboration") }
+            if !hasYear { missingFields.append("year") }
+            switch parsed.type.lowercased() {
+            case "article":
+                let hasJournal = !(parsed.fields["journal"] ?? "").isEmpty || !m[.journal].isEmpty
+                let hasEprint = !(parsed.fields["eprint"] ?? "").isEmpty || !m[.arxiv].isEmpty
+                if !hasJournal && !hasEprint { missingFields.append("journal or eprint") }
+            case "book":
+                if (parsed.fields["publisher"] ?? "").isEmpty && m[.publisher].isEmpty { missingFields.append("publisher") }
+            case "incollection", "inproceedings":
+                if (parsed.fields["booktitle"] ?? "").isEmpty && m[.bookTitle].isEmpty { missingFields.append("booktitle") }
+            case "phdthesis", "mastersthesis":
+                if (parsed.fields["school"] ?? "").isEmpty && m[.institution].isEmpty { missingFields.append("school") }
+            default: break
+            }
+
+            if !missingFields.isEmpty {
+                return CitationAssessment(
+                    status: .incompleteMetadata,
+                    summary: provenance + " · incomplete citation",
+                    detail: "Missing " + missingFields.joined(separator: ", ") + ".",
+                    nextAction: "Use Find Reference Online to fetch complete metadata, or complete the missing fields in Edit BibTeX.",
+                    provenance: provenance,
+                    warnings: warnings,
+                    isExportable: true
+                )
+            }
+
+            if !warnings.isEmpty && !isCleanKey(parsed.key) {
+                return CitationAssessment(
+                    status: .invalidBibTeX,
+                    summary: "Invalid BibTeX · check key and LaTeX formatting",
+                    detail: warnings.joined(separator: " "),
+                    nextAction: "Open Edit BibTeX to clean the key or formatting.",
+                    provenance: provenance,
+                    warnings: warnings,
+                    isExportable: true
+                )
+            }
+
+            return CitationAssessment(
+                status: .ready,
+                summary: provenance,
+                detail: "Verified entry ready to copy and export (" + parsed.key + ").",
+                nextAction: "Copy BibTeX or export to a .bib file.",
+                provenance: provenance,
+                warnings: warnings,
+                isExportable: true
+            )
+        }
+
+        // No saved BibTeX on a Reference material — check last recorded lookup diagnostic
+        if let lastState = m.providerEvidence?["Last lookup status"] {
+            let reason = m.providerEvidence?["Last lookup detail"] ?? ""
+            switch lastState {
+            case CitationStatus.multipleMatches.rawValue:
+                return CitationAssessment(
+                    status: .multipleMatches,
+                    summary: "Multiple matches · choose the exact edition or work",
+                    detail: reason.isEmpty ? "More than one candidate matched this reference." : reason,
+                    nextAction: "Open Find Reference Online to compare candidates and select the right record.",
+                    provenance: nil, warnings: [], isExportable: false
+                )
+            case CitationStatus.noProviderRecord.rawValue:
+                return CitationAssessment(
+                    status: .noProviderRecord,
+                    summary: "No provider record found",
+                    detail: reason.isEmpty ? "No matching online record was found." : reason,
+                    nextAction: "Revise the query in Find Reference Online, generate local BibTeX from confirmed fields, or paste BibTeX manually.",
+                    provenance: nil, warnings: [], isExportable: false
+                )
+            case CitationStatus.providerFailure.rawValue:
+                return CitationAssessment(
+                    status: .providerFailure,
+                    summary: "Network or provider failure",
+                    detail: reason.isEmpty ? "The last online lookup failed transiently." : reason,
+                    nextAction: "Retry Find Reference Online when connected, or enter BibTeX manually.",
+                    provenance: nil, warnings: [], isExportable: false
+                )
+            default: break
             }
         }
-        if m.workflow == .analysis { return "Not applicable · citation optional for analysis notes" }
-        if PublicIdentifier(m) != nil { return "Ready to fetch from a public provider" }
-        return "Incomplete citation · search by public title and authors or generate from confirmed fields"
+
+        if PublicIdentifier(m) != nil {
+            return CitationAssessment(
+                status: .identificationRequired,
+                summary: "Ready to fetch from a public provider",
+                detail: "A public identifier is available to look up metadata and BibTeX online.",
+                nextAction: "Choose Find Reference Online to retrieve verified metadata and BibTeX.",
+                provenance: nil, warnings: [], isExportable: false
+            )
+        }
+        return CitationAssessment(
+            status: .identificationRequired,
+            summary: "Identification required · search online or enter BibTeX",
+            detail: "No verified citation is saved yet.",
+            nextAction: "Choose Find Reference Online to search by title, authors, ISBN or identifier, or enter BibTeX manually.",
+            provenance: nil, warnings: [], isExportable: false
+        )
+    }
+
+    static func status(_ item: Material) -> String {
+        assess(item).summary
     }
 
     private static func texValue(_ value: String) throws -> String {
-        let greek: [Character: String] = ["α":"alpha","β":"beta","γ":"gamma","δ":"delta","ε":"epsilon","η":"eta","θ":"theta","κ":"kappa","λ":"lambda","μ":"mu","ν":"nu","ξ":"xi","π":"pi","ρ":"rho","σ":"sigma","τ":"tau","φ":"phi","χ":"chi","ψ":"psi","ω":"omega","Γ":"Gamma","Δ":"Delta","Θ":"Theta","Λ":"Lambda","Ξ":"Xi","Π":"Pi","Σ":"Sigma","Φ":"Phi","Ψ":"Psi","Ω":"Omega","→":"to","↔":"leftrightarrow","±":"pm","∓":"mp","×":"times","≤":"leq","≥":"geq"]
+        let greek: [Character: String] = [
+            "α":"alpha","β":"beta","γ":"gamma","δ":"delta","ε":"epsilon","η":"eta","θ":"theta","κ":"kappa",
+            "λ":"lambda","μ":"mu","ν":"nu","ξ":"xi","π":"pi","ρ":"rho","σ":"sigma","τ":"tau","φ":"phi",
+            "χ":"chi","ψ":"psi","ω":"omega","Γ":"Gamma","Δ":"Delta","Θ":"Theta","Λ":"Lambda","Ξ":"Xi",
+            "Π":"Pi","Σ":"Sigma","Φ":"Phi","Ψ":"Psi","Ω":"Omega",
+            "→":"to","↔":"leftrightarrow","±":"pm","∓":"mp","×":"times","≤":"leq","≥":"geq",
+            "≈":"approx","∼":"sim","≠":"neq","∞":"infty","·":"cdot","ℓ":"ell"
+        ]
+        let textSymbols: [Character: String] = [
+            "−":"-", "–":"--", "—":"---", "′":"'", "‘":"`", "’":"'", "“":"``", "”":"''"
+        ]
         let up = Dictionary(uniqueKeysWithValues: zip(ScientificText.supers, "0123456789+-=()"))
         let down = Dictionary(uniqueKeysWithValues: zip(ScientificText.subs, "0123456789+-=()aehijklmnoprstuvx"))
         var escaped = false, math = false, depth = 0, result = ""
@@ -151,6 +568,7 @@ enum BibTeX {
                 if let symbol = greek[c] { result += formula("\\" + symbol); continue }
                 if let mapped = up[c] { result += formula("^{" + String(mapped) + "}"); continue }
                 if let mapped = down[c] { result += formula("_{" + String(mapped) + "}"); continue }
+                if let textRep = textSymbols[c] { result += math && c == "−" ? "-" : textRep; continue }
                 if c == "{" { depth += 1 }
                 if c == "}" { depth -= 1 }
                 guard depth >= 0 else { throw LibraryError.message("Unbalanced braces in a bibliographic field.") }
@@ -166,8 +584,9 @@ enum BibTeX {
         return result
     }
 
+    /// Strict export (preserves compatibility with existing tests; library/collection exports include all Reference workflow records).
     static func export(_ records: [Material], explicitSelection: Bool) throws -> String {
-        let items = records.filter { explicitSelection || $0.metadata.category == .publications }
+        let items = records.filter { explicitSelection || ($0.metadata.workflow == .reference && !$0.deleted) }
         guard !items.isEmpty else { throw LibraryError.message("There are no eligible references to export.") }
         var keys = Set<String>()
         let sources: [String] = try items.map { item in
@@ -182,16 +601,78 @@ enum BibTeX {
         return sources.joined(separator: "\n\n") + "\n"
     }
 
+    /// Resilient library/collection/selection export: exports all ready citations, resolves key collisions cleanly,
+    /// and reports any skipped/incomplete records instead of aborting the whole export on one unreviewed paper.
+    static func exportBatch(_ records: [Material], explicitSelection: Bool, resolveCollisions: Bool = true) throws -> BibTeXExportResult {
+        let eligible = records.filter { explicitSelection || ($0.metadata.workflow == .reference && !$0.deleted) }
+        guard !eligible.isEmpty else { throw LibraryError.message("There are no eligible references to export.") }
+        var usedKeys = Set<String>()
+        var sources: [String] = []
+        var skipped: [(item: Material, reason: String)] = []
+        var renamed: [(original: String, resolved: String, title: String)] = []
+
+        for item in eligible {
+            // For library/collection exports, export saved BibTeX or complete confirmed references; skip unreviewed records cleanly.
+            if !explicitSelection && item.metadata[.bibtex].isEmpty {
+                let a = assess(item)
+                if a.status != .ready {
+                    skipped.append((item, a.summary))
+                    continue
+                }
+            }
+            do {
+                let result = try entry(for: item)
+                var finalKey = result.key
+                var finalSource = result.source
+                if !usedKeys.insert(finalKey.lowercased()).inserted {
+                    if resolveCollisions {
+                        let resolved = uniqueKey(base: finalKey, avoiding: usedKeys)
+                        finalSource = try preservingKey(resolved, in: finalSource)
+                        usedKeys.insert(resolved.lowercased())
+                        renamed.append((finalKey, resolved, item.displayTitle))
+                        finalKey = resolved
+                    } else {
+                        throw LibraryError.message("Duplicate citation key “\(finalKey)”.")
+                    }
+                }
+                sources.append(finalSource)
+            } catch {
+                if explicitSelection && eligible.count == 1 {
+                    throw LibraryError.message("\(item.displayTitle) — \(error.localizedDescription)")
+                }
+                skipped.append((item, error.localizedDescription))
+            }
+        }
+        guard !sources.isEmpty else {
+            let reason = skipped.first.map { "\($0.item.displayTitle) — \($0.reason)" } ?? "No exportable BibTeX entries found."
+            throw LibraryError.message("No ready citations to export. " + reason)
+        }
+        return BibTeXExportResult(bibtex: sources.joined(separator: "\n\n") + "\n", exportedCount: sources.count, skipped: skipped, renamedKeys: renamed)
+    }
+
     private struct Parser {
         let input: [Character]
+        let tolerateDuplicateFields: Bool
         var i = 0
+        var entryStart = 0
+        var entryType = ""
         var unescapedField: String?
+        var undefinedMonthMacro: String?
         var valueRanges: [String: Range<Int>] = [:]
+        var parsedFields: [String: String] = [:]
+        var duplicateFields: [String] = []
+        var duplicateFieldRanges: [Range<Int>] = []
         var close = 0
         var keyRange = 0..<0
-        init(_ string: String) { input = Array(string) }
+
+        init(_ string: String, tolerateDuplicateFields: Bool = false) {
+            self.input = Array(string)
+            self.tolerateDuplicateFields = tolerateDuplicateFields
+        }
+
         var current: Character? { i < input.count ? input[i] : nil }
         var invalid: LibraryError { .message("Invalid BibTeX near character \(i + 1). Check the entry type, key, field values and delimiters.") }
+
         mutating func space() {
             while let c = current {
                 if c.isWhitespace { i += 1 }
@@ -209,11 +690,41 @@ enum BibTeX {
             while let c = current, allowed(c) { i += 1 }
             return String(input[start..<i])
         }
-        mutating func parse() throws -> String {
+
+        mutating func skipIgnoredBlock() throws {
             space()
-            guard take("@") else { throw invalid }
-            let type = token { $0.isLetter }
-            guard !type.isEmpty, !["comment","string","preamble"].contains(type.lowercased()) else { throw invalid }
+            let end: Character
+            if take("{") { end = "}" } else if take("(") { end = ")" } else { throw invalid }
+            var depth = 0
+            while let c = current {
+                i += 1
+                if c == "\\" { if current != nil { i += 1 }; continue }
+                if c == "{" || (end == ")" && c == "(") { depth += 1 }
+                else if c == end {
+                    if depth == 0 { return }
+                    depth -= 1
+                } else if c == "}" && depth > 0 {
+                    depth -= 1
+                }
+            }
+            throw invalid
+        }
+
+        mutating func parse() throws -> String {
+            while true {
+                space()
+                entryStart = i
+                guard take("@") else { throw invalid }
+                let type = token { $0.isLetter }
+                guard !type.isEmpty else { throw invalid }
+                if ["comment", "string", "preamble"].contains(type.lowercased()) {
+                    guard tolerateDuplicateFields else { throw invalid }
+                    try skipIgnoredBlock()
+                    continue
+                }
+                entryType = type.lowercased()
+                break
+            }
             space()
             let end: Character
             if take("{") { end = "}" } else if take("(") { end = ")" } else { throw invalid }
@@ -226,24 +737,43 @@ enum BibTeX {
             var fields = Set<String>()
             space()
             while current != end {
+                let fieldStart = i
                 let name = token { $0.isLetter || $0.isNumber || "_-:".contains($0) }.lowercased()
-                guard name.first?.isLetter == true, fields.insert(name).inserted else { throw invalid }
+                guard name.first?.isLetter == true else { throw invalid }
+                let isDuplicate = !fields.insert(name).inserted
+                if isDuplicate && !tolerateDuplicateFields { throw invalid }
                 space()
                 guard take("=") else { throw invalid }
-                let start = i
-                repeat { space(); try value(); space() } while take("#")
-                valueRanges[name] = start..<i
-                if ["title", "booktitle", "author", "publisher", "journal"].contains(name), unescapedField == nil {
-                    var math = false, escape = false
-                    for c in input[start..<i] {
-                        if !escape && c == "$" { math.toggle() }
-                        if !math && !escape && "&%#".contains(c) { unescapedField = name; break }
-                        escape = c == "\\" && !escape
-                    }
-                    if math { unescapedField = name }
-                }
-                if !take(",") { break }
                 space()
+                let start = i
+                repeat {
+                    space()
+                    let partStart = i
+                    let isBare = try value()
+                    let partStr = String(input[partStart..<i])
+                    if name == "month" && isBare {
+                        let low = partStr.lowercased()
+                        let longMonths = ["january","february","march","april","may","june","july","august","september","october","november","december"]
+                        if longMonths.contains(low) && low.count > 3 { undefinedMonthMacro = partStr }
+                    }
+                    space()
+                } while take("#")
+                var valEnd = i
+                while valEnd > start && input[valEnd - 1].isWhitespace { valEnd -= 1 }
+                let hasComma = take(",")
+                space()
+                if isDuplicate {
+                    duplicateFields.append(name)
+                    duplicateFieldRanges.append(fieldStart..<i)
+                } else {
+                    valueRanges[name] = start..<valEnd
+                    let rawJoined = String(input[start..<valEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    parsedFields[name] = unwrapValue(rawJoined)
+                    if ["title", "booktitle", "author", "publisher", "journal"].contains(name), unescapedField == nil {
+                        checkLaTeXHazards(in: start..<valEnd, fieldName: name)
+                    }
+                }
+                if !hasComma { break }
             }
             close = i
             guard !fields.isEmpty, take(end) else { throw invalid }
@@ -251,13 +781,44 @@ enum BibTeX {
             guard current == nil else { throw invalid }
             return key
         }
-        mutating func value() throws {
+
+        private mutating func checkLaTeXHazards(in range: Range<Int>, fieldName: String) {
+            var math = false, escape = false, inString = false, braceDepth = 0
+            for c in input[range] {
+                if !escape {
+                    if !inString && braceDepth == 0 {
+                        if c == "{" { braceDepth = 1; continue }
+                        if c == "\"" { inString = true; continue }
+                        // Outside quotes/braces, # is valid BibTeX concatenation
+                        continue
+                    }
+                    if inString && braceDepth == 0 && c == "\"" { inString = false; continue }
+                    if c == "{" { braceDepth += 1; continue }
+                    if c == "}" { braceDepth = max(0, braceDepth - 1); continue }
+                    if c == "$" { math.toggle(); continue }
+                    if !math && "&%#_".contains(c) { unescapedField = fieldName; return }
+                }
+                escape = c == "\\" && !escape
+            }
+            if math { unescapedField = fieldName }
+        }
+
+        private func unwrapValue(_ raw: String) -> String {
+            var s = raw
+            if (s.hasPrefix("{") && s.hasSuffix("}")) || (s.hasPrefix("\"") && s.hasSuffix("\"")) {
+                s = String(s.dropFirst().dropLast())
+            }
+            return s.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        @discardableResult
+        mutating func value() throws -> Bool {
             let quoted: Bool
             if take("{") { quoted = false }
             else if take("\"") { quoted = true }
             else {
                 guard !token({ $0.isLetter || $0.isNumber || "_:-.".contains($0) }).isEmpty else { throw invalid }
-                return
+                return true
             }
             var depth = 0
             while let c = current {
@@ -265,10 +826,10 @@ enum BibTeX {
                 if c == "\\" { if current != nil { i += 1 }; continue }
                 if c == "{" { depth += 1 }
                 if c == "}" {
-                    if depth == 0 { if !quoted { return }; throw invalid }
+                    if depth == 0 { if !quoted { return false }; throw invalid }
                     depth -= 1
                 }
-                if quoted && depth == 0 && c == "\"" { return }
+                if quoted && depth == 0 && c == "\"" { return false }
             }
             throw invalid
         }

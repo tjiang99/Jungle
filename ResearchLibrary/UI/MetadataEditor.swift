@@ -162,7 +162,7 @@ struct MetadataEditor: View {
                     case "Citation":
                         citationFields
                     default:
-                        if metadata.category != .publications {
+                        if metadata.workflow == .analysis {
                             DisclosureGroup("Optional citation") { citationFields }
                         }
                         Picker("Reading status", selection: $reading) {
@@ -194,26 +194,46 @@ struct MetadataEditor: View {
     }
     @ViewBuilder private var citationFields: some View {
         field(.citationKey)
-        lines("BibTeX", value: binding(.bibtex), height: 150, monospaced: true)
+        lines("BibTeX", value: Binding(get: { metadata[.bibtex] }, set: { newValue in
+            metadata[.bibtex] = newValue
+            if let parsedKey = try? BibTeX.key(in: newValue) {
+                metadata[.citationKey] = parsedKey
+            }
+        }), height: 150, monospaced: true)
+        if !metadata[.bibtex].isEmpty {
+            if let key = try? BibTeX.key(in: metadata[.bibtex]) {
+                if let warn = BibTeX.fieldWarning(in: metadata[.bibtex]) {
+                    Label(warn, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                } else {
+                    Label("Valid BibTeX entry · key “\(key)”", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
+                }
+            } else {
+                Label("Invalid BibTeX syntax — check entry type, key, braces and commas.", systemImage: "xmark.octagon").font(.caption).foregroundStyle(.red)
+            }
+        }
         if var item = session.record {
-            Button("Generate from saved metadata") {
-                do {
-                    item.metadata[.citationKey] = metadata[.citationKey]
-                    item.metadata[.bibtex] = ""
-                    let generated = try BibTeX.entry(for: item)
-                    metadata[.bibtex] = generated.source
-                    generatedSource = generated.source
-                    metadata[.citationKey] = generated.key
-                    keepPending.subtract(["bibtex", "citationKey"])
-                } catch { model.editingError = error.localizedDescription }
-            }.disabled(!metadata[.bibtex].isEmpty)
-            Button("Copy entry") {
-                do {
-                    _ = try BibTeX.key(in: metadata[.bibtex])
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(metadata[.bibtex], forType: .string)
-                } catch { model.editingError = error.localizedDescription }
-            }.disabled(metadata[.bibtex].isEmpty)
+            HStack(spacing: 10) {
+                if metadata[.bibtex].isEmpty {
+                    Button("Generate from saved metadata") {
+                        do {
+                            item.metadata[.citationKey] = metadata[.citationKey]
+                            item.metadata[.bibtex] = ""
+                            let generated = try BibTeX.entry(for: item)
+                            metadata[.bibtex] = generated.source
+                            generatedSource = generated.source
+                            metadata[.citationKey] = generated.key
+                            keepPending.subtract(["bibtex", "citationKey"])
+                        } catch { model.editingError = error.localizedDescription }
+                    }
+                }
+                Button("Copy entry") {
+                    do {
+                        _ = try BibTeX.key(in: metadata[.bibtex])
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(metadata[.bibtex], forType: .string)
+                    } catch { model.editingError = error.localizedDescription }
+                }.disabled(metadata[.bibtex].isEmpty)
+            }
         }
     }
     private var sections: [String] {

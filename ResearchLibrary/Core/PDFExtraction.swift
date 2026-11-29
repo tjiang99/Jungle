@@ -33,15 +33,43 @@ enum PDFExtraction {
             result.authors = names(author)
             result.origins["authors"] = .candidate
         }
-        // Match a whole identifier line. Inline citations and multi-identifier front matter stay unresolved.
-        let identifiers: [(Field, String)] = [
+        // Match identifiers in front matter first, then PDF attributes, then full page 1–2 before References.
+        let lineIdentifiers: [(Field, String)] = [
             (.doi, #"^(?:(?:publication\s+)?doi(?:\s*:\s*|\s+)(?:https?://(?:dx\.)?doi\.org/)?|https?://(?:dx\.)?doi\.org/)(10\.\d{4,9}/[^\s]+)$"#),
             (.arxiv, #"^arxiv\s*:\s*(\d{4}\.\d{4,5}(?:v\d+)?|[a-z][a-z.\-]+/\d{7}(?:v\d+)?)(?:\s+\[[^\]]+\])?(?:\s+\d{1,2}\s+[a-z]{3,9}\s+\d{4})?$"#)
         ]
-        for (field, pattern) in identifiers {
+        for (field, pattern) in lineIdentifiers {
             if let candidate = uniqueCapture(pattern, in: lines) {
+                result[field] = field == .doi ? Metadata.stripTrailingIdentifierPunctuation(candidate) : candidate
+                result.origins[field.rawValue] = .candidate
+            }
+        }
+        let inlinePatterns: [(Field, String)] = [
+            (.doi, #"(?:(?:publication\s+)?doi\s*:\s*(?:https?://(?:dx\.)?doi\.org/)?|https?://(?:dx\.)?doi\.org/)(10\.\d{4,9}/[^\s<>"]+)"#),
+            (.arxiv, #"arxiv\s*:\s*(\d{4}\.\d{4,5}(?:v\d+)?|[a-z][a-z.\-]+/\d{7}(?:v\d+)?)"#)
+        ]
+        let preRefLines = linesBeforeReferences(Array(pages.prefix(2)))
+        let attrLines = [
+            attributes[PDFDocumentAttribute.subjectAttribute] as? String,
+            (attributes[PDFDocumentAttribute.keywordsAttribute] as? [String])?.joined(separator: " ") ?? (attributes[PDFDocumentAttribute.keywordsAttribute] as? String)
+        ].compactMap(clean)
+        for (field, pattern) in inlinePatterns where result[field].isEmpty {
+            let frontHits = uniqueInlineCapture(pattern, in: lines, isDOI: field == .doi)
+            if frontHits.count == 1, let candidate = frontHits.first {
                 result[field] = candidate
                 result.origins[field.rawValue] = .candidate
+            } else if frontHits.isEmpty {
+                let attrHits = uniqueInlineCapture(pattern, in: attrLines, isDOI: field == .doi)
+                if attrHits.count == 1, let candidate = attrHits.first {
+                    result[field] = candidate
+                    result.origins[field.rawValue] = .embedded
+                } else if attrHits.isEmpty {
+                    let bodyHits = uniqueInlineCapture(pattern, in: preRefLines, isDOI: field == .doi)
+                    if bodyHits.count == 1, let candidate = bodyHits.first {
+                        result[field] = candidate
+                        result.origins[field.rawValue] = .candidate
+                    }
+                }
             }
         }
         let evidence = try TitleEvidence.inspect(document, embedded: attributes[PDFDocumentAttribute.titleAttribute] as? String,
@@ -53,6 +81,14 @@ enum PDFExtraction {
         }
         FrontPageMetadata.apply(to: &result, lines: lines, pages: pages)
         DocumentClassification.apply(to: &result, openings: evidence.openings, pages: pages)
+        if result[.isbn].isEmpty {
+            let scanPages = (0..<min(10, document.pageCount)).compactMap { document.page(at: $0)?.string }
+            let foundISBNs = extractISBNs(in: scanPages)
+            if !foundISBNs.isEmpty {
+                result[.isbn] = foundISBNs.joined(separator: ", ")
+                result.origins["isbn"] = .header
+            }
+        }
         if let title = evidence.winner, result.authors.isEmpty {
             result.authors = evidence.byline(after: title, book: result.kind == .book)
             if !result.authors.isEmpty { result.origins["authors"] = title.origin == .ocr ? .ocr : .layout }
@@ -88,6 +124,50 @@ enum PDFExtraction {
             return String(line[range])
         })
         return values.count == 1 ? values.first : nil
+    }
+
+    private static func linesBeforeReferences(_ pages: [String]) -> [String] {
+        let bibStop = #"^(?:(?:\d+(?:\.\d+)*[.)]?|[ivx]+\.)\s+)?(?:references|bibliography|works cited|literature cited)\b"#
+        let refEntry = #"^\[\d+\]\s|^\d+\.\s+\p{Lu}\."#
+        var result: [String] = []
+        for page in pages {
+            for raw in page.components(separatedBy: .newlines) {
+                guard let line = clean(raw) else { continue }
+                if line.range(of: bibStop, options: [.regularExpression, .caseInsensitive]) != nil { return result }
+                if line.range(of: refEntry, options: [.regularExpression]) != nil { continue }
+                result.append(line)
+            }
+        }
+        return result
+    }
+
+    private static func uniqueInlineCapture(_ pattern: String, in lines: [String], isDOI: Bool) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return [] }
+        var seen: [String: String] = [:]
+        for line in lines {
+            for match in regex.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+                guard let range = Range(match.range(at: 1), in: line) else { continue }
+                let raw = isDOI ? Metadata.stripTrailingIdentifierPunctuation(String(line[range])) : String(line[range])
+                guard !raw.isEmpty else { continue }
+                let norm = isDOI ? raw.lowercased() : raw.replacingOccurrences(of: #"(?i)v\d+$"#, with: "", options: .regularExpression).lowercased()
+                if seen[norm] == nil || raw.count > (seen[norm]?.count ?? 0) { seen[norm] = raw }
+            }
+        }
+        return Array(seen.values)
+    }
+
+    private static func extractISBNs(in pages: [String]) -> [String] {
+        var found: [String] = []
+        var seen = Set<String>()
+        for page in pages {
+            for line in page.components(separatedBy: .newlines) {
+                guard line.range(of: #"(?i)\bISBN\b"#, options: .regularExpression) != nil else { continue }
+                for isbn in Metadata.validISBNs(in: line) where seen.insert(isbn).inserted {
+                    found.append(isbn)
+                }
+            }
+        }
+        return Array(found.prefix(6))
     }
 
     static func hash(_ url: URL) throws -> String {

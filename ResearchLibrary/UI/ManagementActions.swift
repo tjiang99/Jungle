@@ -53,8 +53,10 @@ struct ManagementActions: View {
                         Button("Switch to Indexed Original…") { model.relinkPDF(item) }
                     }
                     if !item.metadata[.notePath].isEmpty { Button("Open Associated Note") { model.openNote(item) } }
-                    Button("Find Reference Online…") { model.bibOnly = false; model.lookupItem = item }
-                    Button("Generate BibTeX…") { model.repair = RepairRequest(items: [item], mode: .generate) }.disabled(!item.metadata[.bibtex].isEmpty)
+                    Button("Find Reference Online…") { model.lookupItem = item }
+                    if item.metadata[.bibtex].isEmpty {
+                        Button("Generate BibTeX…") { model.repair = RepairRequest(items: [item], mode: .generate) }
+                    }
                     Button("Edit BibTeX…") { model.edit(item, section: "Citation") }
                     Button("Copy BibTeX") { model.copyBib(item) }
                     if let url = URL(string: item.metadata[.website]), ["http","https"].contains(url.scheme?.lowercased()), url.host != nil {
@@ -62,6 +64,11 @@ struct ManagementActions: View {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(url.absoluteString, forType: .string)
                         }
+                    }
+                    Divider()
+                } else if items.count > 1 {
+                    Button("Find References Online (\(items.count))…") {
+                        model.batchCitation = BatchCitationRequest(items: items)
                     }
                     Divider()
                 }

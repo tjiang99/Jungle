@@ -139,8 +139,12 @@ struct RepairActions: View {
     let items: [Material]
     var body: some View {
         Menu("Repair Selected Records") {
-            ForEach([RepairMode.title, .metadata, .classification, .fetch], id: \.self) { mode in
+            ForEach([RepairMode.title, .metadata, .classification], id: \.self) { mode in
                 Button(mode.rawValue + "…") { model.repair = RepairRequest(items: items, mode: mode) }
+            }
+            Divider()
+            Button("Fetch Missing Citations Online…") {
+                model.batchCitation = BatchCitationRequest(items: items)
             }
         }.disabled(items.isEmpty).accessibilityIdentifier("repairActions")
     }

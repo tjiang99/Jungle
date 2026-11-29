@@ -18,8 +18,8 @@ extension Workspace {
         Task {
             defer { busy = false }
             do {
-                let text = try await Task.detached(priority: .userInitiated) {
-                    try BibTeX.export(items, explicitSelection: target == .selection)
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try BibTeX.exportBatch(items, explicitSelection: target == .selection, resolveCollisions: true)
                 }.value
                 let panel = NSSavePanel()
                 panel.allowedContentTypes = [UTType(filenameExtension: "bib") ?? .plainText]
@@ -27,8 +27,18 @@ extension Workspace {
                 panel.nameFieldStringValue = "References.bib"
                 guard await panel.begin() == .OK, let url = panel.url else { return }
                 try await Task.detached(priority: .userInitiated) {
-                    try text.write(to: url, atomically: true, encoding: .utf8)
+                    try result.bibtex.write(to: url, atomically: true, encoding: .utf8)
                 }.value
+                if !result.skipped.isEmpty || !result.renamedKeys.isEmpty {
+                    var notes: [String] = ["Exported \(result.exportedCount) BibTeX \(result.exportedCount == 1 ? "entry" : "entries")."]
+                    if !result.renamedKeys.isEmpty {
+                        notes.append("Disambiguated \(result.renamedKeys.count) duplicate citation key(s): " + result.renamedKeys.map { "\($0.original) → \($0.resolved)" }.joined(separator: ", ") + ".")
+                    }
+                    if !result.skipped.isEmpty {
+                        notes.append("Skipped \(result.skipped.count) reference(s) without ready citations.")
+                    }
+                    message = notes.joined(separator: " ")
+                }
             } catch { message = error.localizedDescription }
         }
     }

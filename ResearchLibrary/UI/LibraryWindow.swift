@@ -90,6 +90,7 @@ struct LibraryWindow: View {
         } message: { items in Text("Future searches may send the query you see to public bibliography providers for these " + String(items.count) + " records. PDFs and summaries stay on this Mac.") }
         .sheet(isPresented: $model.showHealth) { LibraryHealth(model:model) }
         .sheet(item: $model.repair) { RepairSheet(model: model, request: $0) }
+        .sheet(item: $model.batchCitation) { BatchCitationSheet(model: model, request: $0) }
         .sheet(item: $model.lookupItem) { item in
             CatalogLookupSheet(model: model, item: item)
         }
@@ -233,6 +234,12 @@ struct LibraryWindow: View {
                             if !item.metadata[.year].isEmpty { Text("·"); Text(item.metadata[.year]) }
                             Spacer()
                             if item.usesFilename { Text("Unverified filename") }
+                            if item.metadata.workflow == .reference {
+                                let cite = BibTeX.assess(item)
+                                Image(systemName: cite.status.symbol)
+                                    .foregroundStyle(cite.status == .ready ? .green : (cite.status == .invalidBibTeX || cite.status == .providerFailure ? .red : .secondary))
+                                    .help("Citation: " + cite.summary)
+                            }
                             if !item.reviewReasons.isEmpty {
                                 Image(systemName: "checklist").help(item.reviewReasons.joined(separator: " · "))
                             }
@@ -253,6 +260,14 @@ struct LibraryWindow: View {
                 Text("\(model.visible.count) \(model.visible.count == 1 ? "material" : "materials")")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
+                if model.selectionIDs.count > 1 && model.scope != .deleted {
+                    let chosen = model.visible.filter { model.selectionIDs.contains($0.id) }
+                    Button("Find References Online (\(chosen.count))…") {
+                        model.batchCitation = BatchCitationRequest(items: chosen)
+                    }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("batchFindReferences")
+                }
                 Menu("Import") {
                     Button("Register Research Directory…") { model.registerDirectory() }
                     Button("Rescan Research Directories") { model.scanDirectories() }.disabled(model.roots.isEmpty)
