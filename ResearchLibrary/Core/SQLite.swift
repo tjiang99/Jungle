@@ -80,13 +80,14 @@ final class SQLite {
         return result
     }
 
-    func transaction<T>(_ operation: () throws -> T) throws -> T {
+    func transaction<T>(onRollback: () -> Void = {}, _ operation: () throws -> T) throws -> T {
         try execute("BEGIN IMMEDIATE")
         do {
             let result = try operation()
             try execute("COMMIT")
             return result
         } catch {
+            onRollback()
             try? execute("ROLLBACK")
             throw error
         }
@@ -96,7 +97,10 @@ final class SQLite {
         try transaction {
             let version = try rows("PRAGMA user_version") { $0.text(0) }.first
             let identity = try rows("PRAGMA application_id") { $0.text(0) }.first
-            if identity == "1380731202" && version == "1" { return }
+            if identity == "1380731202" {
+                if version == "2" { return }
+                if version == "1" { try upgradeToV2(); return }
+            }
             guard create, identity == "0", version == "0",
                   try rows("SELECT name FROM sqlite_master", map: { _ in true }).isEmpty else {
                 throw LibraryError.message("This database is unrecognized or requires a different version of ResearchLibrary.")
@@ -112,7 +116,20 @@ final class SQLite {
                 )
                 """)
             try execute("PRAGMA application_id = 1380731202")
-            try execute("PRAGMA user_version = 1")
+            try upgradeToV2()
         }
+    }
+    private func upgradeToV2() throws {
+        try execute("ALTER TABLE materials ADD COLUMN doi_key TEXT")
+        try execute("ALTER TABLE materials ADD COLUMN arxiv_key TEXT")
+        let existing = try rows("SELECT id, metadata_json FROM materials") { ($0.text(0), $0.text(1)) }
+        for (id, raw) in existing {
+            let metadata = try JSONDecoder().decode(Metadata.self, from: Data((raw ?? "").utf8))
+            try execute("UPDATE materials SET doi_key=?, arxiv_key=? WHERE id=?",
+                        [metadata.identifier(.doi), metadata.identifier(.arxiv), id])
+        }
+        try execute("CREATE INDEX materials_doi ON materials(doi_key)")
+        try execute("CREATE INDEX materials_arxiv ON materials(arxiv_key)")
+        try execute("PRAGMA user_version = 2")
     }
 }

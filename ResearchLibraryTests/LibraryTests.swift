@@ -6,9 +6,9 @@ import XCTest
 @testable import ResearchLibrary
 
 final class LibraryTests: XCTestCase {
-    private var directory: URL!
-    private var root: URL!
-    private var source: URL!
+    var directory: URL!
+    var root: URL!
+    var source: URL!
 
     override func setUpWithError() throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("RLTests-\(UUID())", isDirectory: true)
@@ -19,7 +19,7 @@ final class LibraryTests: XCTestCase {
 
     override func tearDownWithError() throws { try FileManager.default.removeItem(at: directory) }
 
-    private func fixture(_ pages: [[String]], attributes: [String: Any] = [:]) throws {
+    func fixture(_ pages: [[String]], attributes: [String: Any] = [:]) throws {
         var bounds = CGRect(x: 0, y: 0, width: 500, height: 750)
         let ctx = try XCTUnwrap(CGContext(source as CFURL, mediaBox: &bounds, attributes as CFDictionary))
         for lines in pages {

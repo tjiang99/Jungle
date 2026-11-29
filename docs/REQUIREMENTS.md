@@ -1,18 +1,26 @@
-# Requirements
+# ResearchLibrary requirements
 
-ResearchLibrary is a standalone local macOS catalog for academic papers, LHCb technical materials and references. The user owns three independent locations for source code, managed library data and Obsidian notes.
+ResearchLibrary is an offline native macOS catalog. A researcher chooses three independent locations for application source, imported copies and Obsidian notes.
 
-## Milestone 0.1
+## Catalog and review
 
-- Choose or reopen a local library. Copy individual PDFs to managed storage. Retain the original bytes and location. Persist portable, relative managed paths.
-- Read embedded attributes and opening-page text locally. Present proposed values, their source and text evidence for human review. Leave unknown fields empty. Exclude bibliography identifiers. Support scanned documents through manual entry and report unreadable files.
-- Detect exact content duplicates by SHA-256, including at commit time. Allow incomplete records and references without an attachment.
-- Preserve stable identity, author order, collaboration, material type, publication details, identifiers, original URL, citation key and verbatim BibTeX. Reserve storage for summaries and vault-relative note links. Track reading status, collections, tags, dates, field provenance and review status.
-- Provide native sidebar navigation, a searchable and sortable material list, PDF preview and metadata editing. Persist edits across relaunch.
-- Build and launch on macOS. Exercise the real import interface with a synthetic PDF and test storage, extraction, duplicate handling, search and reading-state changes.
+- Support publications, analysis notes and other materials. Retain optional subtypes such as theses, presentations, technical reports and books. Preserve ordered authors, original BibTeX, identifiers and user edits.
+- Show note ID, revision, document date, summary, source website, vault note and PDF for analysis notes. Publication fields are optional.
+- Distinguish user-written summaries from extracted abstracts and labelled opening sections. Display extraction provenance and allow human confirmation at field level. Store unknown bibliographic fields as absent.
+- Retain the v0.1 single-PDF review, editable references without attachments, three-column reader, search, sorting, collections, tags, reading state and relaunch persistence.
 
-## Later releases
+## Managed import
 
-Batch and folder import, DOI/arXiv duplicate suggestions, optional INSPIRE-HEP and Crossref retrieval, BibTeX validation and export, and opt-in Obsidian integration build on the local catalog. Preserve LaTeX syntax, citation keys, collaboration names and author order. The database owns bibliographic metadata and the vault owns note content. Future note creation must never overwrite existing notes automatically.
+- Accept multiple files, folder recursion and Finder drops. Preview batch discoveries before copying, show progress and per-file outcomes, and allow cancellation and later human review.
+- Copy sources read-only, deduplicate byte-identical snapshots atomically, and suggest DOI/arXiv matches. Different revisions retain separate records. Skip symbolic links, hidden files, packages and the destination library during discovery.
+- Recover interrupted publications while protecting other live review sessions. Retain relative managed paths and transactional schema migrations.
+- Produce local aggregate diagnostics with discovered, successful, failed, exact and potential matches, category/type counts, field coverage, unreviewed records, missing links, BibTeX availability and elapsed processing time.
 
-Any future summary provider requires a user request and document-specific authorization for external processing. Online metadata requests may contain public identifiers or explicitly approved search terms only. All core features must function offline.
+## Bibliography and notes
+
+- Copy, edit or generate single BibTeX entries from confirmed data. Preserve supplied keys and source entries. Validate structure and reject collisions before writing selected, collection or library exports. Collection/library exports include publications by default.
+- Link or explicitly create individual Markdown files in a chosen vault. Keep relative paths and a vault identifier. Use configurable templates, exclusive note creation and the official Obsidian open URI.
+
+## Privacy and validation
+
+The designated production folder is ~/Documents/LHCb/ResearchLibrary. The user runs any import of ~/Documents/LHCb/CharmlessBdecay locally. Development uses synthetic fixtures and temporary libraries and vaults. ResearchLibrary performs no online lookup or AI processing. Future external processing requires explicit authorization. Verify the release icon, local package, schema compatibility, desktop workflows and batch responsiveness on the available Mac.

@@ -27,8 +27,9 @@ enum PDFExtraction {
             result.authors = names(author)
             result.origins["authors"] = .embedded
         }
-        let pages = (0..<min(3, document.pageCount)).map {
-            String((document.page(at: $0)?.string ?? "").prefix(24_000))
+        let pages = try (0..<min(3, document.pageCount)).map { index in
+            try Task.checkCancellation()
+            return String((document.page(at: index)?.string ?? "").prefix(24_000))
         }
         let lines = frontMatter(pages.first ?? "")
         if result[.title].isEmpty, let first = lines.first, (8...240).contains(first.count),
@@ -52,6 +53,7 @@ enum PDFExtraction {
                 result.origins[field.rawValue] = .candidate
             }
         }
+        FrontPageMetadata.apply(to: &result, page: document.page(at: 0), lines: lines, pages: pages)
         return Extraction(metadata: result, openingText: pages.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines), pageCount: document.pageCount)
     }
 
@@ -66,13 +68,13 @@ enum PDFExtraction {
     }
 
     private static func frontMatter(_ text: String) -> [String] {
-        let stop = #"^(?:(?:\d+(?:\.\d+)*[.)]?|[ivx]+\.)\s+)?(?:abstract|introduction|references|bibliography|works cited|literature cited)\b|^\[\d+\]|^\d+\.\s+\p{Lu}\."#
+        let stop = #"^(?:(?:\d+(?:\.\d+)*[.)]?|[ivx]+\.)\s+)?(?:abstract|summary|overview|introduction|references|bibliography|works cited|literature cited)\b|^\[\d+\]|^\d+\.\s+\p{Lu}\."#
         return Array(text.components(separatedBy: .newlines).compactMap(clean).prefix(32).prefix {
             $0.range(of: stop, options: [.regularExpression, .caseInsensitive]) == nil
         })
     }
 
-    private static func uniqueCapture(_ pattern: String, in lines: [String]) -> String? {
+    static func uniqueCapture(_ pattern: String, in lines: [String]) -> String? {
         guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return nil }
         let values = Set(lines.compactMap { line -> String? in
             guard let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),

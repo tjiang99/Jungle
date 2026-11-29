@@ -1,0 +1,63 @@
+import AppKit
+import CoreText
+import XCTest
+
+final class AnalysisFlowTests: XCTestCase {
+    @MainActor func testAnalysisNoteReviewAndExplicitVaultCreation() throws {
+        continueAfterFailure = false
+        let fm = FileManager.default
+        let parent = fm.temporaryDirectory.appendingPathComponent("RLNoteUI-\(UUID())")
+        let library = parent.appendingPathComponent("Library", isDirectory: true)
+        let vault = parent.appendingPathComponent("Vault", isDirectory: true)
+        for url in [library, vault] { try fm.createDirectory(at: url, withIntermediateDirectories: true) }
+        let existing = vault.appendingPathComponent("Original.md")
+        try Data("Keep this note.".utf8).write(to: existing)
+        var bounds = CGRect(x: 0, y: 0, width: 480, height: 640)
+        let source = parent.appendingPathComponent("Note.pdf")
+        let pdf = try XCTUnwrap(CGContext(source as CFURL, mediaBox: &bounds, nil))
+        pdf.beginPDFPage(nil)
+        for (i, line) in ["LHCb-ANA-2026-012 v3", "Title: Synthetic detector note", "Summary", "A fictional overview."].enumerated() {
+            let text = NSAttributedString(string: line, attributes: [.font: NSFont.systemFont(ofSize: 15)])
+            pdf.textPosition = CGPoint(x: 24, y: 560 - i * 28)
+            CTLineDraw(CTLineCreateWithAttributedString(text), pdf)
+        }
+        pdf.endPDFPage()
+        pdf.closePDF()
+        let app = XCUIApplication()
+        let suite = "org.researchlibrary.tests." + UUID().uuidString
+        app.launchEnvironment["RESEARCHLIBRARY_TEST_PREFERENCES"] = suite
+        app.launchEnvironment["RESEARCHLIBRARY_TEST_DIRECTORY"] = library.path
+        app.launch()
+        defer { app.terminate(); UserDefaults.standard.removePersistentDomain(forName: suite); try? fm.removeItem(at: parent) }
+        app.buttons["Choose Library Folder…"].click()
+        app.buttons["Choose Library"].click()
+        let importer = app.buttons["importPDF"]
+        XCTAssertTrue(importer.waitForExistence(timeout: 8))
+        importer.click()
+        func choose(_ names: [String], _ prompt: String) {
+            let element = app.descendants(matching: .any).matching(NSPredicate(format: "value IN %@ OR label IN %@", names, names)).firstMatch
+            XCTAssertTrue(element.waitForExistence(timeout: 8))
+            element.click()
+            app.buttons[prompt].click()
+        }
+        choose(["Note.pdf", "Note"], "Review PDF")
+        let identifier = app.textFields["field-noteID"]
+        XCTAssertTrue(identifier.waitForExistence(timeout: 8))
+        XCTAssertEqual(identifier.value as? String, "LHCb-ANA-2026-012")
+        XCTAssertEqual(app.textFields["field-revisionLabel"].value as? String, "v3")
+        XCTAssertFalse(app.textFields["field-doi"].exists)
+        app.buttons["saveMetadata"].click()
+        XCTAssertTrue(app.staticTexts["pageCounter"].waitForExistence(timeout: 8))
+        app.menuButtons["noteActions"].click()
+        app.menuItems["Create Note from Template…"].click()
+        choose(["Vault"], "Select Vault")
+        let create = app.buttons["Create Note"]
+        XCTAssertTrue(create.waitForExistence(timeout: 8))
+        create.click()
+        XCTAssertTrue(app.links["Synthetic detector note.md"].waitForExistence(timeout: 8))
+        let note = try String(contentsOf: vault.appendingPathComponent("Synthetic detector note.md"), encoding: .utf8)
+        XCTAssertTrue(note.contains("Synthetic detector note"))
+        XCTAssertTrue(note.contains("Managed PDF"))
+        XCTAssertEqual(try Data(contentsOf: existing), Data("Keep this note.".utf8))
+    }
+}

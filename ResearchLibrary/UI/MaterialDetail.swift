@@ -18,7 +18,7 @@ struct MaterialDetail: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
-                    Label(item.metadata[.type].isEmpty ? "Reference" : item.metadata[.type],
+                    Label(item.metadata[.type].isEmpty ? item.metadata.category.rawValue : item.metadata[.type],
                           systemImage: "doc.text").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     Spacer()
                     Menu {
@@ -39,11 +39,25 @@ struct MaterialDetail: View {
                 Text(item.displayTitle).font(.title2.weight(.semibold)).lineLimit(3).textSelection(.enabled)
                 let byline = (item.metadata.authors + [item.metadata[.year]]).filter { !$0.isEmpty }.joined(separator: " · ")
                 if !byline.isEmpty { Text(byline).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
+                if !item.metadata[.summary].isEmpty {
+                    Text(item.metadata[.summary]).lineLimit(3).textSelection(.enabled)
+                }
+                if let site = URL(string: item.metadata[.website]), ["https","http"].contains(site.scheme?.lowercased() ?? ""), site.host != nil {
+                    Link("Original website", destination: site)
+                }
+                if !item.metadata[.notePath].isEmpty {
+                    Button { model.openNote(item) } label: { Label(item.metadata[.notePath], systemImage: "doc.text") }.buttonStyle(.link)
+                }
                 HStack {
                     Picker("View", selection: $tab) {
-                        ForEach(["PDF", "Metadata", "Citation"], id: \.self) { Text($0) }
+                        ForEach(item.metadata.category == .publications ? ["PDF", "Metadata", "Citation"] : ["PDF", "Metadata"], id: \.self) { Text($0) }
                     }.pickerStyle(.segmented).labelsHidden().fixedSize()
                     Spacer()
+                    Menu {
+                        if !item.metadata[.notePath].isEmpty { Button("Open Linked Note") { model.openNote(item) } }
+                        Button("Link Existing Note…") { model.linkNote(item, create: false) }
+                        Button("Create Note from Template…") { model.linkNote(item, create: true) }
+                    } label: { Label("Note", systemImage: "link") }.fixedSize().accessibilityIdentifier("noteActions")
                     Button { model.edit(item) } label: { Label("Edit", systemImage: "pencil") }
                         .help("Edit metadata").accessibilityIdentifier("editMetadata")
                 }.padding(.top, 5)
@@ -56,7 +70,11 @@ struct MaterialDetail: View {
             case "Citation":
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        information(.citationKey)
+                        HStack {
+                            information(.citationKey)
+                            Spacer()
+                            Button("Copy BibTeX") { model.copyBib(item) }
+                        }
                         Text("BibTeX").font(.headline)
                         if item.metadata[.bibtex].isEmpty { Text("No BibTeX entry").foregroundStyle(.secondary) }
                         else { Text(item.metadata[.bibtex]).font(.system(.body, design: .monospaced)) }
@@ -66,7 +84,7 @@ struct MaterialDetail: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 13) {
                         if !item.metadata.authors.isEmpty { value("Authors", item.metadata.authors.joined(separator: "\n")) }
-                        ForEach([Field.collaboration, .year, .journal, .volume, .issue, .pages, .doi, .arxiv, .inspire, .website, .abstract]) {
+                        ForEach(item.metadata.category == .analysis ? [Field.noteID, .revisionLabel, .documentDate, .summary, .abstract] : [Field.collaboration, .year, .journal, .volume, .issue, .pages, .doi, .arxiv, .inspire, .website, .summary, .abstract]) {
                             if !item.metadata[$0].isEmpty { information($0) }
                         }
                         if !item.metadata.collections.isEmpty { value("Collections", item.metadata.collections.joined(separator: ", ")) }
@@ -80,10 +98,13 @@ struct MaterialDetail: View {
                 }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onChange(of: item.metadata.category) { _, category in
+            if category != .publications && tab == "Citation" { tab = "Metadata" }
+        }
     }
 
     private func information(_ field: Field) -> some View {
-        value(field.label, item.metadata[field].isEmpty ? "—" : item.metadata[field])
+        value(field == .abstract ? "Abstract / overview · " + (item.metadata.origins[field.rawValue]?.rawValue ?? "Source unrecorded") : field.label, item.metadata[field].isEmpty ? "—" : item.metadata[field])
     }
     private func value(_ label: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {

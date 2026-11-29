@@ -2,10 +2,14 @@ import Foundation
 
 enum Field: String, CaseIterable, Identifiable {
     case title, collaboration, year, type, journal, volume, issue, pages, doi, arxiv, inspire, website
+    case category, noteID, revisionLabel, documentDate
     case citationKey, bibtex, abstract, summary, notePath, vault
     var id: Self { self }
     var label: String {
         switch self {
+        case .noteID: return "Analysis note ID"
+        case .revisionLabel: return "Revision"
+        case .documentDate: return "Document date"
         case .type: return "Material type"
         case .pages: return "Pages / article"
         case .doi: return "DOI"
@@ -34,12 +38,18 @@ enum ReadingState: String, CaseIterable, Identifiable, Codable {
 }
 
 enum Origin: String, Codable {
+    case header = "Document header"
+    case layout = "First-page typography"
+    case abstractSection = "PDF abstract"
+    case summarySection = "PDF summary section"
+    case overviewSection = "PDF opening overview"
     case embedded = "PDF attribute"
     case candidate = "First-page suggestion"
     case manual = "User entered"
 }
 
 struct Metadata: Codable, Equatable {
+    var pendingFields: Set<String>?
     var fields: [String: String] = [:]
     var authors: [String] = []
     var collections: [String] = []
@@ -62,7 +72,6 @@ struct Metadata: Codable, Equatable {
         }
     }
 
-    static let materialTypes = ["Journal article", "Preprint", "Thesis", "Book", "Conference presentation", "Internal note", "Technical material", "Other"]
 }
 
 struct Material: Identifiable, Equatable {
@@ -86,7 +95,7 @@ struct Material: Identifiable, Equatable {
         let terms = query.split(whereSeparator: \.isWhitespace)
         guard !terms.isEmpty else { return true }
         let metadataValues = [displayTitle, originalName ?? ""] + metadata.authors + metadata.tags + metadata.collections
-        let text = (metadataValues + [Field.collaboration, .doi, .arxiv, .inspire, .journal, .citationKey, .year, .type].map { metadata[$0] }).joined(separator: " ")
+        let text = (metadataValues + [Field.collaboration, .doi, .arxiv, .inspire, .journal, .citationKey, .year, .type, .noteID, .revisionLabel].map { metadata[$0] }).joined(separator: " ")
         return terms.allSatisfy { text.localizedStandardContains(String($0)) }
     }
 }

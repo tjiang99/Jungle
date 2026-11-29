@@ -16,13 +16,24 @@ struct ResearchLibraryApp: App {
                     .keyboardShortcut("n").disabled(unavailable)
                 Button("Import PDF…") { workspace.importPDF() }
                     .keyboardShortcut("i").disabled(unavailable)
+                Button("Import Folder…") { workspace.importFolder() }.disabled(unavailable)
                 Divider()
+                Button("Last Import Results…") { workspace.batch = workspace.lastBatch }
+                    .disabled(unavailable || workspace.lastBatch == nil)
+                Button("New Temporary Library") { workspace.temporaryLibrary() }
+                    .disabled(workspace.busy || workspace.editor != nil || workspace.batch != nil)
                 Button("Choose Library Folder…") { workspace.chooseLibrary() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
-                    .disabled(workspace.busy || workspace.editor != nil)
+                    .disabled(workspace.busy || workspace.editor != nil || workspace.batch != nil)
+            }
+            CommandMenu("References") {
+                ExportActions(model: workspace).disabled(unavailable)
+                Divider()
+                Button("Select Obsidian Vault…") { workspace.chooseVault() }.disabled(unavailable)
+                Button("Edit Note Template…") { workspace.showTemplate = true }.disabled(unavailable)
             }
             SidebarCommands()
         }
     }
-    private var unavailable: Bool { workspace.store == nil || workspace.busy || workspace.editor != nil }
+    private var unavailable: Bool { workspace.store == nil || workspace.busy || workspace.editor != nil || workspace.batch != nil }
 }

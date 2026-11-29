@@ -1,19 +1,20 @@
 import Foundation
 
 final class ImportDraft {
-    let staged: URL
+    let snapshot: StagedPDF
+    var staged: URL { snapshot.url }
     let originalName: String
     let hash: String
     let extraction: Extraction
 
-    init(staged: URL, originalName: String, hash: String, extraction: Extraction) {
-        self.staged = staged
+    init(snapshot: StagedPDF, originalName: String, hash: String, extraction: Extraction) {
+        self.snapshot = snapshot
         self.originalName = originalName
         self.hash = hash
         self.extraction = extraction
     }
 
-    deinit { try? FileManager.default.removeItem(at: staged) }
+
 }
 
 actor LibraryStore {
@@ -41,6 +42,7 @@ actor LibraryStore {
         for name in ["PDFs", "Exports", "Backups"] {
             try files.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
         }
+        try StagedPDF.recover(in: root.appendingPathComponent("PDFs"), db: db)
     }
 
     func records() throws -> [Material] {
@@ -52,7 +54,8 @@ actor LibraryStore {
               let state = ReadingState(rawValue: row.text(2) ?? ""),
               let created = Double(row.text(3) ?? ""), let updated = Double(row.text(4) ?? ""),
               let revision = Int(row.text(5) ?? "") else { throw LibraryError.message("A library record could not be decoded.") }
-        let metadata = try JSONDecoder().decode(Metadata.self, from: Data(raw.utf8))
+        var metadata = try JSONDecoder().decode(Metadata.self, from: Data(raw.utf8))
+        if metadata.pendingFields == nil && row.text(6) != "1" { metadata.pendingFields = metadata.populatedKeys }
         return Material(id: id, metadata: metadata, reading: state, imported: Date(timeIntervalSince1970: created),
                         modified: Date(timeIntervalSince1970: updated), revision: revision, verified: row.text(6) == "1",
                         pdfPath: row.text(7), hash: row.text(8), originalName: row.text(9))
@@ -68,16 +71,20 @@ actor LibraryStore {
         guard try sourceFile.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw LibraryError.message("Choose a regular PDF file.")
         }
-        let staged = root.appendingPathComponent("PDFs/.incoming-\(UUID().uuidString).pdf")
-        do {
-            try FileManager.default.copyItem(at: sourceFile, to: staged)
-            let hash = try PDFExtraction.hash(staged)
-            try checkDuplicate(hash)
-            return try ImportDraft(staged: staged, originalName: source.lastPathComponent, hash: hash, extraction: PDFExtraction.inspect(staged))
-        } catch {
-            try? FileManager.default.removeItem(at: staged)
-            throw error
-        }
+        guard source.standardizedFileURL.path == sourceFile.standardizedFileURL.path,
+              !ImportFiles.within(sourceFile, root) else { throw LibraryError.message("Choose a source outside the managed library, without symbolic links.") }
+        let snapshot = try StagedPDF(in: root.appendingPathComponent("PDFs"))
+        let hash = try snapshot.copy(from: sourceFile)
+        try checkDuplicate(hash)
+        try Task.checkCancellation()
+        let extraction = try PDFExtraction.inspect(snapshot.url)
+        try Task.checkCancellation()
+        return ImportDraft(snapshot: snapshot, originalName: source.lastPathComponent, hash: hash, extraction: extraction)
+    }
+
+    func potentialMatches(_ metadata: Metadata, excluding id: UUID? = nil) throws -> [UUID] {
+        try db.rows("SELECT id FROM materials WHERE (doi_key=? OR arxiv_key=?) AND id != ?",
+                    [metadata.identifier(.doi), metadata.identifier(.arxiv), id?.uuidString ?? ""]) { UUID(uuidString: $0.text(0) ?? "") }.compactMap { $0 }
     }
 
     nonisolated func pdfURL(for material: Material) -> URL? {
@@ -88,13 +95,22 @@ actor LibraryStore {
         return url
     }
 
-    func insert(_ metadata: Metadata, reading: ReadingState, draft: ImportDraft? = nil) throws -> UUID {
+    func insert(_ metadata: Metadata, reading: ReadingState, draft: ImportDraft? = nil, confirmed: Bool = true) throws -> UUID {
+        // Recovery needs the locked staging name until SQLite has finished committing.
+        defer { withExtendedLifetime(draft) {} }
         var reviewed = metadata
         reviewed.review(changesFrom: draft?.extraction.metadata ?? Metadata())
+        reviewed.pendingFields = confirmed ? (metadata.pendingFields ?? []) : reviewed.populatedKeys
         let json = String(decoding: try JSONEncoder().encode(reviewed), as: UTF8.self)
         let id = UUID()
         let now = String(Date().timeIntervalSince1970)
-        return try db.transaction {
+        var published: URL?
+        return try db.transaction(onRollback: {
+            if let published {
+                do { try FileManager.default.removeItem(at: published) }
+                catch { draft?.snapshot.retainForRecovery = true }
+            }
+        }) {
             var relative: String?
             if let draft {
                 guard draft.staged.deletingLastPathComponent().standardizedFileURL.path == root.appendingPathComponent("PDFs").path else {
@@ -110,23 +126,26 @@ actor LibraryStore {
                         throw LibraryError.message("A different file already occupies this managed path.")
                     }
                 } else {
-                    try FileManager.default.moveItem(at: draft.staged, to: destination)
+                    guard link(draft.staged.path, destination.path) == 0 else {
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                    published = destination
                 }
             }
-            try db.execute("INSERT INTO materials (\(Self.columns)) VALUES (?,?,?,?,?,1,1,?,?,?)",
-                           [id.uuidString, json, reading.rawValue, now, now, relative, draft?.hash, draft?.originalName])
+            try db.execute("INSERT INTO materials (\(Self.columns),doi_key,arxiv_key) VALUES (?,?,?,?,?,1,?,?,?,?,?,?)",
+                           [id.uuidString, json, reading.rawValue, now, now, confirmed && reviewed.pendingFields?.isEmpty == true ? "1" : "0", relative, draft?.hash, draft?.originalName, reviewed.identifier(.doi), reviewed.identifier(.arxiv)])
             return id
         }
     }
 
-    func update(_ material: Material, metadata: Metadata, reading: ReadingState) throws {
+    func update(_ material: Material, metadata: Metadata, reading: ReadingState, confirmReview: Bool = true) throws {
         var reviewed = metadata
         reviewed.review(changesFrom: material.metadata)
         let json = String(decoding: try JSONEncoder().encode(reviewed), as: UTF8.self)
         try db.execute("""
-            UPDATE materials SET metadata_json=?, reading=?, modified=?, revision=revision+1, verified=1
+            UPDATE materials SET metadata_json=?, reading=?, modified=?, revision=revision+1, verified=?, doi_key=?, arxiv_key=?
             WHERE id=? AND revision=?
-            """, [json, reading.rawValue, String(Date().timeIntervalSince1970), material.id.uuidString, String(material.revision)])
+            """, [json, reading.rawValue, String(Date().timeIntervalSince1970), (confirmReview ? reviewed.pendingFields?.isEmpty != false : material.verified) ? "1" : "0", reviewed.identifier(.doi), reviewed.identifier(.arxiv), material.id.uuidString, String(material.revision)])
         guard db.changed == 1 else { throw LibraryError.message("The record changed in another window or process. Reopen the editor to use the latest version.") }
     }
 }

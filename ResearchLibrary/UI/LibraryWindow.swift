@@ -23,11 +23,19 @@ struct LibraryWindow: View {
                 .navigationSplitViewStyle(.balanced)
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
+                        Menu { ExportActions(model: model) } label: { Label("Export BibTeX", systemImage: "square.and.arrow.up") }
+                            .accessibilityIdentifier("exportMenu")
                         Button { model.edit() } label: { Label("New Reference", systemImage: "square.and.pencil") }
                             .help("New reference (⌘N)").accessibilityIdentifier("newReference")
+                        Button { model.importFolder() } label: { Label("Import Folder", systemImage: "folder.badge.plus") }.accessibilityIdentifier("importFolder")
                         Button { model.importPDF() } label: { Label("Import PDF", systemImage: "square.and.arrow.down") }
                             .help("Import PDF (⌘I)").accessibilityIdentifier("importPDF")
                     }
+                }
+                .dropDestination(for: URL.self) { urls, _ in
+                    guard model.batch == nil, model.editor == nil, !model.busy else { return false }
+                    model.beginBatch(urls)
+                    return true
                 }
                 .disabled(model.busy)
             } else {
@@ -38,12 +46,15 @@ struct LibraryWindow: View {
                         .foregroundStyle(.secondary)
                     Button("Choose Library Folder…") { model.chooseLibrary() }
                         .buttonStyle(.borderedProminent).controlSize(.large).padding(.top, 8)
+                    Button("Use a Temporary Library") { model.temporaryLibrary() }.buttonStyle(.link)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).disabled(model.busy)
             }
         }
         .overlay(alignment: .bottomTrailing) {
             if model.busy { ProgressView().controlSize(.small).padding(10).background(.regularMaterial, in: Capsule()).padding(12) }
         }
+        .sheet(isPresented: $model.showTemplate) { TemplateSheet(model: model, text: model.templateText) }
+        .sheet(item: $model.batch) { batch in BatchSheet(batch: batch, model: model) }
         .sheet(item: $model.editor) { session in
             MetadataEditor(model: model, session: session).interactiveDismissDisabled(model.busy)
         }
@@ -57,6 +68,10 @@ struct LibraryWindow: View {
             List(selection: $model.scope) {
                 Section("Library") {
                     scopeRow(.all, "books.vertical")
+                    scopeRow(.unreviewed, "checklist")
+                }
+                Section("Material categories") {
+                    ForEach(Category.allCases) { category in scopeRow(.category(category), "folder") }
                 }
                 Section("Reading status") {
                     ForEach(ReadingState.allCases) { state in scopeRow(.state(state), state.symbol) }
@@ -119,7 +134,7 @@ struct LibraryWindow: View {
                     if model.records.isEmpty { Button("Import PDF…") { model.importPDF() } }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(model.visible, selection: $model.selectedID) { item in
+                List(model.visible, selection: Binding(get: { model.selectionIDs }, set: model.select)) { item in
                     VStack(alignment: .leading, spacing: 5) {
                         Text(item.displayTitle).font(.headline).lineLimit(2)
                         let byline = ([item.metadata[.collaboration]].filter { !$0.isEmpty } + item.metadata.authors).joined(separator: " · ")

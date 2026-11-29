@@ -5,6 +5,7 @@ struct MetadataEditor: View {
     let session: EditorSession
     @State private var metadata: Metadata
     @State private var reading: ReadingState
+    @State private var keepPending: Set<String>
     @State private var authors: String
     @State private var collections: String
     @State private var tags: String
@@ -14,6 +15,7 @@ struct MetadataEditor: View {
         self.model = model
         self.session = session
         _metadata = State(initialValue: session.metadata)
+        _keepPending = State(initialValue: session.record?.metadata.pendingFields ?? [])
         _reading = State(initialValue: session.record?.reading ?? .unread)
         _authors = State(initialValue: session.metadata.authors.joined(separator: "\n"))
         _collections = State(initialValue: session.metadata.collections.joined(separator: "\n"))
@@ -36,27 +38,42 @@ struct MetadataEditor: View {
             HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     Picker("Fields", selection: $section) {
-                        ForEach(["Reference", "Publication", "Citation", "Organize"], id: \.self) { Text($0) }
+                        ForEach(sections, id: \.self) { Text($0) }
                     }.pickerStyle(.segmented).labelsHidden().padding(14)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 11) {
                             switch section {
                             case "Reference":
+                                Picker("Category", selection: Binding(get: { metadata.category }, set: { newCategory in
+                                    metadata[.category] = newCategory.rawValue
+                                    if !newCategory.types.contains(metadata[.type]) { metadata[.type] = "" }
+                                })) { ForEach(Category.allCases) { Text($0.rawValue).tag($0) } }
                                 field(.title)
+                                if metadata.category == .analysis {
+                                    lines("Short summary", value: binding(.summary))
+                                    field(.noteID)
+                                    field(.revisionLabel)
+                                    field(.documentDate)
+                                    field(.website)
+                                } else {
                                 lines("Authors", value: $authors, hint: "One author per line", source: session.metadata.origins["authors"])
                                 field(.collaboration)
+                                }
                                 HStack(alignment: .top) {
                                     VStack(alignment: .leading, spacing: 4) {
                                         caption("Material type")
                                         Picker("Material type", selection: binding(.type)) {
                                             Text("Unspecified").tag("")
-                                            ForEach(Metadata.materialTypes, id: \.self) { Text($0) }
+                                            ForEach(metadata.category.types, id: \.self) { Text($0) }
                                         }.labelsHidden()
                                     }
                                     field(.year).frame(width: 92)
                                 }
-                                field(.doi)
-                                field(.arxiv)
+                                if metadata.category == .publications { field(.doi); field(.arxiv) }
+                                if metadata.category == .other { field(.website) }
+                            case "Overview":
+                                if metadata.category != .analysis { lines("Short summary", value: binding(.summary), height: 90) }
+                                lines("Abstract / extracted overview", value: binding(.abstract), source: metadata.origins["abstract"], height: 120)
                             case "Publication":
                                 field(.journal)
                                 HStack { field(.volume); field(.issue) }
@@ -64,10 +81,25 @@ struct MetadataEditor: View {
                                 field(.inspire)
                                 field(.website)
                                 lines("Abstract", value: binding(.abstract), height: 98)
+                            case "Review":
+                                Text("Checked fields will be saved as confirmed.").font(.caption).foregroundStyle(.secondary)
+                                Button("Confirm all fields") { keepPending.removeAll() }
+                                ForEach(metadata.populatedKeys.sorted(), id: \.self) { key in
+                                    Toggle(isOn: Binding(get: { !keepPending.contains(key) }, set: { checked in
+                                        if checked { keepPending.remove(key) } else { keepPending.insert(key) }
+                                    })) {
+                                        VStack(alignment: .leading) {
+                                            Text(Field(rawValue: key)?.label ?? key.capitalized)
+                                            Text(metadata.origins[key]?.rawValue ?? "Source unrecorded").font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
                             case "Citation":
-                                field(.citationKey)
-                                lines("BibTeX", value: binding(.bibtex), height: 200, monospaced: true)
+                                citationFields
                             default:
+                                if metadata.category != .publications {
+                                    DisclosureGroup("Optional citation") { citationFields }
+                                }
                                 Picker("Reading status", selection: $reading) {
                                     ForEach(ReadingState.allCases) { Text($0.rawValue).tag($0) }
                                 }
@@ -93,6 +125,17 @@ struct MetadataEditor: View {
                     }.padding(14).frame(width: 244).background(Color(nsColor: .controlBackgroundColor))
                 }
             }
+            if session.record?.verified == false {
+                HStack {
+                    Text("Awaiting metadata review").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Confirm All and Save") { keepPending = []; save() }
+                }.font(.callout).padding(.horizontal, 14)
+            }
+            if !session.matches.isEmpty {
+                Text("Possible identifier match: " + model.records.filter { session.matches.contains($0.id) }.map(\.displayTitle).joined(separator: " · "))
+                    .font(.callout).padding(.horizontal, 14).lineLimit(2)
+            }
             Divider()
             HStack {
                 if let error = model.editingError { Text(error).font(.callout).foregroundStyle(.red) }
@@ -104,6 +147,33 @@ struct MetadataEditor: View {
         }
         .frame(width: session.draft == nil ? 500 : 730, height: 562)
         .disabled(model.busy)
+    }
+
+    @ViewBuilder private var citationFields: some View {
+        field(.citationKey)
+        lines("BibTeX", value: binding(.bibtex), height: 150, monospaced: true)
+        if var item = session.record {
+            Button("Generate from saved metadata") {
+                do {
+                    item.metadata[.citationKey] = metadata[.citationKey]
+                    item.metadata[.bibtex] = ""
+                    let generated = try BibTeX.entry(for: item)
+                    metadata[.bibtex] = generated.source
+                    metadata[.citationKey] = generated.key
+                    keepPending.subtract(["bibtex", "citationKey"])
+                } catch { model.editingError = error.localizedDescription }
+            }.disabled(!metadata[.bibtex].isEmpty)
+            Button("Copy entry") {
+                do {
+                    _ = try BibTeX.key(in: metadata[.bibtex])
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(metadata[.bibtex], forType: .string)
+                } catch { model.editingError = error.localizedDescription }
+            }.disabled(metadata[.bibtex].isEmpty)
+        }
+    }
+    private var sections: [String] {
+        metadata.category == .publications ? ["Reference", "Publication", "Overview", "Citation", "Organize", "Review"] : ["Reference", "Overview", "Organize", "Review"]
     }
 
     private func binding(_ field: Field) -> Binding<String> {
@@ -152,6 +222,7 @@ struct MetadataEditor: View {
         metadata.authors = entries(authors)
         metadata.collections = NSOrderedSet(array: entries(collections)).array.compactMap { $0 as? String }
         metadata.tags = NSOrderedSet(array: entries(tags)).array.compactMap { $0 as? String }
+        metadata.pendingFields = keepPending.intersection(metadata.populatedKeys)
         model.save(session, metadata, reading)
     }
 }

@@ -1,31 +1,31 @@
 # Architecture
 
-A native macOS Xcode project builds an application bundle and two XCTest bundles. SwiftUI owns window, navigation, review and editor state. AppKit supplies native file panels. PDFKit supplies document attributes, opening text and a PDFView reader. CryptoKit computes SHA-256. SQLite ships with macOS.
+SwiftUI owns the catalog, inspector and review state. AppKit supplies the file panels. PDFKit, CryptoKit and the system SQLite library support offline extraction, hashing and persistence. The app has no third-party runtime dependencies.
 
-## Storage boundary
+## Schema v2
 
-A library is a user-selected local directory containing library.sqlite, PDFs/, Exports/ and Backups/. The application remembers the selected directory in user defaults. Development and automation use disposable libraries outside the checkout. Source PDFs and the Obsidian vault are outside the write path.
+The application ID is 0x524C4942. A BEGIN IMMEDIATE transaction checks the file identity and user_version before opening the catalog. A v1 database receives two nullable lookup columns, doi_key and arxiv_key, and their non-unique indexes. The migration decodes each old metadata document to populate the indexes and sets user_version to 2 last. A failure rolls back the entire migration. Existing JSON, record IDs, revisions, timestamps, review flags and PDF paths are preserved. Unknown or newer schemas produce an error.
 
-## Schema and migrations
+The existing JSON representation supports category, note ID, revision, document date, abstract/overview, editable summary, vault ID and relative note path. Fields can be absent. Legacy records derive their category from their existing subtype or bibliographic evidence. An explicit category overrides inference. New records can carry a set of pending field names. An absent set in an old reviewed record means its prior review stands. Origins and confirmation are independent. Changes to reading status or note links preserve outstanding reviews.
 
-Version 1 uses SQLite application_id to identify this file format and user_version for migrations. One row per UUID carries import and modification timestamps, reading status, verification, revision, nullable relative PDF path, a unique nullable SHA-256 and a JSON metadata document. Ordered author arrays and unmodified BibTeX text retain bibliographic detail. The document also carries collection and tag lists and field-level source information. Absent fields decode as empty values in the editor. A future migration can project frequently queried fields into indexed columns without changing record IDs.
+## Files and interruption recovery
 
-Schema creation occurs inside a transaction. Reject unknown application IDs and unsupported versions. Add new schema steps in ascending order, within a transaction, with upgrade fixtures. Edits use revision checks. One store actor serializes work within the process and SQLite coordinates writers across connections.
+A store actor performs SQLite and file work outside the main actor. A draft opens a unique, mode-0600 staging file with an exclusive advisory lock. It streams and hashes a source snapshot in 1 MiB chunks. PDFKit inspects that copy. Within a SQLite writer transaction, the store rechecks the hash and publishes a same-volume hard link to the staged inode. The staging name and lock survive through commit. A failed transaction removes its new link. Successful commits leave a relative PDFs/<hash>.pdf reference.
 
-## Import lifecycle
+On opening the library, a writer transaction tries nonblocking locks on app-named staging files. Live reviews remain untouched. For an abandoned multiply linked file, recovery checks its hash, inode, device and database reference before removing an uncommitted managed link. It removes the abandoned staging name after reconciliation. A pre-existing published file can be adopted only if its hash matches. This design requires a local filesystem with working hard links, advisory locks and SQLite locking. Quit v0.1 before upgrading a library.
 
-Stage a private copy inside the selected library, hash its bytes in chunks, then extract candidates from the staged snapshot. Display review before inserting a row. Cancellation discards the snapshot. A writer transaction rechecks the hash and publishes a content-addressed PDF before inserting the reference. Existing content at that path can be reused only after a hash check. A process interruption can leave an unreferenced file. Reimport can adopt an intact published file.
+## Import and extraction
 
-Review shows text from up to three opening pages, capped at 24,000 characters per page. Candidate identifiers come from labelled lines in the first 32 nonempty lines of the first page, ending earlier at a recognized abstract, introduction or bibliography boundary. Multiple different candidates of the same type are left unresolved. Embedded author strings split on semicolons or line breaks to preserve names containing commas. The opening pages remain transient review evidence. A human reviews both embedded attributes and heuristic candidates.
+Single-file import presents review before commit. Multi-selection, folder selection and drops share the discovery and batch model. Discovery walks directories off the main actor and deduplicates overlapping input paths. The preview shows local paths. Processing retains one active PDF draft at a time. Committed batch records start in Needs review. Cancellation stops new work and preserves committed rows. A synchronous PDFKit operation must return before its cancellation check can run.
 
-## Extension boundaries
+PDFExtraction handles embedded attributes, up to three opening pages and first-page identifiers. FrontPageMetadata evaluates document headings, prominent line typography, labelled dates, note headers and bounded abstract/summary/overview sections. Bibliography boundaries restrict extraction. Unlabelled arbitrary URLs and file timestamps are insufficient evidence for a document website or publication year. Opening text stays in memory except for separately identified excerpt fields. PDFView opens its own managed document.
 
-The metadata extractor and local store are independent of SwiftUI. Future bibliographic providers can produce candidates for the same review step. Summary text and note-link fields are reserved. No network client is part of the application.
+The unique byte hash is independent of non-unique bibliographic matches. DOI comparison normalizes common resolver forms and case. arXiv comparison also drops version suffixes. Both operate locally. The application never merges records automatically.
 
-## Metadata representation
+## Integrations and diagnostics
 
-The metadata document maps bibliographic field names to strings. Records support title, collaboration, year, material type, journal, volume, issue, pages or article number, DOI, arXiv, INSPIRE, original URL, citation key, BibTeX, abstract, summary, vault identifier and note path. Separate arrays store authors, tags and collections. Origins record PDF attributes, first-page suggestions or user entry. Saving a review marks the record reviewed and records manual provenance for changed values. A stored review documents a human decision and carries no claim of verification by a publisher.
+BibTeX retains supplied entries as text. The parser accepts a single ordinary entry, nested brace groups, quoted values, concatenation and bare tokens. Export checks key agreement, syntax and collisions before creating output. Generated entries omit unconfirmed fields. A miscellaneous entry can represent incomplete metadata.
 
-The UI loads catalog records into memory for case- and diacritic-insensitive search across titles, names, publication fields, identifiers, tags and collections. It sorts by import date, title or publication year. PDF parsing and file operations use the store actor off the UI actor. The reader opens a separate PDFDocument from the managed file on demand.
+Vault selection is per library on this Mac. Preferences map vault identifiers to chosen directories. The record stores its vault identifier and relative Markdown path. Note creation expands a template once and uses exclusive creation. Opening emits a percent-encoded absolute-path URI so same-named vaults can be distinguished. If linking fails after explicit file creation, the app preserves the new note and offers linking as the recovery path. [Obsidian URI reference](https://help.obsidian.md/Extending+Obsidian/Obsidian+URI)
 
-SQLite's application ID is 0x524C4942 and the supported user version is 1. A unique index enforces exact-file identity while allowing any number of references with null hashes. [SQLite file format identifiers](https://www.sqlite.org/pragma.html#pragma_application_id)
+Diagnostics serialize counts and processing time. Per-file paths, errors, titles and extracted prose belong to the local session UI and are excluded from the JSON report. Field counts use successes in the batch as their denominator. Last Import Results remains available during the same library session. Save Report creates a durable copy at the chosen location.
