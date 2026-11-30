@@ -22,6 +22,7 @@ final class BatchImport: ObservableObject, Identifiable {
     @Published private(set) var cancelled = false
     @Published private(set) var diagnostics: ImportDiagnostics?
     @Published var preserveFolders = false
+    @Published var autoMatchReferences = false
     @Published var reportError: String?
     @Published private(set) var elapsed: TimeInterval = 0
     private var task: Task<Void, Never>?
@@ -62,6 +63,9 @@ final class BatchImport: ObservableObject, Identifiable {
                     let draft = try await store.prepare(url)
                     var values = draft.extraction.metadata
                     if preserveFolders, let name = discovery.collections[url] { values.collections = [name] }
+                    if autoMatchReferences && values.workflow == .reference && !PublicIdentifier.isInternalMetadata(values) {
+                        values.publicLookupAllowed = true
+                    }
                     let matches = try await store.potentialMatches(values)
                     try Task.checkCancellation()
                     let id = try await store.insert(values, reading: .unread, draft: draft, confirmed: false)
@@ -103,6 +107,10 @@ struct BatchSheet: View {
             Text(status).foregroundStyle(.secondary)
             if batch.phase == .preview && !batch.discovery.collections.isEmpty {
                 Toggle("Preserve folders as nested collections", isOn: $batch.preserveFolders)
+            }
+            if batch.phase == .preview && !batch.discovery.files.isEmpty {
+                Toggle("Authorize public lookup & auto-match imported Reference materials (Analysis notes stay local)", isOn: $batch.autoMatchReferences)
+                    .accessibilityIdentifier("batchAutoMatchToggle")
             }
             if batch.phase == .importing {
                 ProgressView(value: Double(batch.outcomes.count), total: Double(max(1, batch.discovery.files.count)))

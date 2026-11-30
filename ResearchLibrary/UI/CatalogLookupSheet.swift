@@ -121,7 +121,7 @@ struct CatalogLookupSheet: View {
                         reviewView(p)
                     } else if !results.isEmpty {
                         candidateListView
-                    } else if !loading && statusKind == .noProviderRecord {
+                    } else if !loading && statusKind == .lookupFailed {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("No matching online record was found.").font(.headline)
                             Text("You can edit the query above, try an exact DOI/arXiv/ISBN from the PDF, generate local BibTeX from confirmed fields, or paste BibTeX manually.").font(.callout).foregroundStyle(.secondary)
@@ -146,7 +146,7 @@ struct CatalogLookupSheet: View {
                     Button("Back to Matches (\(results.count))") {
                         proposal = nil
                         status = "Compare candidates and select the exact work."
-                        statusKind = .multipleMatches
+                        statusKind = .needsReview
                     }
                 }
                 Spacer()
@@ -307,21 +307,21 @@ struct CatalogLookupSheet: View {
                             await show(completed)
                         } else {
                             status = "Likely match ranked first · review and select a candidate."
-                            statusKind = .multipleMatches
+                            statusKind = .needsReview
                         }
                     case .ambiguous(let list):
                         results = list
                         status = "Multiple matches (\(list.count)) · compare year, edition, venue and identifiers."
-                        statusKind = .multipleMatches
-                        await persistDiagnostic(.multipleMatches, detail: "\(list.count) matching candidates found for query.")
+                        statusKind = .needsReview
+                        await persistDiagnostic(.needsReview, reason: "Multiple plausible matches", detail: "\(list.count) matching candidates found for query.", candidates: list)
                     case .unresolved(let reason):
                         status = reason
-                        statusKind = discovery.hadNetworkFailure ? .providerFailure : .noProviderRecord
+                        statusKind = .lookupFailed
                         canRetry = discovery.hadNetworkFailure
                         if case .exact = parsed, !item.metadata[.title].isEmpty, item.metadata.workflow != .analysis {
                             canFallbackToTitle = true
                         }
-                        await persistDiagnostic(discovery.hadNetworkFailure ? .providerFailure : .noProviderRecord, detail: reason)
+                        await persistDiagnostic(.lookupFailed, reason: discovery.hadNetworkFailure ? "Network or provider failure" : "No provider record", detail: reason)
                     }
                 } catch {
                     if !Task.isCancelled { await failed(error) }
@@ -329,7 +329,7 @@ struct CatalogLookupSheet: View {
             }
         } catch {
             status = error.localizedDescription
-            statusKind = .incompleteMetadata
+            statusKind = .needsReview
         }
     }
 
@@ -366,7 +366,7 @@ struct CatalogLookupSheet: View {
         selected = p.defaults(for: item.metadata)
         if p.metadata[.bibtex].isEmpty {
             status = "Metadata found · provider BibTeX unavailable (generate local BibTeX after applying)."
-            statusKind = .incompleteMetadata
+            statusKind = .needsReview
         } else {
             status = "Ready · review the selected changes and click Apply Selected."
             statusKind = .ready
@@ -377,25 +377,25 @@ struct CatalogLookupSheet: View {
     private func failed(_ error: Error) async {
         if case CatalogFailure.missing = error {
             status = "No provider record · " + error.localizedDescription
-            statusKind = .noProviderRecord
+            statusKind = .lookupFailed
             if !item.metadata[.title].isEmpty && item.metadata.workflow != .analysis { canFallbackToTitle = true }
-            await persistDiagnostic(.noProviderRecord, detail: error.localizedDescription)
+            await persistDiagnostic(.lookupFailed, reason: "No provider record", detail: error.localizedDescription)
         } else if case CatalogFailure.ambiguous = error {
             status = "Multiple matches · search by title and authors to compare candidates."
-            statusKind = .multipleMatches
-            await persistDiagnostic(.multipleMatches, detail: error.localizedDescription)
+            statusKind = .needsReview
+            await persistDiagnostic(.needsReview, reason: "Multiple plausible matches", detail: error.localizedDescription)
         } else {
             status = "Network or provider failure · " + error.localizedDescription
-            statusKind = .providerFailure
+            statusKind = .lookupFailed
             canRetry = true
-            await persistDiagnostic(.providerFailure, detail: error.localizedDescription)
+            await persistDiagnostic(.lookupFailed, reason: "Network or provider failure", detail: error.localizedDescription)
         }
     }
 
-    private func persistDiagnostic(_ kind: CitationStatus, detail: String) async {
+    private func persistDiagnostic(_ kind: CitationStatus, reason: String, detail: String, candidates: [CatalogProposal] = []) async {
         guard let store = model.store, item.metadata[.bibtex].isEmpty else { return }
         if let latest = try? await store.records().first(where: { $0.id == item.id }) {
-            try? await store.recordLookupDiagnostic(kind, detail: detail, for: latest)
+            try? await store.recordLookupDiagnostic(kind, reason: reason, detail: detail, candidates: candidates, for: latest)
             if let refreshed = try? await store.records() {
                 await MainActor.run { model.records = refreshed }
             }
@@ -421,9 +421,10 @@ struct CatalogLookupSheet: View {
     private func badgeColor(_ kind: CitationStatus) -> Color {
         switch kind {
         case .ready: return .green
-        case .notRequired: return .secondary
-        case .identificationRequired, .multipleMatches, .incompleteMetadata: return .orange
-        case .invalidBibTeX, .noProviderRecord, .providerFailure: return .red
+        case .matching: return .blue
+        case .needsReview: return .orange
+        case .lookupFailed: return .red
+        case .notAuthorized, .notRequired: return .secondary
         }
     }
 

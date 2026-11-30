@@ -18,15 +18,20 @@ enum Scope: Hashable {
         }
     }
     func includes(_ record: Material) -> Bool {
+        includes(record, matchingIDs: [])
+    }
+    func includes(_ record: Material, matchingIDs: Set<UUID>) -> Bool {
         if record.deleted { return self == .deleted }
         switch self {
         case .workflow(let value): return record.metadata.workflow == value
         case .physical(let root, let path):
-            guard let location=record.location, location.rootID==root else { return false }
+            guard let location = record.location, location.rootID == root else { return false }
             return path.isEmpty || location.relative.hasPrefix(path + "/")
         case .deleted: return false
         case .all: return true
-        case .unreviewed: return !record.reviewReasons.isEmpty
+        case .unreviewed:
+            if matchingIDs.contains(record.id) { return false }
+            return !record.reviewReasons.isEmpty
         case .type(let name): return record.metadata.typeName == name
         case .category(let category): return record.metadata.category == category
         case .state(let state): return record.reading == state
@@ -50,23 +55,35 @@ struct EditorSession: Identifiable {
     var metadata: Metadata { record?.metadata ?? draft?.extraction.metadata ?? Metadata() }
 }
 
+struct MatchingProgress: Equatable {
+    var completed: Int
+    var total: Int
+    var autoAccepted: Int
+    var needsReview: Int
+    var failed: Int
+}
+
 @MainActor
 final class Workspace: ObservableObject {
     @Published var store: LibraryStore?
     @Published var records: [Material] = [] { didSet { rebuildCounts() } }
+    @Published var matchingIDs: Set<UUID> = [] { didSet { rebuildCounts() } }
+    @Published var matchingProgress: MatchingProgress?
+    private var matchingTask: Task<Void, Never>?
     private(set) var scopeCounts: [Scope: Int] = [:]
+
     private func rebuildCounts() {
         var counts = [Scope: Int]()
         for item in records {
             if item.deleted { counts[.deleted, default: 0] += 1; continue }
             var scopes: Set<Scope> = [.all, .workflow(item.metadata.workflow), .type(item.metadata.typeName), .category(item.metadata.category), .state(item.reading)]
-            if !item.reviewReasons.isEmpty { scopes.insert(.unreviewed) }
+            if !matchingIDs.contains(item.id) && !item.reviewReasons.isEmpty { scopes.insert(.unreviewed) }
             if let location = item.location {
-                scopes.insert(.physical(location.rootID,""))
+                scopes.insert(.physical(location.rootID, ""))
                 var folder = ""
-                for part in location.relative.split(separator:"/").dropLast() {
+                for part in location.relative.split(separator: "/").dropLast() {
                     folder = folder.isEmpty ? String(part) : folder + "/" + part
-                    scopes.insert(.physical(location.rootID,folder))
+                    scopes.insert(.physical(location.rootID, folder))
                 }
             }
             scopes.formUnion(item.metadata.tags.map(Scope.tag))
@@ -81,13 +98,16 @@ final class Workspace: ObservableObject {
         }
         scopeCounts = counts
     }
+
     var windowPreferenceName: String {
-        #if DEBUG
         if let suite = ProcessInfo.processInfo.environment["RESEARCHLIBRARY_TEST_PREFERENCES"] { return suite }
         if NSClassFromString("XCTestCase") != nil { return "ResearchLibrary.HostedTests." + String(ProcessInfo.processInfo.processIdentifier) }
-        #endif
+        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, version.contains("-") {
+            return "ResearchLibrary.Experimental." + version
+        }
         return "ResearchLibrary.Main"
     }
+
     private struct Selection: Equatable {
         var primary: UUID?
         var ids: Set<UUID> = []
@@ -103,8 +123,9 @@ final class Workspace: ObservableObject {
         let primary = ids.subtracting(selection.ids).first ?? selection.primary.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
         selection = Selection(primary: primary, ids: ids)
     }
+
     @Published var roots: [ResearchRoot] = []
-    @Published var noteMappings: [String:NoteMapping] = [:]
+    @Published var noteMappings: [String: NoteMapping] = [:]
     @Published var scanIssues: [ScanIssue] = []
     @Published var noteProblems: [NoteProblem] = []
     @Published var showHealth = false
@@ -134,21 +155,31 @@ final class Workspace: ObservableObject {
     }
     @Published var upgradeRequest: UpgradeRequest?
     @Published var purgeSelection: [Material] = []
+    @Published var trashConfirmation: [Material] = []
     @Published var message: String?
     @Published var editingError: String?
     private var started = false
     private let defaultsKey = "libraryLocation"
+
+    /// Isolated preferences: honors RESEARCHLIBRARY_TEST_PREFERENCES in both Debug and Release builds,
+    /// isolates hosted XCTest runs, and isolates experimental pre-release builds (e.g. 0.4.4-gemini)
+    /// so experimental or test builds never clobber the stable v0.4.2 libraryLocation preference.
     var preferences: UserDefaults {
-        #if DEBUG
         if let suite = ProcessInfo.processInfo.environment["RESEARCHLIBRARY_TEST_PREFERENCES"],
-           let preferences = UserDefaults(suiteName: suite) { return preferences }
-        if NSClassFromString("XCTestCase") != nil, let isolated = UserDefaults(suiteName: windowPreferenceName) { return isolated }
-        #endif
+           let isolated = UserDefaults(suiteName: suite) { return isolated }
+        if NSClassFromString("XCTestCase") != nil,
+           let isolated = UserDefaults(suiteName: windowPreferenceName) { return isolated }
+        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+           version.contains("-"),
+           let experimental = UserDefaults(suiteName: "org.researchlibrary.ResearchLibrary.experimental") {
+            return experimental
+        }
         return .standard
     }
+
     var selected: Material? { visible.first { $0.id == selectedID } }
     var visible: [Material] {
-        let filtered = records.filter { (scope ?? .all).includes($0) && (scope == .deleted || filters.includes($0)) && $0.matches(search) }
+        let filtered = records.filter { (scope ?? .all).includes($0, matchingIDs: matchingIDs) && (scope == .deleted || filters.includes($0)) && $0.matches(search) }
         switch ordering {
         case .recent: return filtered
         case .title: return filtered.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
@@ -161,16 +192,15 @@ final class Workspace: ObservableObject {
         started = true
         guard !busy else { return }
         if CommandLine.arguments.contains("--temporary-library") { temporaryLibrary(); return }
-        #if DEBUG
         if ProcessInfo.processInfo.environment["RESEARCHLIBRARY_TEST_PREFERENCES"] == nil,
            NSClassFromString("XCTestCase") != nil || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
-        #endif
-        if let path = preferences.string(forKey: defaultsKey) {
+        let launchArgPath = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)[defaultsKey] as? String
+        if let path = launchArgPath ?? preferences.string(forKey: defaultsKey) {
             let url = URL(fileURLWithPath: path)
             if FileManager.default.fileExists(atPath: url.appendingPathComponent("library.sqlite").path) {
                 open(url, remember: false)
             } else {
-                message = "The last library is unavailable. Reconnect the volume or choose a library folder."
+                message = "The last library at \(path) is unavailable. Reconnect the volume, choose a library folder, or restore a backup. Your saved library path was kept intact."
             }
         }
     }
@@ -180,7 +210,7 @@ final class Workspace: ObservableObject {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ResearchLibrary-Validation-" + UUID().uuidString, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-            open(url, remember: false, allowCreate: true)
+            open(url, remember: false, allowCreate: true, isTemporary: true)
         } catch { message = error.localizedDescription }
     }
 
@@ -191,11 +221,9 @@ final class Workspace: ObservableObject {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        #if DEBUG
         if let path = ProcessInfo.processInfo.environment["RESEARCHLIBRARY_TEST_DIRECTORY"] {
             panel.directoryURL = URL(fileURLWithPath: path)
         }
-        #endif
         panel.prompt = "Choose Library"
         panel.message = "Select an existing library or create an empty folder for a new one."
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -206,21 +234,27 @@ final class Workspace: ObservableObject {
         upgradeRequest = nil
         open(request.url, remember: request.remember, allowUpgrade: true)
     }
-    func open(_ url: URL, remember: Bool, allowUpgrade: Bool = false, allowCreate: Bool = false) {
+
+    func open(_ url: URL, remember: Bool, allowUpgrade: Bool = false, allowCreate: Bool = false, isTemporary: Bool = false) {
+        cancelAutoMatch()
         busy = true
         Task {
             defer { busy = false }
             do {
-                let expected = preferences.string(forKey: "identity." + url.standardizedFileURL.path) ?? pendingLink?.catalog
-                let library = try await Task.detached(priority: .userInitiated) { try LibraryStore(root: url, allowUpgrade: allowUpgrade, allowCreate: allowCreate, expectedID: expected) }.value
+                let expected = isTemporary ? nil : (preferences.string(forKey: "identity." + url.standardizedFileURL.path) ?? pendingLink?.catalog)
+                let library = try await Task.detached(priority: .userInitiated) {
+                    try LibraryStore(root: url, allowUpgrade: allowUpgrade, allowCreate: allowCreate, expectedID: expected)
+                }.value
                 try await library.rescan()
                 let noteResults = try await library.reconcileNotes()
                 let contents = try await library.records()
+                let snapshot = try await library.catalogCountSnapshot()
                 roots = try await library.researchRoots()
                 noteMappings = try await library.mappings()
                 scanIssues = try await library.issues()
                 noteProblems = noteResults
-                catalogID = try await library.setting("catalog_id")
+                let openedCatalogID = try await library.setting("catalog_id")
+                catalogID = openedCatalogID
                 connection = try await library.obsidianConnection()
                 lastBatch = nil
                 store = library
@@ -229,16 +263,40 @@ final class Workspace: ObservableObject {
                 filters = CatalogFilters()
                 scope = .all
                 selectedID = visible.first?.id
-                message = await library.cleanupWarning
-                if remember { preferences.set(library.root.path, forKey: defaultsKey) }
-                if let catalogID {
-                    preferences.set(library.root.path, forKey: "catalog."+catalogID)
-                    preferences.set(catalogID, forKey: "identity." + url.standardizedFileURL.path)
+
+                // Catalog integrity check: surface unexpected emptiness or all-trashed state immediately,
+                // and avoid silently replacing a previously remembered populated library with an unexpectedly empty one.
+                let prefPrevCount = openedCatalogID.map { preferences.integer(forKey: "lastActiveCount." + $0) } ?? 0
+                let priorKnownCount = max(snapshot.previousActive, prefPrevCount)
+                var warning = await library.cleanupWarning
+                var allowRemember = remember && !isTemporary
+
+                if snapshot.active == 0 && snapshot.deleted > 0 {
+                    warning = "All \(snapshot.deleted) record(s) in this library are currently in Recently Deleted. Open Recently Deleted in the sidebar to restore them."
+                } else if snapshot.active == 0 && snapshot.deleted == 0 && priorKnownCount > 0 {
+                    warning = "Warning: This library previously held \(priorKnownCount) active record(s) and is now empty. Use File → Back Up or Restore Library to restore a verified snapshot."
+                    if let currentRemembered = preferences.string(forKey: defaultsKey),
+                       currentRemembered != library.root.path {
+                        allowRemember = false
+                    }
+                } else if !isTemporary, let id = openedCatalogID, snapshot.active > 0 {
+                    preferences.set(snapshot.active, forKey: "lastActiveCount." + id)
                 }
 
+                message = warning
+                if allowRemember {
+                    preferences.set(library.root.path, forKey: defaultsKey)
+                }
+                if !isTemporary, let id = openedCatalogID {
+                    preferences.set(library.root.path, forKey: "catalog." + id)
+                    preferences.set(id, forKey: "identity." + url.standardizedFileURL.path)
+                }
             } catch LibraryError.upgradeRequired(let version) {
                 upgradeRequest = UpgradeRequest(url: url, remember: remember, version: version)
-            } catch { pendingLink = nil; message = error.localizedDescription }
+            } catch {
+                pendingLink = nil
+                message = error.localizedDescription
+            }
         }
     }
 
@@ -249,11 +307,9 @@ final class Workspace: ObservableObject {
         panel.allowedContentTypes = [.pdf]
         panel.prompt = "Review PDF"
         panel.message = roots.isEmpty ? "Choose a PDF to copy into your library." : "Select PDFs to index. For external files, choose a Finder destination next."
-        #if DEBUG
         if ProcessInfo.processInfo.environment["RESEARCHLIBRARY_TEST_DIRECTORY"] != nil {
             panel.directoryURL = store.root.deletingLastPathComponent()
         }
-        #endif
         guard panel.runModal() == .OK else { return }
         if !roots.isEmpty { physicalImport(panel.urls); return }
         if panel.urls.count > 1 { beginBatch(panel.urls); return }
@@ -288,6 +344,8 @@ final class Workspace: ObservableObject {
 
     func closeBatch(review: Bool) {
         guard let batch, !batch.working, let store else { return }
+        let importedIDs = Set(batch.outcomes.compactMap { $0.status == .imported ? $0.record : nil })
+        let shouldAutoMatch = batch.autoMatchReferences && !importedIDs.isEmpty
         if batch.phase == .done { lastBatch = batch }
         self.batch = nil
         busy = true
@@ -300,6 +358,10 @@ final class Workspace: ObservableObject {
                     scope = .unreviewed
                     search = ""
                     selectedID = batch.outcomes.first { $0.status == .imported }?.record
+                }
+                if shouldAutoMatch {
+                    let targets = records.filter { importedIDs.contains($0.id) && $0.metadata.workflow == .reference && $0.metadata.publicLookupAllowed == true }
+                    if !targets.isEmpty { startAutoMatch(targets) }
                 }
             } catch { message = error.localizedDescription }
         }
@@ -350,7 +412,7 @@ final class Workspace: ObservableObject {
         message = error.localizedDescription
     }
 
-    func save(_ session: EditorSession, _ metadata: Metadata, _ reading: ReadingState, generatedCitation: Bool = false) {
+    func save(_ session: EditorSession, _ metadata: Metadata, _ reading: ReadingState, generatedCitation: Bool = false, autoMatchAfterSave: Bool = false) {
         guard let store, !busy else { return }
         busy = true
         Task {
@@ -365,15 +427,36 @@ final class Workspace: ObservableObject {
                 }
                 editor = nil
                 records = try await store.records()
+                if let catalogID {
+                    let activeCount = records.filter { !$0.deleted }.count
+                    if activeCount > 0 { preferences.set(activeCount, forKey: "lastActiveCount." + catalogID) }
+                }
                 if scope == .unreviewed, session.record != nil, !visible.contains(where: { $0.id == id }) {
                     selectedID = visible.first?.id
                 } else { reveal(id) }
+                if autoMatchAfterSave,
+                   let saved = records.first(where: { $0.id == id }),
+                   saved.metadata.workflow == .reference,
+                   saved.metadata.publicLookupAllowed == true,
+                   saved.metadata[.bibtex].isEmpty {
+                    startAutoMatch([saved])
+                }
             } catch LibraryError.duplicate(let id) { await report(LibraryError.duplicate(id)) }
             catch {
                 if let latest = try? await store.records() { records = latest }
                 if editor != nil { editingError = error.localizedDescription }
                 else { message = error.localizedDescription }
             }
+        }
+    }
+
+    func requestTrash(_ items: [Material]) {
+        guard !items.isEmpty, !busy else { return }
+        // Guard against accidental bulk deletion of 3+ records (e.g. Cmd+A followed by Cmd+Delete).
+        if items.count >= 3 {
+            trashConfirmation = items
+        } else {
+            manage(items, .trash)
         }
     }
 
@@ -401,6 +484,145 @@ final class Workspace: ObservableObject {
                 records = try await store.records()
             } catch {
                 if let latest = try? await store.records() { records = latest }
+                message = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Asynchronous Background Automatic Bibliographic Matching
+
+    func startAutoMatch(_ items: [Material]) {
+        guard let store else { return }
+        let eligible = items.filter { item in
+            !item.deleted &&
+            item.metadata.workflow == .reference &&
+            !PublicIdentifier.isInternalMetadata(item.metadata) &&
+            item.metadata.publicLookupAllowed == true &&
+            !(BibTeX.assess(item).status == .ready)
+        }
+        guard !eligible.isEmpty else {
+            message = "No authorized unverified reference materials to match in this selection."
+            return
+        }
+        cancelAutoMatch()
+        matchingIDs = Set(eligible.map(\.id))
+        matchingProgress = MatchingProgress(completed: 0, total: eligible.count, autoAccepted: 0, needsReview: 0, failed: 0)
+        matchingTask = Task {
+            let catalog = PublicCatalog()
+            var completed = 0, accepted = 0, review = 0, failed = 0
+            for item in eligible {
+                if Task.isCancelled { break }
+                do {
+                    let latest = try await store.records().first(where: { $0.id == item.id }) ?? item
+                    let decision = try await AutoMatchEngine.match(item: latest, pdfURL: store.pdfURL(for: latest), catalog: catalog)
+                    try Task.checkCancellation()
+                    try await store.applyAutoMatch(decision, to: latest)
+                    switch decision {
+                    case .autoAccept: accepted += 1
+                    case .needsReview: review += 1
+                    case .lookupFailed: failed += 1
+                    case .preserved, .notAuthorized, .notRequired: break
+                    }
+                    records = try await store.records()
+                } catch is CancellationError {
+                    break
+                } catch {
+                    failed += 1
+                    if let latest = try? await store.records().first(where: { $0.id == item.id }) {
+                        try? await store.recordLookupDiagnostic(.lookupFailed, reason: "Network or provider failure", detail: error.localizedDescription, for: latest)
+                        if let refreshed = try? await store.records() { records = refreshed }
+                    }
+                }
+                completed += 1
+                matchingIDs.remove(item.id)
+                matchingProgress = MatchingProgress(completed: completed, total: eligible.count, autoAccepted: accepted, needsReview: review, failed: failed)
+            }
+            matchingIDs.removeAll()
+            matchingProgress = nil
+            matchingTask = nil
+        }
+    }
+
+    func cancelAutoMatch() {
+        matchingTask?.cancel()
+        matchingTask = nil
+        matchingIDs.removeAll()
+        matchingProgress = nil
+    }
+
+    func authorizeAndAutoMatch(_ items: [Material]) {
+        guard let store, !busy else { return }
+        let refs = items.filter { !$0.deleted && $0.metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata($0.metadata) }
+        guard !refs.isEmpty else {
+            message = "Select at least one Reference material to authorize for public lookup."
+            return
+        }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await store.setPublicLookup(refs, allowed: true)
+                records = try await store.records()
+                let updatedTargets = records.filter { r in refs.contains(where: { $0.id == r.id }) }
+                startAutoMatch(updatedTargets)
+            } catch {
+                message = error.localizedDescription
+            }
+        }
+    }
+
+    func acceptPendingCandidate(_ candidate: PendingMatchCandidate, for item: Material) {
+        guard let store, !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let completed = try await PublicCatalog().complete(candidate.toProposalStub())
+                let latest = try await store.records().first(where: { $0.id == item.id }) ?? item
+                var selected = completed.defaults(for: latest.metadata)
+                if !completed.metadata[.bibtex].isEmpty && latest.metadata[.bibtex].isEmpty { selected.insert("bibtex") }
+                try await store.applyCatalog(completed, selected: selected, to: latest)
+                records = try await store.records()
+            } catch {
+                message = error.localizedDescription
+            }
+        }
+    }
+
+    func rejectPendingMatch(for item: Material) {
+        guard let store, !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await store.rejectPendingMatch(for: item)
+                records = try await store.records()
+            } catch {
+                message = error.localizedDescription
+            }
+        }
+    }
+
+    func exportCitationAcceptanceReport() {
+        guard let store, !busy else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Citation Acceptance Report.md"
+        panel.directoryURL = store.root.appendingPathComponent("Exports", isDirectory: true)
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        guard panel.runModal() == .OK, let target = panel.url else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let rows = try await store.citationAcceptanceReport()
+                let markdown = LibraryStore.formatAcceptanceMarkdown(rows, sourceLabel: store.root.path)
+                try markdown.write(to: target, atomically: true, encoding: .utf8)
+                let jsonURL = target.deletingPathExtension().appendingPathExtension("json")
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                try encoder.encode(rows).write(to: jsonURL, options: .atomic)
+                message = "Saved private citation acceptance report for \(rows.count) records (Markdown and JSON)."
+            } catch {
                 message = error.localizedDescription
             }
         }

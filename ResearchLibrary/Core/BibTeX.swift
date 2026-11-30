@@ -1,37 +1,36 @@
 import Foundation
 
 enum CitationStatus: String, CaseIterable, Equatable {
-    case ready = "Ready"
+    case ready = "Verified / Ready"
+    case matching = "Matching"
+    case needsReview = "Needs review"
+    case lookupFailed = "Lookup failed"
+    case notAuthorized = "Public lookup not authorized"
     case notRequired = "Not required"
-    case identificationRequired = "Identification required"
-    case multipleMatches = "Multiple matches"
-    case incompleteMetadata = "Incomplete metadata"
-    case invalidBibTeX = "Invalid BibTeX"
-    case noProviderRecord = "No provider record"
-    case providerFailure = "Network or provider failure"
 
     var symbol: String {
         switch self {
         case .ready: return "checkmark.seal.fill"
+        case .matching: return "arrow.triangle.2.circlepath.circle"
+        case .needsReview: return "exclamationmark.circle.fill"
+        case .lookupFailed: return "wifi.exclamationmark"
+        case .notAuthorized: return "lock.circle"
         case .notRequired: return "minus.circle"
-        case .identificationRequired: return "magnifyingglass.circle"
-        case .multipleMatches: return "list.bullet.circle"
-        case .incompleteMetadata: return "exclamationmark.circle"
-        case .invalidBibTeX: return "xmark.octagon.fill"
-        case .noProviderRecord: return "questionmark.circle"
-        case .providerFailure: return "wifi.exclamationmark"
         }
     }
 }
 
 struct CitationAssessment: Equatable {
     let status: CitationStatus
+    let reason: String?
     let summary: String
     let detail: String
     let nextAction: String
     let provenance: String?
     let warnings: [String]
     let isExportable: Bool
+    let needsUserDecision: Bool
+    let pendingCandidates: [PendingMatchCandidate]
 }
 
 struct BibTeXExportResult {
@@ -349,20 +348,46 @@ enum BibTeX {
         return (citationKey, result)
     }
 
-    /// 5-level assessment: bibliographic identity, metadata completeness, BibTeX syntax, key consistency, typesetting safety.
-    static func assess(_ item: Material) -> CitationAssessment {
+    /// 5-level assessment mapped to the 6 clear workflow states:
+    /// Verified / Ready, Matching, Needs review, Lookup failed, Public lookup not authorized, Not required.
+    static func assess(_ item: Material, isMatching: Bool = false) -> CitationAssessment {
         let m = item.metadata
         if m.workflow == .analysis && m[.bibtex].isEmpty {
             return CitationAssessment(
                 status: .notRequired,
+                reason: nil,
                 summary: "Not required · citation optional for analysis notes",
                 detail: "Analysis notes require only a title, PDF, summary and Obsidian note.",
                 nextAction: "No citation action required.",
                 provenance: nil,
                 warnings: [],
-                isExportable: false
+                isExportable: false,
+                needsUserDecision: false,
+                pendingCandidates: []
             )
         }
+
+        if isMatching {
+            return CitationAssessment(
+                status: .matching,
+                reason: nil,
+                summary: "Matching online bibliographic records…",
+                detail: "Querying public providers and comparing candidates against local PDF evidence.",
+                nextAction: "Wait for matching to finish or cancel in the progress bar.",
+                provenance: nil,
+                warnings: [],
+                isExportable: !m[.bibtex].isEmpty && (try? key(in: m[.bibtex])) != nil,
+                needsUserDecision: false,
+                pendingCandidates: []
+            )
+        }
+
+        let storedCandidates: [PendingMatchCandidate] = {
+            guard let raw = m.providerEvidence?["Pending candidates JSON"],
+                  let data = raw.data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode([PendingMatchCandidate].self, from: data) else { return [] }
+            return decoded
+        }()
 
         if !m[.bibtex].isEmpty {
             let parsed: ParsedEntry
@@ -370,36 +395,45 @@ enum BibTeX {
                 parsed = try parseEntry(m[.bibtex])
             } catch {
                 return CitationAssessment(
-                    status: .invalidBibTeX,
-                    summary: "Invalid BibTeX · check syntax and delimiters",
+                    status: .needsReview,
+                    reason: "Invalid BibTeX",
+                    summary: "Needs review · Invalid BibTeX syntax",
                     detail: error.localizedDescription,
                     nextAction: "Open Edit BibTeX to fix syntax, or use Find Reference Online to fetch a clean entry.",
                     provenance: m.origins["bibtex"]?.rawValue,
                     warnings: [error.localizedDescription],
-                    isExportable: false
+                    isExportable: false,
+                    needsUserDecision: true,
+                    pendingCandidates: storedCandidates
                 )
             }
             if !m[.citationKey].isEmpty && m[.citationKey] != parsed.key {
                 let detail = "Saved citation key “\(m[.citationKey])” differs from entry key “\(parsed.key)”."
                 return CitationAssessment(
-                    status: .invalidBibTeX,
-                    summary: "Invalid BibTeX · citation key mismatch",
+                    status: .needsReview,
+                    reason: "Citation key mismatch",
+                    summary: "Needs review · citation key mismatch",
                     detail: detail,
                     nextAction: "Open Edit BibTeX to align the citation key with the entry.",
                     provenance: m.origins["bibtex"]?.rawValue,
                     warnings: [detail],
-                    isExportable: false
+                    isExportable: false,
+                    needsUserDecision: true,
+                    pendingCandidates: storedCandidates
                 )
             }
             if m.pendingFields?.contains("bibtex") == true {
                 return CitationAssessment(
-                    status: .incompleteMetadata,
-                    summary: "Incomplete citation · BibTeX awaiting confirmation",
+                    status: .needsReview,
+                    reason: "BibTeX awaiting confirmation",
+                    summary: "Needs review · BibTeX awaiting confirmation",
                     detail: "Confirm the saved BibTeX entry before exporting.",
                     nextAction: "Open Edit BibTeX and save to confirm.",
                     provenance: m.origins["bibtex"]?.rawValue,
                     warnings: [],
-                    isExportable: false
+                    isExportable: false,
+                    needsUserDecision: true,
+                    pendingCandidates: storedCandidates
                 )
             }
 
@@ -448,86 +482,112 @@ enum BibTeX {
 
             if !missingFields.isEmpty {
                 return CitationAssessment(
-                    status: .incompleteMetadata,
+                    status: .needsReview,
+                    reason: "Incomplete metadata",
                     summary: provenance + " · incomplete citation",
                     detail: "Missing " + missingFields.joined(separator: ", ") + ".",
-                    nextAction: "Use Find Reference Online to fetch complete metadata, or complete the missing fields in Edit BibTeX.",
+                    nextAction: "Use Find Reference Online to fetch complete metadata, or complete missing fields in Edit BibTeX.",
                     provenance: provenance,
                     warnings: warnings,
-                    isExportable: true
+                    isExportable: true,
+                    needsUserDecision: true,
+                    pendingCandidates: storedCandidates
                 )
             }
 
             if !warnings.isEmpty && !isCleanKey(parsed.key) {
                 return CitationAssessment(
-                    status: .invalidBibTeX,
-                    summary: "Invalid BibTeX · check key and LaTeX formatting",
+                    status: .needsReview,
+                    reason: "Invalid BibTeX key",
+                    summary: "Needs review · check citation key and LaTeX formatting",
                     detail: warnings.joined(separator: " "),
                     nextAction: "Open Edit BibTeX to clean the key or formatting.",
                     provenance: provenance,
                     warnings: warnings,
-                    isExportable: true
+                    isExportable: true,
+                    needsUserDecision: true,
+                    pendingCandidates: storedCandidates
                 )
             }
 
+            let autoNote = m.providerEvidence?["Auto-match decision"]
             return CitationAssessment(
                 status: .ready,
+                reason: nil,
                 summary: provenance,
-                detail: "Verified entry ready to copy and export (" + parsed.key + ").",
+                detail: autoNote ?? ("Verified entry ready to copy and export (" + parsed.key + ")."),
                 nextAction: "Copy BibTeX or export to a .bib file.",
                 provenance: provenance,
                 warnings: warnings,
-                isExportable: true
+                isExportable: true,
+                needsUserDecision: false,
+                pendingCandidates: []
             )
         }
 
-        // No saved BibTeX on a Reference material — check last recorded lookup diagnostic
+        // No saved BibTeX on a Reference material — check recorded automatic-matching / lookup state
         if let lastState = m.providerEvidence?["Last lookup status"] {
-            let reason = m.providerEvidence?["Last lookup detail"] ?? ""
+            let reason = m.providerEvidence?["Last lookup reason"] ?? lastState
+            let detail = m.providerEvidence?["Last lookup detail"] ?? ""
             switch lastState {
-            case CitationStatus.multipleMatches.rawValue:
+            case CitationStatus.needsReview.rawValue, "Multiple matches":
                 return CitationAssessment(
-                    status: .multipleMatches,
-                    summary: "Multiple matches · choose the exact edition or work",
-                    detail: reason.isEmpty ? "More than one candidate matched this reference." : reason,
-                    nextAction: "Open Find Reference Online to compare candidates and select the right record.",
-                    provenance: nil, warnings: [], isExportable: false
+                    status: .needsReview,
+                    reason: reason,
+                    summary: "Needs review · " + reason,
+                    detail: detail.isEmpty ? "Review the local PDF evidence alongside proposed candidates." : detail,
+                    nextAction: storedCandidates.isEmpty
+                        ? "Open Find Reference Online to locate or enter the citation."
+                        : "Accept, choose an alternative, reject, or enter BibTeX manually.",
+                    provenance: nil,
+                    warnings: [],
+                    isExportable: false,
+                    needsUserDecision: true,
+                    pendingCandidates: storedCandidates
                 )
-            case CitationStatus.noProviderRecord.rawValue:
+            case CitationStatus.lookupFailed.rawValue, "No provider record", "Network or provider failure":
                 return CitationAssessment(
-                    status: .noProviderRecord,
-                    summary: "No provider record found",
-                    detail: reason.isEmpty ? "No matching online record was found." : reason,
-                    nextAction: "Revise the query in Find Reference Online, generate local BibTeX from confirmed fields, or paste BibTeX manually.",
-                    provenance: nil, warnings: [], isExportable: false
-                )
-            case CitationStatus.providerFailure.rawValue:
-                return CitationAssessment(
-                    status: .providerFailure,
-                    summary: "Network or provider failure",
-                    detail: reason.isEmpty ? "The last online lookup failed transiently." : reason,
-                    nextAction: "Retry Find Reference Online when connected, or enter BibTeX manually.",
-                    provenance: nil, warnings: [], isExportable: false
+                    status: .lookupFailed,
+                    reason: reason,
+                    summary: "Lookup failed · " + reason,
+                    detail: detail.isEmpty ? "No reliable online bibliographic record could be retrieved." : detail,
+                    nextAction: "Retry automatic lookup, search manually in Find Reference Online, or enter BibTeX manually.",
+                    provenance: nil,
+                    warnings: [],
+                    isExportable: false,
+                    needsUserDecision: true,
+                    pendingCandidates: []
                 )
             default: break
             }
         }
 
-        if PublicIdentifier(m) != nil {
+        if m.publicLookupAllowed != true {
             return CitationAssessment(
-                status: .identificationRequired,
-                summary: "Ready to fetch from a public provider",
-                detail: "A public identifier is available to look up metadata and BibTeX online.",
-                nextAction: "Choose Find Reference Online to retrieve verified metadata and BibTeX.",
-                provenance: nil, warnings: [], isExportable: false
+                status: .notAuthorized,
+                reason: "Public lookup not authorized",
+                summary: "Public lookup not authorized",
+                detail: "Confirm this material is public to enable automatic bibliographic matching, or enter BibTeX manually.",
+                nextAction: "Authorize public lookup and auto-match, or open Find Reference Online.",
+                provenance: nil,
+                warnings: [],
+                isExportable: false,
+                needsUserDecision: false,
+                pendingCandidates: []
             )
         }
+
         return CitationAssessment(
-            status: .identificationRequired,
-            summary: "Identification required · search online or enter BibTeX",
-            detail: "No verified citation is saved yet.",
-            nextAction: "Choose Find Reference Online to search by title, authors, ISBN or identifier, or enter BibTeX manually.",
-            provenance: nil, warnings: [], isExportable: false
+            status: .needsReview,
+            reason: "Awaiting bibliographic match",
+            summary: "Authorized · ready for automatic matching",
+            detail: "Public lookup is authorized; run Auto-Match or Find Reference Online to retrieve metadata and BibTeX.",
+            nextAction: "Run Auto-Match or open Find Reference Online.",
+            provenance: nil,
+            warnings: [],
+            isExportable: false,
+            needsUserDecision: false,
+            pendingCandidates: []
         )
     }
 
@@ -612,10 +672,11 @@ enum BibTeX {
         var renamed: [(original: String, resolved: String, title: String)] = []
 
         for item in eligible {
-            // For library/collection exports, export saved BibTeX or complete confirmed references; skip unreviewed records cleanly.
+            // For library/collection exports, export saved BibTeX or explicitly confirmed references; skip unreviewed records cleanly.
             if !explicitSelection && item.metadata[.bibtex].isEmpty {
+                let isConfirmed = item.verified && (item.metadata.pendingFields?.isEmpty ?? true)
                 let a = assess(item)
-                if a.status != .ready {
+                if !isConfirmed || a.status == .needsReview || a.status == .lookupFailed {
                     skipped.append((item, a.summary))
                     continue
                 }

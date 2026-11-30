@@ -10,13 +10,11 @@ struct BackupEntry: Identifiable {
 
 enum LibraryBackup {
     static var support: URL {
-        #if DEBUG
         let env = ProcessInfo.processInfo.environment
         if env["RESEARCHLIBRARY_TEST_PREFERENCES"] != nil, let path = env["RESEARCHLIBRARY_TEST_BACKUP_HOME"] {
-            return URL(fileURLWithPath:path,isDirectory:true)
+            return URL(fileURLWithPath: path, isDirectory: true)
         }
-        #endif
-        return FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("ResearchLibrary")
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ResearchLibrary")
     }
     static var repository: URL { support.appendingPathComponent("RecoverySnapshots") }
 

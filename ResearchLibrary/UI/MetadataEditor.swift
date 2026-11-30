@@ -12,6 +12,7 @@ struct MetadataEditor: View {
     @State private var generatedSource: String?
     @State private var customType = false
     @State private var section = "Reference"
+    @State private var autoMatchAfterSave = false
 
     init(model: Workspace, session: EditorSession) {
         self.model = model
@@ -75,6 +76,12 @@ struct MetadataEditor: View {
             if !session.matches.isEmpty {
                 Text("Possible identifier match: " + model.records.filter { session.matches.contains($0.id) }.map(\.displayTitle).joined(separator: " · "))
                     .font(.callout).padding(.horizontal, 14).lineLimit(2)
+            }
+            if metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata(metadata) && metadata[.bibtex].isEmpty {
+                Toggle("Authorize public lookup & auto-match after saving", isOn: $autoMatchAfterSave)
+                    .font(.callout)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .accessibilityIdentifier("autoMatchAfterSave")
             }
             Divider()
             HStack {
@@ -305,6 +312,10 @@ struct MetadataEditor: View {
         metadata.collections = NSOrderedSet(array: entries(collections)).array.compactMap { $0 as? String }
         metadata.tags = NSOrderedSet(array: entries(tags)).array.compactMap { $0 as? String }
         metadata.pendingFields = keepPending.intersection(metadata.populatedKeys)
-        model.save(session, metadata, reading, generatedCitation: generatedSource == metadata[.bibtex])
+        let shouldAutoMatch = autoMatchAfterSave && metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata(metadata) && metadata[.bibtex].isEmpty
+        if shouldAutoMatch {
+            metadata.publicLookupAllowed = true
+        }
+        model.save(session, metadata, reading, generatedCitation: generatedSource == metadata[.bibtex], autoMatchAfterSave: shouldAutoMatch)
     }
 }

@@ -106,6 +106,12 @@ struct LibraryWindow: View {
         } message: { request in
             Text("\(request.url.path) uses schema v\(request.version). ResearchLibrary will save a verified database copy in Backups, then upgrade the catalog to v4.")
         }
+        .confirmationDialog("Move \(model.trashConfirmation.count) selected materials to Recently Deleted?",
+                            isPresented: Binding(get: { !model.trashConfirmation.isEmpty }, set: { if !$0 { model.trashConfirmation = [] } }),
+                            titleVisibility: .visible, presenting: model.trashConfirmation) { items in
+            Button("Move to Recently Deleted", role: .destructive) { model.manage(items, .trash) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("You can restore them from Recently Deleted in the sidebar.") }
         .confirmationDialog("Permanently delete \(model.purgeSelection.count) selected reference(s)?",
                             isPresented: Binding(get: { !model.purgeSelection.isEmpty }, set: { if !$0 { model.purgeSelection = [] } }),
                             titleVisibility: .visible, presenting: model.purgeSelection) { items in
@@ -212,16 +218,31 @@ struct LibraryWindow: View {
             }.padding(14)
             Divider()
             if model.visible.isEmpty {
+                let trashedOnlyCount = model.scope != .deleted && !model.records.isEmpty && model.records.allSatisfy(\.deleted)
+                    ? model.scopeCounts[.deleted, default: 0] : 0
                 VStack(spacing: 10) {
-                    Image(systemName: model.records.isEmpty ? "tray" : "magnifyingglass").font(.title).foregroundStyle(.secondary)
-                    Text(model.scope == .deleted ? "Recently Deleted is empty" : model.records.isEmpty ? "Your library is empty" : "No matching materials").font(.headline)
-                    if model.filters != CatalogFilters() { Button("Clear Filters") { model.filters = CatalogFilters() } }
-                    if model.records.isEmpty && model.scope != .deleted {
-                        Button("Import PDF Files…") { model.importPDF() }
-                        Button("Import Directory…") { model.importFolder() }
-                        Text("Or drop files and folders here.").font(.caption).foregroundStyle(.secondary)
+                    if trashedOnlyCount > 0 {
+                        Image(systemName: "trash").font(.title).foregroundStyle(.secondary)
+                        Text("All \(trashedOnlyCount) \(trashedOnlyCount == 1 ? "material is" : "materials are") in Recently Deleted").font(.headline)
+                        Text("Open Recently Deleted to inspect or restore them to your library.")
+                            .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Button("Open Recently Deleted") {
+                            model.scope = .deleted
+                            model.selectedID = model.visible.first?.id
+                        }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("openRecentlyDeleted")
+                    } else {
+                        Image(systemName: model.records.isEmpty ? "tray" : "magnifyingglass").font(.title).foregroundStyle(.secondary)
+                        Text(model.scope == .deleted ? "Recently Deleted is empty" : model.records.isEmpty ? "Your library is empty" : "No matching materials").font(.headline)
+                        if model.filters != CatalogFilters() { Button("Clear Filters") { model.filters = CatalogFilters() } }
+                        if model.records.isEmpty && model.scope != .deleted {
+                            Button("Import PDF Files…") { model.importPDF() }
+                            Button("Import Directory…") { model.importFolder() }
+                            Text("Or drop files and folders here.").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }.padding(.horizontal, 16).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(model.visible, selection: $listSelection) { item in
                     VStack(alignment: .leading, spacing: 5) {
@@ -235,12 +256,17 @@ struct LibraryWindow: View {
                             Spacer()
                             if item.usesFilename { Text("Unverified filename") }
                             if item.metadata.workflow == .reference {
-                                let cite = BibTeX.assess(item)
-                                Image(systemName: cite.status.symbol)
-                                    .foregroundStyle(cite.status == .ready ? .green : (cite.status == .invalidBibTeX || cite.status == .providerFailure ? .red : .secondary))
-                                    .help("Citation: " + cite.summary)
+                                let isMatching = model.matchingIDs.contains(item.id)
+                                if isMatching {
+                                    ProgressView().controlSize(.mini).help("Matching online bibliographic records…")
+                                } else {
+                                    let cite = BibTeX.assess(item)
+                                    Image(systemName: cite.status.symbol)
+                                        .foregroundStyle(citationRowColor(cite.status))
+                                        .help("Citation: " + cite.summary)
+                                }
                             }
-                            if !item.reviewReasons.isEmpty {
+                            if !model.matchingIDs.contains(item.id) && !item.reviewReasons.isEmpty {
                                 Image(systemName: "checklist").help(item.reviewReasons.joined(separator: " · "))
                             }
                             if item.pdfPath != nil || item.location != nil { Image(systemName: "paperclip") }
@@ -255,18 +281,42 @@ struct LibraryWindow: View {
                     ManagementActions(model: model, items: model.visible.filter { ids.contains($0.id) })
                 }
             }
+            if let prog = model.matchingProgress {
+                Divider()
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Matching \(prog.completed)/\(prog.total) · \(prog.autoAccepted) verified · \(prog.needsReview) review")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer()
+                    Button("Cancel") { model.cancelAutoMatch() }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("cancelAutoMatch")
+                }.padding(.horizontal, 14).padding(.vertical, 6).background(.quaternary.opacity(0.35))
+            }
             Divider()
             HStack {
                 Text("\(model.visible.count) \(model.visible.count == 1 ? "material" : "materials")")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                if model.selectionIDs.count > 1 && model.scope != .deleted {
-                    let chosen = model.visible.filter { model.selectionIDs.contains($0.id) }
-                    Button("Find References Online (\(chosen.count))…") {
-                        model.batchCitation = BatchCitationRequest(items: chosen)
+                if model.scope != .deleted {
+                    if model.selectionIDs.count > 1 {
+                        let chosen = model.visible.filter { model.selectionIDs.contains($0.id) }
+                        Button("Auto-Match (\(chosen.count))…") {
+                            model.batchCitation = BatchCitationRequest(items: chosen)
+                        }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("batchFindReferences")
+                    } else {
+                        let unverified = model.visible.filter { !$0.deleted && $0.metadata.workflow == .reference && BibTeX.assess($0).status != .ready }
+                        if !unverified.isEmpty {
+                            Button("Auto-Match…") {
+                                model.batchCitation = BatchCitationRequest(items: model.visible)
+                            }
+                            .controlSize(.small)
+                            .help("Authorize public references and automatically resolve citations in this view")
+                            .accessibilityIdentifier("scopeAutoMatch")
+                        }
                     }
-                    .controlSize(.small)
-                    .accessibilityIdentifier("batchFindReferences")
                 }
                 Menu("Import") {
                     Button("Register Research Directory…") { model.registerDirectory() }
@@ -281,5 +331,15 @@ struct LibraryWindow: View {
         .onChange(of: model.selectionIDs, initial: true) { _, ids in listSelection = ids }
         .onChange(of: listSelection) { _, ids in model.select(ids) }
         .background { Button("Find") { searching = true }.keyboardShortcut("f").hidden() }
+    }
+
+    private func citationRowColor(_ status: CitationStatus) -> Color {
+        switch status {
+        case .ready: return .green
+        case .matching: return .blue
+        case .needsReview: return .orange
+        case .lookupFailed: return .red
+        case .notAuthorized, .notRequired: return .secondary
+        }
     }
 }

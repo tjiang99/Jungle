@@ -12,37 +12,32 @@ struct BatchCitationSheet: View {
     struct Row: Identifiable {
         let id: UUID
         let item: Material
-        var query: String
-        var authors: String
+        var evidenceSummary: String
+        var authorized: Bool
         var status: RowStatus
-        var proposal: CatalogProposal?
         var candidates: [CatalogProposal] = []
-        var applySelected: Bool = false
+        var appliedKey: String = ""
         var detail: String = ""
     }
 
     enum RowStatus: String {
-        case pending = "Pending"
+        case eligible = "Ready to match"
         case skippedAnalysis = "Not required"
-        case skippedExisting = "Preserved"
-        case skippedNoEvidence = "Identification required"
-        case running = "Searching…"
-        case ready = "Ready"
-        case multipleMatches = "Multiple matches"
-        case noRecord = "No provider record"
-        case failed = "Network or provider failure"
+        case skippedExisting = "Verified / Ready"
+        case skippedNoEvidence = "Insufficient evidence"
+        case matching = "Matching"
+        case autoAccepted = "Verified / Ready (auto)"
+        case needsReview = "Needs review"
+        case lookupFailed = "Lookup failed"
 
         var symbol: String {
             switch self {
-            case .pending: return "clock"
+            case .eligible: return "clock"
             case .skippedAnalysis: return "minus.circle"
-            case .skippedExisting: return "checkmark.seal.fill"
-            case .skippedNoEvidence: return "magnifyingglass.circle"
-            case .running: return "arrow.triangle.2.circlepath"
-            case .ready: return "checkmark.circle.fill"
-            case .multipleMatches: return "list.bullet.circle"
-            case .noRecord: return "questionmark.circle"
-            case .failed: return "wifi.exclamationmark"
+            case .skippedExisting, .autoAccepted: return "checkmark.seal.fill"
+            case .skippedNoEvidence, .needsReview: return "exclamationmark.circle.fill"
+            case .matching: return "arrow.triangle.2.circlepath.circle"
+            case .lookupFailed: return "wifi.exclamationmark"
             }
         }
     }
@@ -51,35 +46,68 @@ struct BatchCitationSheet: View {
     @State private var started = false
     @State private var running = false
     @State private var progress = 0
-    @State private var publicConsent = false
+    @State private var totalSelected = 0
     @State private var task: Task<Void, Never>?
     @State private var errorMessage: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Find references online (batch)").font(.title2.bold())
+                Text("Authorize & auto-match public references").font(.title2.bold())
                 Spacer()
                 if started {
-                    Text("\(progress) of \(eligibleCount) checked").font(.callout).foregroundStyle(.secondary)
+                    Text("\(progress) of \(totalSelected) checked").font(.callout).foregroundStyle(.secondary)
                 }
             }
 
             if !started {
-                Text("Review what will be sent to public bibliography providers (INSPIRE-HEP, Crossref, DataCite, arXiv, Open Library). Analysis notes and records with valid saved BibTeX are skipped automatically.").font(.callout).foregroundStyle(.secondary)
+                Text("Check the public Reference materials you want to authorize for online bibliographic matching. Reliable matches apply verified metadata and BibTeX automatically; ambiguous or conflicting records are routed to Needs review. Analysis notes and existing verified citations are never sent externally.")
+                    .font(.callout).foregroundStyle(.secondary)
+
+                if eligibleRowsCount > 0 {
+                    HStack(spacing: 10) {
+                        Button("Select All References (\(eligibleRowsCount))") {
+                            for i in rows.indices where rows[i].status == .eligible { rows[i].authorized = true }
+                        }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("selectAllReferences")
+                        Button("Deselect All") {
+                            for i in rows.indices where rows[i].status == .eligible { rows[i].authorized = false }
+                        }
+                        .controlSize(.small)
+                        Spacer()
+                        Text("\(selectedCount) selected").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
-                        ForEach(rows) { row in
+                        ForEach($rows) { $row in
                             HStack(alignment: .top, spacing: 8) {
-                                Image(systemName: row.status.symbol)
-                                    .foregroundStyle(color(for: row.status))
-                                    .frame(width: 18)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(row.item.displayTitle).font(.headline).lineLimit(1)
-                                    if row.status == .pending {
-                                        Text("Public query: " + row.query + (row.authors.isEmpty ? "" : " · " + row.authors))
-                                            .font(.caption).foregroundStyle(.secondary)
-                                    } else {
+                                if row.status == .eligible {
+                                    Toggle(isOn: $row.authorized) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            HStack(spacing: 6) {
+                                                Text(row.item.displayTitle).font(.headline).lineLimit(1)
+                                                if row.item.metadata.publicLookupAllowed == true {
+                                                    Text("Authorized")
+                                                        .font(.caption2.weight(.medium))
+                                                        .padding(.horizontal, 6).padding(.vertical, 1)
+                                                        .background(Color.blue.opacity(0.14), in: Capsule())
+                                                        .foregroundStyle(.blue)
+                                                }
+                                            }
+                                            Text(row.item.metadata.typeName + " · " + row.evidenceSummary)
+                                                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                        }
+                                    }
+                                    .accessibilityIdentifier("authorizeRow-" + row.item.id.uuidString)
+                                } else {
+                                    Image(systemName: row.status.symbol)
+                                        .foregroundStyle(color(for: row.status))
+                                        .frame(width: 18)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(row.item.displayTitle).font(.headline).lineLimit(1)
                                         Text(row.status.rawValue + " · " + row.detail)
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
@@ -89,27 +117,29 @@ struct BatchCitationSheet: View {
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Toggle("I confirm that the listed lookup queries are for public research materials", isOn: $publicConsent)
-                    .disabled(eligibleCount == 0)
             } else {
                 if running {
-                    ProgressView(value: Double(progress), total: Double(max(1, eligibleCount)))
+                    ProgressView(value: Double(progress), total: Double(max(1, totalSelected)))
                 }
+                let autoCount = rows.filter { $0.status == .autoAccepted }.count
+                let reviewCount = rows.filter { $0.status == .needsReview || $0.status == .skippedNoEvidence }.count
+                let failCount = rows.filter { $0.status == .lookupFailed }.count
+                Text("\(autoCount) automatically verified · \(reviewCount) needs review · \(failCount) lookup failed")
+                    .font(.callout).foregroundStyle(.secondary)
+
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
-                        ForEach($rows) { $row in
+                        ForEach(rows) { row in
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(alignment: .firstTextBaseline) {
-                                    if row.status == .ready, row.proposal != nil {
-                                        Toggle(isOn: $row.applySelected) {
-                                            Text(row.item.displayTitle).font(.headline).lineLimit(2)
-                                        }
+                                    if row.status == .matching {
+                                        ProgressView().controlSize(.small)
                                     } else {
-                                        Label(row.item.displayTitle, systemImage: row.status.symbol)
-                                            .font(.headline).lineLimit(2)
+                                        Image(systemName: row.status.symbol).foregroundStyle(color(for: row.status))
                                     }
+                                    Text(row.item.displayTitle).font(.headline).lineLimit(2)
                                     Spacer()
-                                    Text(row.status.rawValue)
+                                    Text(row.status == .autoAccepted ? "Verified / Ready" : row.status.rawValue)
                                         .font(.caption.weight(.medium))
                                         .padding(.horizontal, 7).padding(.vertical, 2)
                                         .background(color(for: row.status).opacity(0.14), in: Capsule())
@@ -119,26 +149,15 @@ struct BatchCitationSheet: View {
                                 if !row.detail.isEmpty {
                                     Text(row.detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                                 }
-
-                                if let p = row.proposal, row.status == .ready {
-                                    let m = p.metadata
-                                    let summary = [
-                                        m[.citationKey].isEmpty ? "" : "Key: " + m[.citationKey],
-                                        m[.year],
-                                        [m[.journal], m[.bookTitle], m[.publisher]].first(where: { !$0.isEmpty }) ?? "",
-                                        m[.doi].isEmpty ? (m[.arxiv].isEmpty ? "" : "arXiv:" + m[.arxiv]) : "DOI:" + m[.doi],
-                                        p.origin.rawValue
-                                    ].filter { !$0.isEmpty }.joined(separator: " · ")
-                                    Text(summary).font(.caption).foregroundStyle(.secondary)
-                                    if let note = p.citationNote {
-                                        Text(note).font(.caption2).foregroundStyle(.orange)
-                                    }
+                                if !row.appliedKey.isEmpty {
+                                    Text("Saved citation key: " + row.appliedKey).font(.caption).foregroundStyle(.green)
                                 }
 
-                                if row.status == .multipleMatches && !row.candidates.isEmpty {
+                                if row.status == .needsReview && !row.candidates.isEmpty {
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text("Select the matching record:").font(.caption.bold())
-                                        ForEach(row.candidates.prefix(5)) { cand in
+                                        Text("Select the matching record now, or close to compare side-by-side in Needs review:")
+                                            .font(.caption.bold())
+                                        ForEach(row.candidates.prefix(4)) { cand in
                                             let cm = cand.metadata
                                             Button { selectCandidate(cand, for: row.id) } label: {
                                                 HStack {
@@ -148,9 +167,12 @@ struct BatchCitationSheet: View {
                                                             .font(.caption2).foregroundStyle(.secondary)
                                                     }
                                                     Spacer()
-                                                    Text("Select").font(.caption)
+                                                    Text("Accept").font(.caption.weight(.medium))
                                                 }.padding(6).background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 6))
-                                            }.buttonStyle(.plain).disabled(running)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .disabled(running)
+                                            .accessibilityIdentifier("batchAccept-" + cand.candidateIdentifier)
                                         }
                                     }
                                 }
@@ -167,34 +189,41 @@ struct BatchCitationSheet: View {
 
             HStack {
                 if running {
-                    Button("Cancel Search") { task?.cancel() }
+                    Button("Cancel Matching") { task?.cancel() }
+                        .accessibilityIdentifier("cancelBatchAutoMatch")
                 }
-                Button("Close") { task?.cancel(); model.batchCitation = nil }
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(model.busy)
+                if !started {
+                    Button("Close") { task?.cancel(); model.batchCitation = nil }
+                        .keyboardShortcut(.cancelAction)
+                }
                 Spacer()
                 if !started {
-                    Button("Start Batch Lookup (\(eligibleCount))") { begin() }
+                    Button("Authorize & Auto-Match (\(selectedCount))") { begin() }
                         .buttonStyle(.borderedProminent)
-                        .disabled(!publicConsent || eligibleCount == 0)
+                        .disabled(selectedCount == 0)
                         .keyboardShortcut(.defaultAction)
+                        .accessibilityIdentifier("startAutoMatchBatch")
                 } else {
-                    let count = rows.filter { $0.applySelected && $0.proposal != nil }.count
-                    Button("Apply Selected (\(count))") { applyAll() }
+                    Button(running ? "Close" : "Done") { task?.cancel(); model.batchCitation = nil }
                         .buttonStyle(.borderedProminent)
-                        .disabled(running || model.busy || count == 0)
+                        .disabled(running)
                         .keyboardShortcut(.defaultAction)
+                        .accessibilityIdentifier("doneAutoMatchBatch")
                 }
             }
         }
         .padding(18)
-        .frame(minWidth: 540, idealWidth: 720, minHeight: 420, idealHeight: 580)
+        .frame(minWidth: 580, idealWidth: 740, minHeight: 440, idealHeight: 600)
         .onAppear(perform: prepareRows)
         .onDisappear { task?.cancel() }
     }
 
-    private var eligibleCount: Int {
-        rows.filter { $0.status == .pending || $0.status == .running || $0.status == .ready || $0.status == .multipleMatches || $0.status == .noRecord || $0.status == .failed }.count
+    private var eligibleRowsCount: Int {
+        rows.filter { $0.status == .eligible }.count
+    }
+
+    private var selectedCount: Int {
+        rows.filter { $0.status == .eligible && $0.authorized }.count
     }
 
     private func prepareRows() {
@@ -202,78 +231,103 @@ struct BatchCitationSheet: View {
         rows = request.items.map { item in
             let m = item.metadata
             if m.workflow == .analysis || PublicIdentifier.isInternalMetadata(m) {
-                return Row(id: item.id, item: item, query: "", authors: "", status: .skippedAnalysis, detail: "Analysis notes do not require citations.")
+                return Row(id: item.id, item: item, evidenceSummary: "", authorized: false, status: .skippedAnalysis, detail: "Analysis notes stay local and do not require citations.")
             }
             if !m[.bibtex].isEmpty && BibTeX.assess(item).status == .ready {
-                return Row(id: item.id, item: item, query: "", authors: "", status: .skippedExisting, detail: "Existing valid citation (\(m[.citationKey])) preserved.")
+                return Row(id: item.id, item: item, evidenceSummary: "", authorized: false, status: .skippedExisting, detail: "Existing verified citation (\(m[.citationKey])) preserved.")
             }
-            let exact = PublicIdentifier.options(m, includePending: true).first { $0.field != .title }
-            let query = exact.map { $0.field == .inspire ? "INSPIRE " + $0.value : $0.value } ?? m[.title]
-            let authors = !m.authors.isEmpty ? m.authors.prefix(3).joined(separator: "; ") : m[.collaboration]
-            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (exact == nil && TitleEvidence.rejected(query)) {
-                return Row(id: item.id, item: item, query: "", authors: "", status: .skippedNoEvidence, detail: "Add a title, author, DOI, arXiv ID, or ISBN before searching.")
+            let route = AutoMatchEngine.preferredRoute(for: m)
+            let evidence: String
+            switch route {
+            case .exactIdentifier(let field, let value):
+                evidence = "\(field.label): \(value)"
+            case .isbn(let value):
+                evidence = "ISBN: \(value)"
+            case .titleAndCreator(let title, let creator):
+                evidence = "Title + authors: \(title) · \(creator)"
+            case .titleOnly(let title):
+                evidence = "Title only (will require review): \(title)"
+            case .insufficient:
+                return Row(id: item.id, item: item, evidenceSummary: "", authorized: false, status: .skippedNoEvidence, detail: "No reliable title, author, or public identifier extracted yet.")
             }
-            return Row(id: item.id, item: item, query: query, authors: authors, status: .pending)
+            // Privacy rule: pre-check ONLY records already authorized by the user! Never assume all references are public.
+            return Row(
+                id: item.id,
+                item: item,
+                evidenceSummary: evidence,
+                authorized: m.publicLookupAllowed == true,
+                status: .eligible
+            )
         }
-        let eligible = rows.filter { $0.status == .pending }
-        publicConsent = !eligible.isEmpty && eligible.allSatisfy { $0.item.metadata.publicLookupAllowed == true }
     }
 
     private func begin() {
+        guard let store = model.store else { return }
+        let selectedIndices = rows.indices.filter { rows[$0].status == .eligible && rows[$0].authorized }
+        guard !selectedIndices.isEmpty else { return }
+        totalSelected = selectedIndices.count
+        progress = 0
         started = true
         running = true
         errorMessage = nil
+
+        let itemsToAuthorize = selectedIndices.map { rows[$0].item }
         task = Task {
             defer { running = false }
+            do {
+                try await store.setPublicLookup(itemsToAuthorize, allowed: true)
+                model.records = try await store.records()
+            } catch {
+                errorMessage = error.localizedDescription
+                return
+            }
+
             let catalog = PublicCatalog()
-            for index in rows.indices where rows[index].status == .pending {
+            for index in selectedIndices {
                 do {
                     try Task.checkCancellation()
-                    rows[index].status = .running
-                    let row = rows[index]
-                    let discovery = try await catalog.discover(query: row.query, authors: row.authors, localMetadata: row.item.metadata)
+                    rows[index].status = .matching
+                    rows[index].detail = "Querying public providers and verifying against local PDF evidence…"
+                    let latest = try await store.records().first(where: { $0.id == rows[index].item.id }) ?? rows[index].item
+                    let decision = try await AutoMatchEngine.match(item: latest, pdfURL: store.pdfURL(for: latest), catalog: catalog)
                     try Task.checkCancellation()
-                    switch discovery.outcome {
-                    case .exact(let p):
-                        let completed = try await catalog.complete(p)
-                        rows[index].proposal = completed.keepingSavedKey(row.item.metadata)
-                        rows[index].status = .ready
-                        rows[index].applySelected = !completed.metadata[.bibtex].isEmpty
-                        rows[index].detail = completed.matchSummary.isEmpty ? "Verified via " + completed.origin.rawValue : completed.matchSummary
-                    case .likely(let p, let alts):
-                        if alts.isEmpty {
-                            let completed = try await catalog.complete(p)
-                            rows[index].proposal = completed.keepingSavedKey(row.item.metadata)
-                            rows[index].status = .ready
-                            rows[index].applySelected = !completed.metadata[.bibtex].isEmpty
-                            rows[index].detail = completed.matchSummary.isEmpty ? "Likely match via " + completed.origin.rawValue : completed.matchSummary
-                        } else {
-                            rows[index].candidates = [p] + alts
-                            rows[index].status = .multipleMatches
-                            rows[index].detail = "Multiple plausible candidates found. Pick the right work below."
-                        }
-                    case .ambiguous(let list):
-                        rows[index].candidates = list
-                        rows[index].status = .multipleMatches
-                        rows[index].detail = "\(list.count) matching candidates found. Choose one below."
-                    case .unresolved(let reason):
-                        rows[index].status = discovery.hadNetworkFailure ? .failed : .noRecord
+                    try await store.applyAutoMatch(decision, to: latest)
+                    let refreshed = try await store.records()
+                    model.records = refreshed
+                    let updated = refreshed.first(where: { $0.id == latest.id })
+                    switch decision {
+                    case .autoAccept(_, let reason):
+                        rows[index].status = .autoAccepted
+                        rows[index].appliedKey = updated?.metadata[.citationKey] ?? ""
                         rows[index].detail = reason
+                    case .needsReview(let reason, let detail, let candidates, _):
+                        rows[index].status = .needsReview
+                        rows[index].candidates = candidates
+                        rows[index].detail = reason + " · " + detail
+                    case .lookupFailed(let reason, let detail, _):
+                        rows[index].status = .lookupFailed
+                        rows[index].detail = reason + " · " + detail
+                    case .preserved(let reason):
+                        rows[index].status = .skippedExisting
+                        rows[index].detail = reason
+                    case .notAuthorized:
+                        rows[index].status = .eligible
+                        rows[index].detail = "Public lookup not authorized."
+                    case .notRequired:
+                        rows[index].status = .skippedAnalysis
+                        rows[index].detail = "Not required."
                     }
+                } catch is CancellationError {
+                    errorMessage = "Automatic matching cancelled. Already verified matches remain saved."
+                    if rows[index].status == .matching { rows[index].status = .eligible; rows[index].detail = "Cancelled" }
+                    break
                 } catch {
-                    if Task.isCancelled {
-                        errorMessage = "Batch lookup cancelled. Completed matches below can still be applied."
-                        rows[index].status = .pending
-                        break
-                    }
-                    if case CatalogFailure.missing = error {
-                        rows[index].status = .noRecord
-                    } else if case CatalogFailure.ambiguous = error {
-                        rows[index].status = .multipleMatches
-                    } else {
-                        rows[index].status = .failed
-                    }
+                    rows[index].status = .lookupFailed
                     rows[index].detail = error.localizedDescription
+                    if let latest = try? await store.records().first(where: { $0.id == rows[index].item.id }) {
+                        try? await store.recordLookupDiagnostic(.lookupFailed, reason: "Network or provider failure", detail: error.localizedDescription, for: latest)
+                        if let refreshed = try? await store.records() { model.records = refreshed }
+                    }
                 }
                 progress += 1
             }
@@ -281,70 +335,38 @@ struct BatchCitationSheet: View {
     }
 
     private func selectCandidate(_ cand: CatalogProposal, for rowID: UUID) {
-        guard let idx = rows.firstIndex(where: { $0.id == rowID }) else { return }
+        guard let store = model.store, let idx = rows.firstIndex(where: { $0.id == rowID }) else { return }
         running = true
-        rows[idx].status = .running
+        rows[idx].status = .matching
+        rows[idx].detail = "Retrieving verified metadata and BibTeX…"
         task = Task {
             defer { running = false }
             do {
                 let completed = try await PublicCatalog().complete(cand)
-                rows[idx].proposal = completed.keepingSavedKey(rows[idx].item.metadata)
-                rows[idx].status = .ready
-                rows[idx].applySelected = true
-                rows[idx].detail = "Selected · " + completed.origin.rawValue
+                let latest = try await store.records().first(where: { $0.id == rows[idx].item.id }) ?? rows[idx].item
+                var toApply = completed.defaults(for: latest.metadata)
+                if !completed.metadata[.bibtex].isEmpty && latest.metadata[.bibtex].isEmpty { toApply.insert("bibtex") }
+                try await store.applyCatalog(completed, selected: toApply, to: latest)
+                let refreshed = try await store.records()
+                model.records = refreshed
+                rows[idx].status = .autoAccepted
+                rows[idx].candidates = []
+                rows[idx].appliedKey = refreshed.first(where: { $0.id == latest.id })?.metadata[.citationKey] ?? ""
+                rows[idx].detail = "Verified and saved via " + completed.origin.rawValue
             } catch {
-                rows[idx].status = .failed
+                rows[idx].status = .lookupFailed
                 rows[idx].detail = error.localizedDescription
-            }
-        }
-    }
-
-    private func applyAll() {
-        guard let store = model.store else { return }
-        model.busy = true
-        errorMessage = nil
-        Task {
-            defer { model.busy = false }
-            do {
-                let latestByID = Dictionary(uniqueKeysWithValues: try await store.records().map { ($0.id, $0) })
-                for row in rows where row.applySelected {
-                    guard let prop = row.proposal, let latest = latestByID[row.item.id] else { continue }
-                    let defaults = prop.defaults(for: latest.metadata)
-                    var toApply = defaults
-                    if !prop.metadata[.bibtex].isEmpty && latest.metadata[.bibtex].isEmpty {
-                        toApply.insert("bibtex")
-                    }
-                    try await store.applyCatalog(prop, selected: toApply, to: latest)
-                }
-                // Record non-destructive lookup diagnostics for unresolved/ambiguous rows
-                let refreshedByID = Dictionary(uniqueKeysWithValues: try await store.records().map { ($0.id, $0) })
-                for row in rows where !row.applySelected {
-                    guard let latest = refreshedByID[row.item.id], latest.metadata[.bibtex].isEmpty else { continue }
-                    switch row.status {
-                    case .multipleMatches:
-                        try? await store.recordLookupDiagnostic(.multipleMatches, detail: row.detail, for: latest)
-                    case .noRecord:
-                        try? await store.recordLookupDiagnostic(.noProviderRecord, detail: row.detail, for: latest)
-                    case .failed:
-                        try? await store.recordLookupDiagnostic(.providerFailure, detail: row.detail, for: latest)
-                    default: break
-                    }
-                }
-                model.records = try await store.records()
-                model.batchCitation = nil
-            } catch {
-                errorMessage = error.localizedDescription
             }
         }
     }
 
     private func color(for status: RowStatus) -> Color {
         switch status {
-        case .ready, .skippedExisting: return .green
-        case .skippedAnalysis, .pending: return .secondary
-        case .running: return .blue
-        case .multipleMatches, .skippedNoEvidence: return .orange
-        case .noRecord, .failed: return .red
+        case .autoAccepted, .skippedExisting: return .green
+        case .skippedAnalysis, .eligible: return .secondary
+        case .matching: return .blue
+        case .needsReview, .skippedNoEvidence: return .orange
+        case .lookupFailed: return .red
         }
     }
 }

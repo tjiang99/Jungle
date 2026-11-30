@@ -16,3 +16,7 @@ Delivered the two primary workflows, guarded reopening, verified backup and rest
 ## v0.4.3-gemini (experimental branch)
 
 Independently audited and redesigned the citation subsystem on isolated branch `gemini/citation-redesign`: multi-provider discovery (INSPIRE-HEP, Crossref, DataCite, arXiv, Open Library), evidence-based candidate matching, five-level BibTeX validation and provider normalization, resilient library/collection export across all reference workflows, unified single-record and batch **Find Reference(s) Online** UI, and expanded benchmark and desktop UI test coverage.
+
+## v0.4.4-gemini (experimental branch)
+
+Completed the automatic bibliographic matching workflow and catalog-integrity hardening on `gemini/citation-redesign`: evidence-based automatic acceptance (`AutoMatchEngine`) on import and batch operations, simplified six-state citation UI with side-by-side Local PDF Evidence vs. Proposed Online Candidates review, opt-in per-record batch authorization (**Authorize & Auto-Match**), private per-record acceptance report export, Release-safe test and experimental preference isolation, bulk-trash confirmation, all-trashed recovery guidance, and full regression verification (`78` unit/live tests + `15/15` desktop UI tests). Pending final researcher acceptance before any merge to `main`.

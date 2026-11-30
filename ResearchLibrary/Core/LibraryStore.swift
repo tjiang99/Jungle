@@ -161,6 +161,7 @@ actor LibraryStore {
             }
             try db.execute("INSERT INTO materials (\(Self.columns),doi_key,arxiv_key) VALUES (?,?,?,?,?,1,?,?,?,?,?,?)",
                            [id.uuidString, json, reading.rawValue, now, now, confirmed && reviewed.pendingFields?.isEmpty == true ? "1" : "0", relative, draft?.hash, draft?.originalName, reviewed.identifier(.doi), reviewed.identifier(.arxiv)])
+            try recordCatalogCounts(event: "insert")
             return id
         }
     }
@@ -202,8 +203,8 @@ extension LibraryStore {
                             throw LibraryError.message("The managed PDF is missing or has changed. Repair its copy before restoring the reference.")
                         }
                     }
-                    try db.execute("UPDATE materials SET deleted=?, revision=revision+1 WHERE id=? AND revision=? AND deleted=?",
-                                   [restore ? "0" : "1"] + match + [restore ? "1" : "0"])
+                    try db.execute("UPDATE materials SET deleted=?, modified=?, revision=revision+1 WHERE id=? AND revision=? AND deleted=?",
+                                   [restore ? "0" : "1", String(Date().timeIntervalSince1970)] + match + [restore ? "1" : "0"])
                 case .removeFromCollection(let path):
                     var metadata = item.metadata
                     metadata.collections.removeAll { $0 == path || $0.hasPrefix(path + "/") }
@@ -224,6 +225,14 @@ extension LibraryStore {
                     throw LibraryError.message("The selection changed. Refresh your selection and try again.")
                 }
             }
+            let eventName: String
+            switch operation {
+            case .trash: eventName = "trash(\(items.count))"
+            case .restore: eventName = "restore(\(items.count))"
+            case .purge: eventName = "purge(\(items.count))"
+            case .removeFromCollection: eventName = "removeFromCollection(\(items.count))"
+            }
+            try recordCatalogCounts(event: eventName)
         }
         if case .purge = operation {
             do { try Self.finishRemovals(root: root, db: db); cleanupWarning = nil }
@@ -276,7 +285,54 @@ extension LibraryStore {
     }
 }
 
+struct CatalogCountSnapshot: Equatable {
+    let active: Int
+    let deleted: Int
+    let previousActive: Int
+    let lastEvent: String?
+}
+
+struct CitationAcceptanceRow: Codable {
+    let index: Int
+    let uuid: String
+    let workflow: String
+    let materialType: String
+    let displayTitle: String
+    let publicLookupAuthorized: Bool
+    let identificationEvidence: String
+    let selectedOnlineRecord: String
+    let decision: String
+    let decisionReason: String
+    let citationStatus: String
+    let bibtexAvailable: Bool
+    let bibtexValid: Bool
+    let citationKey: String
+    let remainingUserAction: String
+}
+
 extension LibraryStore {
+    func recordCatalogCounts(event: String) throws {
+        let counts = try db.rows("SELECT COALESCE(SUM(CASE WHEN deleted=0 THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN deleted=1 THEN 1 ELSE 0 END),0) FROM materials") {
+            (Int($0.text(0) ?? "") ?? 0, Int($0.text(1) ?? "") ?? 0)
+        }.first ?? (0, 0)
+        let prev = try db.rows("SELECT value FROM catalog_settings WHERE key='last_active_count'") { Int($0.text(0) ?? "") ?? 0 }.first ?? 0
+        if counts.0 > 0 || prev == 0 {
+            try db.execute("INSERT OR REPLACE INTO catalog_settings VALUES ('last_active_count', ?)", [String(counts.0)])
+        }
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let summary = "\(stamp) \(event) -> active=\(counts.0) deleted=\(counts.1)"
+        try db.execute("INSERT OR REPLACE INTO catalog_settings VALUES ('last_catalog_event', ?)", [summary])
+    }
+
+    func catalogCountSnapshot() throws -> CatalogCountSnapshot {
+        let counts = try db.rows("SELECT COALESCE(SUM(CASE WHEN deleted=0 THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN deleted=1 THEN 1 ELSE 0 END),0) FROM materials") {
+            (Int($0.text(0) ?? "") ?? 0, Int($0.text(1) ?? "") ?? 0)
+        }.first ?? (0, 0)
+        let prev = try db.rows("SELECT value FROM catalog_settings WHERE key='last_active_count'") { Int($0.text(0) ?? "") ?? 0 }.first ?? 0
+        let last = try db.rows("SELECT value FROM catalog_settings WHERE key='last_catalog_event'") { $0.text(0) }.first ?? nil
+        return CatalogCountSnapshot(active: counts.0, deleted: counts.1, previousActive: prev, lastEvent: last)
+    }
+
     func existingCitationKeys(excluding id: UUID? = nil) throws -> Set<String> {
         var keys = Set<String>()
         for item in try records() where item.id != id && !item.deleted {
@@ -298,12 +354,182 @@ extension LibraryStore {
                    catalogOrigins: updated.origins)
     }
 
-    func recordLookupDiagnostic(_ status: CitationStatus, detail: String, for item: Material) throws {
+    func recordLookupDiagnostic(_ status: CitationStatus, reason: String? = nil, detail: String, candidates: [CatalogProposal] = [], for item: Material) throws {
         var updated = item.metadata
         var ev = updated.providerEvidence ?? [:]
         ev["Last lookup status"] = status.rawValue
+        ev["Last lookup reason"] = reason ?? status.rawValue
         ev["Last lookup detail"] = detail
+        if !candidates.isEmpty {
+            let summaries = candidates.prefix(6).map(PendingMatchCandidate.init(from:))
+            if let encoded = try? JSONEncoder().encode(summaries) {
+                ev["Pending candidates JSON"] = String(decoding: encoded, as: UTF8.self)
+            }
+        } else {
+            ev.removeValue(forKey: "Pending candidates JSON")
+        }
         updated.providerEvidence = ev
         try update(item, metadata: updated, reading: item.reading, confirmReview: false, catalogOrigins: updated.origins)
+    }
+
+    /// Persist the outcome of automatic bibliographic matching without silently overwriting user-confirmed values.
+    @discardableResult
+    func applyAutoMatch(_ decision: AutoMatchDecision, to item: Material) throws -> Material {
+        let latest = try records().first(where: { $0.id == item.id }) ?? item
+        switch decision {
+        case .autoAccept(var proposal, let reason):
+            proposal = proposal.keepingSavedKey(latest.metadata)
+            proposal.evidence["Auto-match decision"] = reason
+            var selected = proposal.defaults(for: latest.metadata)
+            if !proposal.metadata[.bibtex].isEmpty && latest.metadata[.bibtex].isEmpty {
+                selected.insert("bibtex")
+            }
+            let existing = try existingCitationKeys(excluding: latest.id)
+            let resolved = selected.contains("bibtex") ? proposal.resolvingKeyCollision(avoiding: existing) : proposal
+            var updated = resolved.apply(selected, to: latest.metadata)
+            // When auto-accepted via reliable online corroboration, clear pending flags on fields corroborated by the verified record.
+            if !updated[.title].isEmpty && !TitleEvidence.rejected(updated[.title]) {
+                updated.pendingFields?.remove("title")
+            }
+            if !updated.authors.isEmpty || !updated[.collaboration].isEmpty {
+                updated.pendingFields?.remove("authors")
+                updated.pendingFields?.remove("collaboration")
+            }
+            if updated.kind != .unclassified { updated.pendingFields?.remove("type") }
+            if !updated[.year].isEmpty { updated.pendingFields?.remove("year") }
+            try update(latest, metadata: updated, reading: latest.reading, confirmReview: true, catalogOrigins: updated.origins)
+        case .needsReview(let reason, let detail, let candidates, _):
+            try recordLookupDiagnostic(.needsReview, reason: reason, detail: detail, candidates: candidates, for: latest)
+        case .lookupFailed(let reason, let detail, _):
+            try recordLookupDiagnostic(.lookupFailed, reason: reason, detail: detail, candidates: [], for: latest)
+        case .preserved, .notAuthorized, .notRequired:
+            break
+        }
+        return try records().first(where: { $0.id == item.id }) ?? latest
+    }
+
+    func rejectPendingMatch(for item: Material) throws {
+        let latest = try records().first(where: { $0.id == item.id }) ?? item
+        var updated = latest.metadata
+        var ev = updated.providerEvidence ?? [:]
+        ev.removeValue(forKey: "Pending candidates JSON")
+        ev["Last lookup status"] = CitationStatus.needsReview.rawValue
+        ev["Last lookup reason"] = "Proposed match rejected"
+        ev["Last lookup detail"] = "You rejected the proposed online candidates. Search manually or enter BibTeX."
+        updated.providerEvidence = ev
+        try update(latest, metadata: updated, reading: latest.reading, confirmReview: false, catalogOrigins: updated.origins)
+    }
+
+    func citationAcceptanceReport() throws -> [CitationAcceptanceRow] {
+        let active = try records().filter { !$0.deleted }
+        return active.enumerated().map { idx, item in
+            let m = item.metadata
+            let assessment = BibTeX.assess(item)
+            let route = AutoMatchEngine.preferredRoute(for: m)
+            let evidence: String
+            if m.workflow == .analysis {
+                evidence = "Analysis note (kept local)"
+            } else {
+                var parts: [String] = []
+                if !m[.doi].isEmpty { parts.append("DOI: " + m[.doi]) }
+                if !m[.arxiv].isEmpty { parts.append("arXiv: " + m[.arxiv]) }
+                if !m[.isbn].isEmpty { parts.append("ISBN: " + m[.isbn]) }
+                if !m[.inspire].isEmpty { parts.append("INSPIRE: " + m[.inspire]) }
+                if !m[.reportNumber].isEmpty { parts.append("Report: " + m[.reportNumber]) }
+                if parts.isEmpty {
+                    switch route {
+                    case .titleAndCreator: parts.append("Title + author/collaboration")
+                    case .titleOnly: parts.append("Title only")
+                    default: parts.append("Insufficient local metadata")
+                    }
+                }
+                evidence = parts.joined(separator: "; ")
+            }
+
+            let selectedRecord: String
+            if m.workflow == .analysis {
+                selectedRecord = "None (not applicable)"
+            } else if !m[.bibtex].isEmpty {
+                let ids = [
+                    m[.inspire].isEmpty ? "" : "INSPIRE " + m[.inspire],
+                    m[.doi].isEmpty ? "" : "DOI " + m[.doi],
+                    m[.arxiv].isEmpty ? "" : "arXiv " + m[.arxiv],
+                    m[.isbn].isEmpty ? "" : "ISBN " + m[.isbn]
+                ].filter { !$0.isEmpty }.joined(separator: ", ")
+                let prov = m.origins["bibtex"]?.rawValue ?? "Saved"
+                selectedRecord = prov + (ids.isEmpty ? "" : " (" + ids + ")")
+            } else if !assessment.pendingCandidates.isEmpty {
+                selectedRecord = "\(assessment.pendingCandidates.count) candidate(s) awaiting review"
+            } else {
+                selectedRecord = "None"
+            }
+
+            let decision: String
+            let reason: String
+            if m.workflow == .analysis {
+                decision = "Not required"
+                reason = "Analysis notes do not require citations or external lookup."
+            } else if assessment.status == .ready {
+                if let autoReason = m.providerEvidence?["Auto-match decision"] {
+                    decision = "Automatically accepted"
+                    reason = autoReason
+                } else {
+                    decision = "Preserved / Verified"
+                    reason = assessment.detail
+                }
+            } else if assessment.status == .notAuthorized {
+                decision = "Public lookup not authorized"
+                reason = "Explicit researcher authorization required before querying external providers."
+            } else if assessment.status == .lookupFailed {
+                decision = "Lookup failed"
+                reason = (assessment.reason ?? "Lookup failed") + " — " + assessment.detail
+            } else {
+                decision = "Needs review"
+                reason = (assessment.reason ?? "Review required") + " — " + assessment.detail
+            }
+
+            let bibAvailable = !m[.bibtex].isEmpty
+            let bibValid = bibAvailable && (try? BibTeX.key(in: m[.bibtex])) != nil && (m[.citationKey].isEmpty || (try? BibTeX.key(in: m[.bibtex])) == m[.citationKey])
+
+            return CitationAcceptanceRow(
+                index: idx + 1,
+                uuid: item.id.uuidString,
+                workflow: m.workflow.rawValue,
+                materialType: m.typeName,
+                displayTitle: item.displayTitle,
+                publicLookupAuthorized: m.publicLookupAllowed == true,
+                identificationEvidence: evidence,
+                selectedOnlineRecord: selectedRecord,
+                decision: decision,
+                decisionReason: reason,
+                citationStatus: assessment.status.rawValue,
+                bibtexAvailable: bibAvailable,
+                bibtexValid: bibValid,
+                citationKey: m[.citationKey],
+                remainingUserAction: assessment.nextAction
+            )
+        }
+    }
+
+    static func formatAcceptanceMarkdown(_ rows: [CitationAcceptanceRow], sourceLabel: String) -> String {
+        let analysis = rows.filter { $0.workflow == Workflow.analysis.rawValue }
+        let refs = rows.filter { $0.workflow != Workflow.analysis.rawValue }
+        let ready = refs.filter { $0.citationStatus == CitationStatus.ready.rawValue }
+        let review = refs.filter { $0.citationStatus == CitationStatus.needsReview.rawValue }
+        let failed = refs.filter { $0.citationStatus == CitationStatus.lookupFailed.rawValue }
+        let unauth = refs.filter { $0.citationStatus == CitationStatus.notAuthorized.rawValue }
+        var md = "# Private Citation Acceptance Report — ResearchLibrary v0.4.4-gemini\n\n"
+        md += "- Catalog: `\(sourceLabel)`\n"
+        md += "- Total active records: **\(rows.count)** (\(analysis.count) Analysis notes, \(refs.count) Reference materials)\n"
+        md += "- Reference summary: **\(ready.count) Verified / Ready**, **\(review.count) Needs review**, **\(failed.count) Lookup failed**, **\(unauth.count) Public lookup not authorized**\n\n"
+        md += "| # | UUID | Workflow / Type | Title | Auth | Identification Evidence | Selected Online Record | Decision | Reason | BibTeX / Key | Remaining Action |\n"
+        md += "|---:|---|---|---|---|---|---|---|---|---|---|\n"
+        for r in rows {
+            let safeTitle = r.displayTitle.replacingOccurrences(of: "|", with: "\\|")
+            let safeReason = r.decisionReason.replacingOccurrences(of: "|", with: "\\|")
+            let bibCol = r.bibtexAvailable ? (r.bibtexValid ? "Valid (`\(r.citationKey)`)" : "Invalid") : "None"
+            md += "| \(r.index) | `\(r.uuid)` | \(r.workflow) / \(r.materialType) | \(safeTitle) | \(r.publicLookupAuthorized ? "Yes" : "No") | \(r.identificationEvidence) | \(r.selectedOnlineRecord) | \(r.decision) | \(safeReason) | \(bibCol) | \(r.remainingUserAction) |\n"
+        }
+        return md
     }
 }

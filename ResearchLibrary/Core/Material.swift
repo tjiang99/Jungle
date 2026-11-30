@@ -144,10 +144,17 @@ struct Material: Identifiable, Equatable {
                            "Authors or collaboration", m.authors.isEmpty && m[.collaboration].isEmpty))
         }
         if m.workflow == .reference && [.journal, .book, .thesis, .chapter, .proceedings].contains(m.kind) { checks.append(("year", "Year", m[.year].isEmpty)) }
-        return checks.compactMap { key, label, missing in
+        var reasons = checks.compactMap { key, label, missing -> String? in
             if missing { return m.acknowledgedMissing?.contains(key) == true ? nil : label + " missing or unresolved" }
             return m.pendingFields?.contains(key) == true ? label + " awaiting confirmation" : nil
         }
+        if m.workflow == .reference {
+            let cite = BibTeX.assess(self)
+            if cite.needsUserDecision, let citeReason = cite.reason, citeReason != "Awaiting bibliographic match" {
+                reasons.append("Citation: " + citeReason)
+            }
+        }
+        return reasons
     }
 
     func matches(_ query: String) -> Bool {

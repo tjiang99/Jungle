@@ -24,6 +24,7 @@ struct ResearchLibraryApp: App {
                 Button("Rescan Library") { workspace.rescanLibrary() }.disabled(unavailable)
                 Button("Back Up or Restore Library…") { workspace.showRecovery = true }
                 Button("Export Library Review…") { workspace.exportReview() }.disabled(unavailable)
+                Button("Export Citation Acceptance Report…") { workspace.exportCitationAcceptanceReport() }.disabled(unavailable)
                 Button("Connect Obsidian…") { workspace.showConnection = true }.disabled(unavailable)
                 Button("Library Health…") { workspace.showHealth = true }.disabled(unavailable)
                 Button("Last Import Results…") { workspace.batch = workspace.lastBatch }
@@ -36,6 +37,10 @@ struct ResearchLibraryApp: App {
             }
             CommandMenu("References") {
                 ManagementActions(model: workspace, items: workspace.visible.filter { workspace.selectionIDs.contains($0.id) }, shortcuts: true).disabled(unavailable)
+                Divider()
+                Button("Authorize & Auto-Match Current View…") {
+                    workspace.batchCitation = BatchCitationRequest(items: workspace.visible)
+                }.disabled(unavailable || workspace.scope == .deleted || workspace.visible.isEmpty)
                 Divider()
                 ExportActions(model: workspace).disabled(unavailable)
                 Divider()

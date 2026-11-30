@@ -53,6 +53,13 @@ struct ManagementActions: View {
                         Button("Switch to Indexed Original…") { model.relinkPDF(item) }
                     }
                     if !item.metadata[.notePath].isEmpty { Button("Open Associated Note") { model.openNote(item) } }
+                    if item.metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata(item.metadata) {
+                        if item.metadata.publicLookupAllowed == true && BibTeX.assess(item).status != .ready {
+                            Button("Auto-Match Citation") { model.startAutoMatch([item]) }
+                        } else if BibTeX.assess(item).status != .ready {
+                            Button("Authorize & Auto-Match") { model.authorizeAndAutoMatch([item]) }
+                        }
+                    }
                     Button("Find Reference Online…") { model.lookupItem = item }
                     if item.metadata[.bibtex].isEmpty {
                         Button("Generate BibTeX…") { model.repair = RepairRequest(items: [item], mode: .generate) }
@@ -67,8 +74,14 @@ struct ManagementActions: View {
                     }
                     Divider()
                 } else if items.count > 1 {
-                    Button("Find References Online (\(items.count))…") {
+                    Button("Authorize & Auto-Match (\(items.count))…") {
                         model.batchCitation = BatchCitationRequest(items: items)
+                    }
+                    let authorized = items.filter { $0.metadata.workflow == .reference && $0.metadata.publicLookupAllowed == true && BibTeX.assess($0).status != .ready }
+                    if !authorized.isEmpty {
+                        Button("Auto-Match Authorized (\(authorized.count))") {
+                            model.startAutoMatch(authorized)
+                        }
                     }
                     Divider()
                 }
@@ -77,7 +90,7 @@ struct ManagementActions: View {
                 if case .collection(let name) = model.scope {
                     Button("Remove from This Collection") { model.manage(items, .removeFromCollection(name)) }
                 }
-                Button("Move to Recently Deleted") { model.manage(items, .trash) }
+                Button("Move to Recently Deleted") { model.requestTrash(items) }
                     .keyboardShortcut(shortcuts ? KeyboardShortcut(.delete, modifiers: .command) : nil)
             }
         }.disabled(items.isEmpty || model.busy)

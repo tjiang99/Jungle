@@ -160,7 +160,7 @@ final class CitationWorkflowDesktopTests: XCTestCase {
         XCTAssertTrue(fields["bibtex"]?.contains("Gronau:2005kz") == true)
     }
 
-    /// Capture screenshots of Candidate Disambiguation (Book editions) and Batch Citation Sheet
+    /// End-to-end v0.4.4 batch Authorize & Auto-Match + Side-by-Side Needs Review panel
     @MainActor func testBookEditionComparisonAndBatchCitationUI() throws {
         guard ProcessInfo.processInfo.environment["RESEARCHLIBRARY_VERIFY_PUBLIC_CATALOG"] == "1" else {
             throw XCTSkip("Live book edition and batch UI test is opt-in.")
@@ -202,33 +202,109 @@ final class CitationWorkflowDesktopTests: XCTestCase {
         let window = app.windows["library"]
         XCTAssertTrue(app.buttons["findReferenceOnline"].waitForExistence(timeout: 12))
 
-        // Select Particle Detectors row and search by title+authors (shows both 2008 and 2023 editions!)
+        // Open Batch Authorize & Auto-Match for current library view
+        let autoBtn = app.buttons["scopeAutoMatch"]
+        XCTAssertTrue(autoBtn.waitForExistence(timeout: 8))
+        autoBtn.click()
+        XCTAssertTrue(app.staticTexts["Authorize & auto-match public references"].waitForExistence(timeout: 8))
+        // Initially unchecked for privacy — Start button disabled!
+        let startBtn = app.buttons["startAutoMatchBatch"]
+        XCTAssertTrue(startBtn.exists)
+        XCTAssertFalse(startBtn.isEnabled)
+        saveScreenshot("v044-01-batch-authorize-preflight", element: window)
+
+        // Select All References (only the 2 Reference materials — Analysis note stays Not required!)
+        app.buttons["selectAllReferences"].click()
+        XCTAssertTrue(startBtn.isEnabled)
+        startBtn.click()
+
+        // Wait for live auto-matching to finish: Done button becomes enabled
+        let doneBtn = app.buttons["doneAutoMatchBatch"]
+        XCTAssertTrue(doneBtn.waitForExistence(timeout: 10))
+        let finished = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in doneBtn.isEnabled }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [finished], timeout: 75), .completed)
+        saveScreenshot("v044-02-batch-automatch-results", element: window)
+        doneBtn.click()
+
+        // Verify Particle Detectors landed in Needs review with Side-by-Side Local PDF Evidence vs Proposed Online Candidates!
         let bookRow = app.staticTexts["Particle Detectors"].firstMatch
         XCTAssertTrue(bookRow.waitForExistence(timeout: 8))
         bookRow.click()
-        app.buttons["findReferenceOnline"].click()
-        app.buttons["searchPublic"].click()
-        let reissue = app.buttons["candidate-10.1017/9781009401531"]
-        let original = app.buttons["candidate-10.1017/cbo9780511534966"]
-        XCTAssertTrue(reissue.waitForExistence(timeout: 35))
-        XCTAssertTrue(original.exists)
-        saveScreenshot("gemini-01-find-reference-candidates", element: window)
-        app.buttons["Close"].click()
-        XCTAssertTrue(app.buttons["findReferenceOnline"].waitForExistence(timeout: 8))
+        let badge = app.buttons["citationStatusBadge"]
+        XCTAssertTrue(badge.waitForExistence(timeout: 8))
+        badge.click()
+        XCTAssertTrue(app.staticTexts["sideBySideReviewHeader"].waitForExistence(timeout: 8))
+        saveScreenshot("v044-03-side-by-side-needs-review", element: window)
 
-        // Select all 3 records and open Batch Find References Online sheet
-        let rows = app.staticTexts.matching(identifier: "rowReadingState")
-        XCTAssertEqual(rows.count, 3)
-        rows.element(boundBy: 0).click()
-        XCUIElement.perform(withKeyModifiers: .command) {
-            rows.element(boundBy: 1).click()
-            rows.element(boundBy: 2).click()
+        // Accept the 2023 reissue directly from the Side-by-Side Review Panel!
+        let acceptReissue = app.buttons["acceptCandidate-10.1017/9781009401531"]
+        XCTAssertTrue(acceptReissue.waitForExistence(timeout: 8))
+        acceptReissue.click()
+        XCTAssertTrue(app.staticTexts["Grupen_2023"].firstMatch.waitForExistence(timeout: 45))
+        saveScreenshot("v044-04-accepted-verified-ready", element: window)
+    }
+
+    /// End-to-end v0.4.4 automatic matching upon single-PDF import + all-trashed recovery banner
+    @MainActor func testImportAutoMatchAndAllTrashedRecoveryBanner() throws {
+        guard ProcessInfo.processInfo.environment["RESEARCHLIBRARY_VERIFY_PUBLIC_CATALOG"] == "1" else {
+            throw XCTSkip("Live import auto-match UI test is opt-in.")
         }
-        let batchBtn = app.buttons["batchFindReferences"]
-        XCTAssertTrue(batchBtn.waitForExistence(timeout: 8))
-        batchBtn.click()
-        XCTAssertTrue(app.staticTexts["Find references online (batch)"].waitForExistence(timeout: 8))
-        saveScreenshot("gemini-04-batch-citation", element: window)
-        app.buttons["Close"].click()
+        continueAfterFailure = false
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("RLAutoImport-" + UUID().uuidString)
+        let library = folder.appendingPathComponent("Library")
+        try fm.createDirectory(at: library, withIntermediateDirectories: true)
+
+        let sourcePDF = folder.appendingPathComponent("GronauAutoImport.pdf")
+        try writeSyntheticPDF(to: sourcePDF, lines: [
+            "A precise sum rule among four B -> K pi CP asymmetries",
+            "By Michael Gronau",
+            "Abstract",
+            "Synthetic public fixture verifying automatic matching immediately after PDF import."
+        ])
+
+        let app = XCUIApplication()
+        let suite = "org.researchlibrary.tests." + UUID().uuidString
+        app.launchEnvironment["RESEARCHLIBRARY_TEST_PREFERENCES"] = suite
+        app.launchEnvironment["RESEARCHLIBRARY_TEST_DIRECTORY"] = library.path
+        app.launch()
+        defer {
+            app.terminate()
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            try? fm.removeItem(at: folder)
+        }
+
+        app.buttons["Choose Library Folder…"].click()
+        app.buttons["Choose Library"].click()
+        let importer = app.buttons["importPDF"]
+        XCTAssertTrue(importer.waitForExistence(timeout: 10))
+        importer.click()
+        let names = ["GronauAutoImport", "GronauAutoImport.pdf"]
+        let fileRow = app.descendants(matching: .any).matching(NSPredicate(format: "value IN %@ OR label IN %@", names, names)).firstMatch
+        XCTAssertTrue(fileRow.waitForExistence(timeout: 10))
+        fileRow.click()
+        app.buttons["Review PDF"].click()
+
+        // Authorize public lookup & auto-match right in the import sheet!
+        let autoToggle = app.checkBoxes["autoMatchAfterSave"]
+        XCTAssertTrue(autoToggle.waitForExistence(timeout: 10))
+        autoToggle.click()
+        app.buttons["saveMetadata"].click()
+
+        // Without opening Find Reference Online, background auto-matching resolves and persists Gronau:2005kz!
+        let window = app.windows["library"]
+        let badge = app.buttons["citationStatusBadge"]
+        XCTAssertTrue(badge.waitForExistence(timeout: 10))
+        badge.click()
+        XCTAssertTrue(app.staticTexts["Gronau:2005kz"].firstMatch.waitForExistence(timeout: 45))
+        saveScreenshot("v044-05-import-automatch-ready", element: window)
+
+        // Move the single item to Recently Deleted -> verify recovery banner ("Open Recently Deleted") appears!
+        app.typeKey(.delete, modifierFlags: .command)
+        let openDeletedBtn = app.buttons["openRecentlyDeleted"]
+        XCTAssertTrue(openDeletedBtn.waitForExistence(timeout: 10))
+        saveScreenshot("v044-06-all-trashed-recovery-banner", element: window)
+        openDeletedBtn.click()
+        XCTAssertTrue(app.buttons["Restore to Library"].waitForExistence(timeout: 8))
     }
 }

@@ -216,7 +216,7 @@ final class CitationRedesignTests: XCTestCase {
 
         let all = try await store.records()
         XCTAssertEqual(BibTeX.assess(all.first { $0.metadata.workflow == .analysis }!).status, .notRequired)
-        XCTAssertEqual(BibTeX.assess(all.first { $0.metadata[.title] == "Unfetched Paper" }!).status, .identificationRequired)
+        XCTAssertEqual(BibTeX.assess(all.first { $0.metadata[.title] == "Unfetched Paper" }!).status, .notAuthorized)
         XCTAssertEqual(BibTeX.assess(all.first { $0.metadata[.title] == "Flavour Physics" }!).status, .ready)
 
         let batch = try BibTeX.exportBatch(all, explicitSelection: false)

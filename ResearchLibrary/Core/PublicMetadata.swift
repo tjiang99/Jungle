@@ -110,7 +110,9 @@ struct CatalogProposal: Identifiable {
         if !selected.isEmpty {
             var mergedEvidence = (original.providerEvidence ?? [:]).merging(evidence) { _, new in new }
             mergedEvidence.removeValue(forKey: "Last lookup status")
+            mergedEvidence.removeValue(forKey: "Last lookup reason")
             mergedEvidence.removeValue(forKey: "Last lookup detail")
+            mergedEvidence.removeValue(forKey: "Pending candidates JSON")
             if let discrepancy { mergedEvidence["Contributor decision"] = discrepancy }
             result.providerEvidence = mergedEvidence
             if !metadata[.title].isEmpty {
@@ -172,7 +174,7 @@ private final class CatalogRedirects: NSObject, URLSessionTaskDelegate {
 }
 
 struct PublicCatalog {
-    static let userAgent = "ResearchLibrary/0.4.3 (macOS; local academic reference manager)"
+    static let userAgent = "ResearchLibrary/0.4.4-gemini (macOS; local academic reference manager)"
     let session: URLSession
     private static let publicSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral

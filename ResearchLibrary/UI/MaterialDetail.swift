@@ -6,6 +6,7 @@ struct MaterialDetail: View {
     let item: Material
     let url: URL?
     @State private var tab: String
+    @State private var localPDFEvidence = ""
 
     init(model: Workspace, item: Material, url: URL?) {
         self.model = model
@@ -47,28 +48,37 @@ struct MaterialDetail: View {
                 if !item.metadata[.notePath].isEmpty {
                     Button { model.openNote(item) } label: { Label(item.metadata[.notePath], systemImage: "doc.text") }.buttonStyle(.link)
                 }
-                HStack {
+                HStack(spacing: 8) {
                     Picker("View", selection: $tab) {
                         ForEach(item.metadata.workflow == .analysis && item.metadata[.bibtex].isEmpty ? ["PDF", "Overview", "Metadata"] : ["PDF", "Overview", "Metadata", "Citation"], id: \.self) { Text($0) }
-                    }.pickerStyle(.menu).labelsHidden().accessibilityIdentifier("detailTab")
-                    let assessment = BibTeX.assess(item)
+                    }.pickerStyle(.menu).labelsHidden().fixedSize().accessibilityIdentifier("detailTab")
+                    let isMatching = model.matchingIDs.contains(item.id)
+                    let assessment = BibTeX.assess(item, isMatching: isMatching)
                     if item.metadata.workflow == .reference {
                         Button {
-                            if assessment.status == .ready { tab = "Citation" }
-                            else { model.lookupItem = item }
+                            tab = "Citation"
                         } label: {
-                            Label(assessment.status.rawValue, systemImage: assessment.status.symbol)
-                                .font(.caption.weight(.medium))
-                                .padding(.horizontal, 7).padding(.vertical, 2)
-                                .background(citationColor(assessment.status).opacity(0.14), in: Capsule())
-                                .foregroundStyle(citationColor(assessment.status))
+                            HStack(spacing: 4) {
+                                if isMatching {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Image(systemName: assessment.status.symbol)
+                                }
+                                Text(assessment.status.rawValue).lineLimit(1)
+                            }
+                            .font(.caption.weight(.medium))
+                            .fixedSize()
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(citationColor(assessment.status).opacity(0.14), in: Capsule())
+                            .foregroundStyle(citationColor(assessment.status))
                         }
                         .buttonStyle(.plain)
                         .help(assessment.summary + " — " + assessment.nextAction)
                         .accessibilityIdentifier("citationStatusBadge")
                     }
-                    Spacer()
-                    Button { model.lookupItem = item } label: { Label("Find Reference Online…", systemImage:"magnifyingglass") }
+                    Spacer(minLength: 4)
+                    Button { model.lookupItem = item } label: { Label("Find Online…", systemImage: "magnifyingglass") }
+                        .fixedSize()
                         .help("Find Reference Online…").accessibilityIdentifier("findReferenceOnline")
                     Menu {
                         if !item.metadata[.notePath].isEmpty { Button("Open Linked Note") { model.openNote(item) } }
@@ -88,6 +98,7 @@ struct MaterialDetail: View {
                         Button("Connect Obsidian…") { model.showConnection = true }
                     } label: { Label("Note", systemImage: "link") }.fixedSize().accessibilityIdentifier("noteActions")
                     Button { model.edit(item) } label: { Label("Edit", systemImage: "pencil") }
+                        .fixedSize()
                         .help("Edit metadata").accessibilityIdentifier("editMetadata")
                 }.padding(.top, 5)
             }.padding(16)
@@ -106,15 +117,23 @@ struct MaterialDetail: View {
                 }.padding(14)
             case "Citation":
                 ScrollView {
-                    let assessment = BibTeX.assess(item)
+                    let isMatching = model.matchingIDs.contains(item.id)
+                    let assessment = BibTeX.assess(item, isMatching: isMatching)
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(alignment: .center, spacing: 8) {
-                            Label(assessment.status.rawValue, systemImage: assessment.status.symbol)
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 9).padding(.vertical, 4)
-                                .background(citationColor(assessment.status).opacity(0.14), in: Capsule())
-                                .foregroundStyle(citationColor(assessment.status))
-                                .accessibilityIdentifier("citationTabStatus")
+                            HStack(spacing: 5) {
+                                if isMatching {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Image(systemName: assessment.status.symbol)
+                                }
+                                Text(assessment.status.rawValue)
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 9).padding(.vertical, 4)
+                            .background(citationColor(assessment.status).opacity(0.14), in: Capsule())
+                            .foregroundStyle(citationColor(assessment.status))
+                            .accessibilityIdentifier("citationTabStatus")
                             Spacer()
                             Button("Copy BibTeX") { model.copyBib(item) }
                                 .accessibilityIdentifier("copyBibTeX")
@@ -124,13 +143,16 @@ struct MaterialDetail: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(assessment.summary).font(.headline)
                             Text(assessment.detail).font(.callout).foregroundStyle(.secondary)
-                            if assessment.status != .ready && assessment.status != .notRequired {
+                            if assessment.status != .ready && assessment.status != .notRequired && assessment.status != .matching {
                                 Text("Next step: " + assessment.nextAction).font(.callout)
                             }
                         }
                         ForEach(assessment.warnings, id: \.self) { warning in
                             Label(warning, systemImage: "exclamationmark.triangle")
                                 .font(.callout).foregroundStyle(.orange)
+                        }
+                        if assessment.status == .needsReview && !assessment.pendingCandidates.isEmpty {
+                            sideBySideReviewPanel(assessment)
                         }
                         if !item.metadata[.citationKey].isEmpty {
                             information(.citationKey)
@@ -139,13 +161,16 @@ struct MaterialDetail: View {
                             HStack { citationActions(assessment) }
                             VStack(alignment: .leading) { citationActions(assessment) }
                         }
-                        if let evidence = item.metadata.providerEvidence, !evidence.isEmpty {
-                            DisclosureGroup("Provider sources and provenance") {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    ForEach(evidence.keys.sorted(), id: \.self) { key in
-                                        if key.hasSuffix("JSON") || key.hasSuffix("XML") || key.hasSuffix("BibTeX") {
-                                            Button("Copy " + key) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(evidence[key] ?? "", forType: .string) }
-                                        } else { Text(key + ": " + (evidence[key] ?? "")).font(.caption) }
+                        if let evidence = item.metadata.providerEvidence {
+                            let visibleKeys = evidence.keys.filter { $0 != "Pending candidates JSON" }.sorted()
+                            if !visibleKeys.isEmpty {
+                                DisclosureGroup("Provider sources and provenance") {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        ForEach(visibleKeys, id: \.self) { key in
+                                            if key.hasSuffix("JSON") || key.hasSuffix("XML") || key.hasSuffix("BibTeX") {
+                                                Button("Copy " + key) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(evidence[key] ?? "", forType: .string) }
+                                            } else { Text(key + ": " + (evidence[key] ?? "")).font(.caption) }
+                                        }
                                     }
                                 }
                             }
@@ -160,6 +185,11 @@ struct MaterialDetail: View {
                                 .accessibilityIdentifier("savedBibTeXText")
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(18).textSelection(.enabled)
+                }
+                .clipped()
+                .task(id: item.id) {
+                    guard let url else { localPDFEvidence = ""; return }
+                    localPDFEvidence = await Task.detached { EditionEvidence.read(url) }.value
                 }
             default:
                 ScrollView {
@@ -200,7 +230,120 @@ struct MaterialDetail: View {
         }
     }
 
+    @ViewBuilder private func sideBySideReviewPanel(_ assessment: CitationAssessment) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Compare Local PDF Evidence vs. Proposed Online Metadata")
+                .font(.headline)
+                .accessibilityIdentifier("sideBySideReviewHeader")
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Local PDF Evidence", systemImage: "doc.text").font(.subheadline.weight(.semibold))
+                    Divider()
+                    evidenceRow("Title", item.displayTitle)
+                    let creators = !item.metadata.authors.isEmpty ? item.metadata.authors.joined(separator: "; ") : item.metadata[.collaboration]
+                    if !creators.isEmpty { evidenceRow("Authors / Collab", creators) }
+                    if !item.metadata[.year].isEmpty { evidenceRow("Year", item.metadata[.year]) }
+                    if !item.metadata[.edition].isEmpty { evidenceRow("Edition", item.metadata[.edition]) }
+                    if !item.metadata[.doi].isEmpty { evidenceRow("DOI", item.metadata[.doi]) }
+                    if !item.metadata[.arxiv].isEmpty { evidenceRow("arXiv", item.metadata[.arxiv]) }
+                    if !item.metadata[.isbn].isEmpty { evidenceRow("ISBN", item.metadata[.isbn]) }
+                    if !item.metadata[.reportNumber].isEmpty { evidenceRow("Report No.", item.metadata[.reportNumber]) }
+                    if !item.metadata[.pdfVersion].isEmpty { evidenceRow("Local PDF Version", item.metadata[.pdfVersion]) }
+                    if !localPDFEvidence.isEmpty {
+                        Divider()
+                        Text("Opening & Colophon Excerpt").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        ScrollView {
+                            Text(localPDFEvidence).font(.caption2).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }.frame(maxHeight: 130)
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Proposed Online Candidates (\(assessment.pendingCandidates.count))", systemImage: "globe")
+                        .font(.subheadline.weight(.semibold))
+                    Divider()
+                    ForEach(assessment.pendingCandidates.prefix(4)) { cand in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text(cand.title).font(.callout.weight(.semibold)).lineLimit(1)
+                                Spacer(minLength: 4)
+                                Button("Accept") {
+                                    model.acceptPendingCandidate(cand, for: item)
+                                }
+                                .buttonStyle(.borderedProminent).controlSize(.small)
+                                .fixedSize()
+                                .accessibilityIdentifier("acceptCandidate-" + cand.id)
+                            }
+                            let creators = !cand.authors.isEmpty ? cand.authors.prefix(3).joined(separator: ", ") : cand.collaboration
+                            let metaLine = [
+                                creators,
+                                cand.year,
+                                cand.edition.isEmpty ? "" : "Ed. " + cand.edition,
+                                cand.venue,
+                                cand.origin
+                            ].filter { !$0.isEmpty }.joined(separator: " · ")
+                            if !metaLine.isEmpty {
+                                Text(metaLine).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                            let firstISBN = cand.isbn.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+                            let ids = [
+                                cand.doi.isEmpty ? "" : "DOI: " + cand.doi,
+                                cand.arxiv.isEmpty ? "" : "arXiv: " + cand.arxiv,
+                                firstISBN.isEmpty ? "" : "ISBN: " + firstISBN
+                            ].filter { !$0.isEmpty }.joined(separator: " · ")
+                            if !ids.isEmpty {
+                                Text(ids).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                        .padding(7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+            }
+            HStack(spacing: 10) {
+                Button("Reject Proposals") { model.rejectPendingMatch(for: item) }
+                    .accessibilityIdentifier("rejectPendingMatch")
+                Button("Compare & Choose Alternative…") { model.lookupItem = item }
+                Button("Enter BibTeX Manually…") { model.edit(item, section: "Citation") }
+            }.controlSize(.small)
+        }
+        .padding(12)
+        .background(Color.orange.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.orange.opacity(0.25)))
+    }
+
+    private func evidenceRow(_ label: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label).font(.caption2).foregroundStyle(.secondary)
+            Text(text).font(.caption)
+        }
+    }
+
     @ViewBuilder private func citationActions(_ assessment: CitationAssessment) -> some View {
+        if assessment.status == .matching {
+            Button("Cancel Matching") { model.cancelAutoMatch() }
+        } else if assessment.status == .notAuthorized {
+            Button("Authorize & Auto-Match") { model.authorizeAndAutoMatch([item]) }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("authorizeAutoMatch")
+        } else if assessment.status == .lookupFailed || (assessment.status == .needsReview && assessment.reason == "Awaiting bibliographic match") {
+            Button(assessment.status == .lookupFailed ? "Retry Auto-Match" : "Auto-Match Now") {
+                model.startAutoMatch([item])
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("retryAutoMatch")
+        }
         Button("Find Reference Online…") { model.lookupItem = item }
         if item.metadata[.bibtex].isEmpty {
             Button("Generate BibTeX…") { model.repair = RepairRequest(items: [item], mode: .generate) }
@@ -215,9 +358,10 @@ struct MaterialDetail: View {
     private func citationColor(_ status: CitationStatus) -> Color {
         switch status {
         case .ready: return .green
-        case .notRequired: return .secondary
-        case .identificationRequired, .multipleMatches, .incompleteMetadata: return .orange
-        case .invalidBibTeX, .noProviderRecord, .providerFailure: return .red
+        case .matching: return .blue
+        case .needsReview: return .orange
+        case .lookupFailed: return .red
+        case .notAuthorized, .notRequired: return .secondary
         }
     }
     private var metadataFields: [Field] {
