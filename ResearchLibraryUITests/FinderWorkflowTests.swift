@@ -66,7 +66,7 @@ final class FinderWorkflowTests: XCTestCase {
         let text = try String(contentsOf: note, encoding: .utf8)
         let range = try XCTUnwrap(
             text.range(
-                of: #"researchlibrary://open\?id=[A-Fa-f0-9-]+&catalog=[A-Fa-f0-9-]+"#,
+                of: #"researchlibrary-qa://open\?id=[A-Fa-f0-9-]+&catalog=[A-Fa-f0-9-]+"#,
                 options: .regularExpression))
         let link = try XCTUnwrap(URL(string: String(text[range])))
         app.staticTexts["Recently Deleted"].firstMatch.click()

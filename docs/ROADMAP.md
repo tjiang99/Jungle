@@ -7,7 +7,7 @@
 | 0.3 | Adaptive review, managed deletion and recovery, nested directory collections, richer types and local extraction, opt-in public metadata, tested backups and release icon. |
 | 0.4 | Indexed Finder directories, explicit copy destinations, stable identities, conflict review, mirrored note templates and Library Health. Production pilot awaits manifest approval. |
 | 0.4.1 | Correct title extraction, public BibTeX, existing-record repair and plugin-independent note navigation. Manual pilot acceptance and production migration approval remain separate. |
-| Later | Additional layout and extraction coverage from public examples, compatibility testing on additional macOS releases, and refinement informed by local pilot results. Continuous monitoring and AI-generated summaries remain deferred. |
+| Later | Additional layout and extraction coverage from public examples, compatibility testing on additional macOS releases, and refinement informed by local pilot results. |
 
 ## v0.4.2
 
@@ -20,3 +20,7 @@ Independently audited and redesigned the citation subsystem on isolated branch `
 ## v0.4.4-gemini (experimental branch)
 
 Completed the automatic bibliographic matching workflow and catalog-integrity hardening on `gemini/citation-redesign`: evidence-based automatic acceptance (`AutoMatchEngine`) on import and batch operations, simplified six-state citation UI with side-by-side Local PDF Evidence vs. Proposed Online Candidates review, opt-in per-record batch authorization (**Authorize & Auto-Match**), private per-record acceptance report export, Release-safe test and experimental preference isolation, bulk-trash confirmation, all-trashed recovery guidance, and full regression verification (`78` unit/live tests + `15/15` desktop UI tests). Pending final researcher acceptance before any merge to `main`.
+
+## Integration milestones
+
+0.4.5 covers local document identification, privacy and citation decisions. 0.5 covers on-device retrieval and reading. 0.6 covers bibliography export, document versions and directory reconciliation. 1.0 requires end-to-end acceptance, integrity and performance checks, and a packaged candidate. Abstracts and personal summaries retain their editable Markdown source. See [release checklist](RELEASE-CHECKLIST.md).

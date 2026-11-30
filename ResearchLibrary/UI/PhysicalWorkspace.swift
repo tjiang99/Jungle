@@ -256,9 +256,9 @@ struct LibraryHealth: View {
                     }
                     if let report {
                         Text(report).font(.callout).textSelection(.enabled)
-                        if NSWorkspace.shared.urlForApplication(toOpen: URL(string: "researchlibrary://open")!)?.standardizedFileURL.path != Bundle.main.bundleURL.standardizedFileURL.path {
+                        if NSWorkspace.shared.urlForApplication(toOpen: URL(string: NoteFiles.linkScheme + "://open")!)?.standardizedFileURL.path != Bundle.main.bundleURL.standardizedFileURL.path {
                             Button("Use This App for Return Links…") {
-                                NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: "researchlibrary") { error in
+                                NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: NoteFiles.linkScheme) { error in
                                     Task { @MainActor in
                                         if let error { model.message = error.localizedDescription }
                                         self.report = await model.testNoteConnection()

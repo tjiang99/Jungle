@@ -142,7 +142,7 @@ extension LibraryTests {
         let originalText = try String(contentsOf: note, encoding: .utf8)
         XCTAssertTrue(originalText.contains(#"title: "Ω: [CP] & β / MiXeD""#))
         XCTAssertTrue(originalText.contains("# Ω: [CP] & β / MiXeD"))
-        XCTAssertTrue(originalText.contains("researchlibrary://open?id="))
+        XCTAssertTrue(originalText.contains("\(NoteFiles.linkScheme)://open?id="))
         XCTAssertTrue(originalText.contains("%23"))
         let personal = "\nResearch prose 🧪\n[[Unrelated note]]\n"
         try (originalText + personal).write(to: note, atomically: true, encoding: .utf8)
@@ -239,7 +239,7 @@ extension LibraryTests {
         let id = UUID()
         let catalog = UUID().uuidString
         XCTAssertEqual(NoteFiles.recordID(NoteFiles.recordURL(id, catalog: catalog))?.id, id)
-        XCTAssertNil(NoteFiles.recordID(URL(string: "researchlibrary://open?id=bad")!))
+        XCTAssertNil(NoteFiles.recordID(URL(string: "\(NoteFiles.linkScheme)://open?id=bad")!))
         let note = URL(fileURLWithPath: "/tmp/Test Vault/α/Δ #+ & %.md")
         let url = try VaultNotes.uri(for: note)
         XCTAssertEqual(

@@ -176,7 +176,7 @@ extension LibraryTests {
         try legacy.write(to: moved, atomically: true, encoding: .utf8)
         try await store.linkManaged(after, vault: vault, target: moved, create: false, template: "")
         let adopted = try String(contentsOf: moved, encoding: .utf8)
-        XCTAssertTrue(adopted.contains("researchlibrary_uri: \"researchlibrary://open?id=" + id.uuidString))
+        XCTAssertTrue(adopted.contains("researchlibrary_uri: \"\(NoteFiles.linkScheme)://open?id=" + id.uuidString))
         XCTAssertTrue(adopted.hasSuffix("My original research notes.\n"))
     }
 

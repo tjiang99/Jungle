@@ -14,7 +14,11 @@ enum LibraryBackup {
         if env["RESEARCHLIBRARY_TEST_PREFERENCES"] != nil, let path = env["RESEARCHLIBRARY_TEST_BACKUP_HOME"] {
             return URL(fileURLWithPath: path, isDirectory: true)
         }
-        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ResearchLibrary")
+        if let suite = env["RESEARCHLIBRARY_TEST_PREFERENCES"] {
+            return FileManager.default.temporaryDirectory.appendingPathComponent("ResearchLibrary-QA").appendingPathComponent(suite)
+        }
+        let domain = Bundle.main.bundleIdentifier ?? "ResearchLibrary-Acceptance"
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(domain)
     }
     static var repository: URL { support.appendingPathComponent("RecoverySnapshots") }
 

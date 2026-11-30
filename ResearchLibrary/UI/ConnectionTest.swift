@@ -11,11 +11,11 @@ extension Workspace {
         if store.root.lastPathComponent.hasPrefix("ResearchLibrary-Validation-") {
             lines.append("Temporary library. Quit the app and copy the entire catalog folder to a durable location before repairing it.")
         }
-        for scheme in ["obsidian", "researchlibrary"] {
+        for scheme in ["obsidian", NoteFiles.linkScheme] {
             let url = URL(string: scheme + "://open")!
             let handler = workspace.urlForApplication(toOpen: url)
             lines.append(scheme + " handler · " + (handler?.path ?? "Missing. Open the installed app once and retry."))
-            if scheme == "researchlibrary" {
+            if scheme == NoteFiles.linkScheme {
                 let copies = workspace.urlsForApplications(toOpen: url)
                 if copies.count > 1 { lines.append("Registered ResearchLibrary copies · " + copies.map(\.path).joined(separator: ", ")) }
                 if handler?.standardizedFileURL.path != bundle.bundleURL.standardizedFileURL.path {
@@ -53,7 +53,7 @@ extension LibraryStore {
             if let known = json["vaults"] as? [String: [String: Any]] {
                 registry = Set(known.values.compactMap { $0["path"] as? String })
             }
-            if (json["openSchemes"] as? [String: Bool])?["researchlibrary"] != true {
+            if (json["openSchemes"] as? [String: Bool])?[NoteFiles.linkScheme] != true {
                 lines.append("Obsidian may ask before opening the first ResearchLibrary link. Choose Open Link for the expected record in its external-link dialog.")
             }
         }

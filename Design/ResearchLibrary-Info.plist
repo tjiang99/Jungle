@@ -3,7 +3,7 @@
 <plist version="1.0"><dict>
 <key>CFBundleURLTypes</key><array><dict>
 <key>CFBundleURLName</key><string>org.researchlibrary.document</string>
-<key>CFBundleURLSchemes</key><array><string>researchlibrary</string></array>
+<key>CFBundleURLSchemes</key><array><string>$(RL_LINK_SCHEME)</string></array>
 <key>CFBundleTypeRole</key><string>Viewer</string>
 </dict></array>
 </dict></plist>

@@ -59,9 +59,13 @@ enum NoteFiles {
         }
         return ([begin] + lines + [end]).joined(separator: "\n")
     }
+    static var linkScheme: String {
+        let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
+        return (types?.first?["CFBundleURLSchemes"] as? [String])?.first ?? "researchlibrary-qa"
+    }
     static func recordURL(_ id: UUID, catalog: String) -> URL {
         var c = URLComponents()
-        c.scheme = "researchlibrary"
+        c.scheme = linkScheme
         c.host = "open"
         c.queryItems = [
             URLQueryItem(name: "id", value: id.uuidString), URLQueryItem(name: "catalog", value: catalog),
@@ -70,7 +74,7 @@ enum NoteFiles {
     }
     static func recordID(_ url: URL) -> (id: UUID, catalog: String?)? {
         guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
-            c.scheme?.lowercased() == "researchlibrary",
+            [linkScheme, "researchlibrary"].contains(c.scheme?.lowercased() ?? ""),
             c.host == "open", c.path.isEmpty, c.user == nil, c.password == nil, c.port == nil,
             c.fragment == nil
         else { return nil }
