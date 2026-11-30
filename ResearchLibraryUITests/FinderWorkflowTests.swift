@@ -6,7 +6,8 @@ final class FinderWorkflowTests: XCTestCase {
     @MainActor func testFinderIndexHealthMirroredNoteAndRelaunch() throws {
         continueAfterFailure = false
         let fm = FileManager.default
-        let parent = fm.temporaryDirectory.appendingPathComponent("RL04-Desktop-" + UUID().uuidString)
+        let parent = fm.urls(for:.applicationSupportDirectory, in:.userDomainMask)[0]
+            .appendingPathComponent("RL04-Desktop-" + UUID().uuidString)
         let library = parent.appendingPathComponent("Catalog")
         let finder = parent.appendingPathComponent("Finder Materials")
         let nested = finder.appendingPathComponent("α & β")

@@ -53,10 +53,17 @@ final class CorrectiveDesktopTests: XCTestCase {
         app.terminate()
         app.launchEnvironment["RESEARCHLIBRARY_TEST_BACKUP_HOME"] = recovery.path
         app.launch()
+        XCTAssertTrue(app.staticTexts["Backup rehearsal"].firstMatch.waitForExistence(timeout:10))
         let finder = app.menuButtons["finderDirectories"]
-        XCTAssertTrue(finder.waitForExistence(timeout:10)); finder.click()
-        app.windows["library"].menuItems["Back Up or Restore Library…"].click()
-        app.buttons["Back Up Now"].click()
+        finder.click()
+        let recoveryCommand = app.windows["library"].menuItems["Back Up or Restore Library…"].firstMatch
+        XCTAssertTrue(recoveryCommand.waitForExistence(timeout:5))
+        // AppKit supports selecting the uniquely prefixed menu command with the keyboard.
+        app.typeKey("b", modifierFlags:[])
+        let backup = app.buttons["Back Up Now"]
+        if !backup.exists { app.typeKey(.return, modifierFlags:[]) }
+        XCTAssertTrue(backup.waitForExistence(timeout:8))
+        backup.click()
         XCTAssertTrue(app.staticTexts["Backup verified."].waitForExistence(timeout:10))
         let snapshots = recovery.appendingPathComponent("RecoverySnapshots")
         let saved = try XCTUnwrap(FileManager.default.contentsOfDirectory(at:snapshots,includingPropertiesForKeys:nil,options:.skipsHiddenFiles).first)
