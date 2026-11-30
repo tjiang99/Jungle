@@ -29,6 +29,8 @@ struct ResearchLibraryApp: App {
                 Button("Library Health…") { workspace.showHealth = true }.disabled(unavailable)
                 Button("Last Import Results…") { workspace.batch = workspace.lastBatch }
                     .disabled(unavailable || workspace.lastBatch == nil)
+                Button(workspace.store.map { LibraryLocation.isTemporary($0.root) } == true ? "Save as Permanent Library" : "Open or Create Permanent Library") { workspace.permanentLibrary() }
+                    .disabled(workspace.busy || workspace.editor != nil || workspace.batch != nil)
                 Button("New Temporary Library") { workspace.temporaryLibrary() }
                     .disabled(workspace.busy || workspace.editor != nil || workspace.batch != nil || workspace.lookupItem != nil || workspace.repair != nil || workspace.batchCitation != nil || workspace.showTemplate)
                 Button("Choose Library Folder…") { workspace.chooseLibrary() }
@@ -43,6 +45,8 @@ struct ResearchLibraryApp: App {
                 Divider()
                 ManagementActions(model: workspace, items: workspace.visible.filter { workspace.selectionIDs.contains($0.id) }, shortcuts: true).disabled(unavailable)
                 Divider()
+                Button("Verify Citations in Current View…") { workspace.citationAudit = IdentificationRequest(items:workspace.visible) }
+                    .disabled(unavailable || workspace.scope == .deleted || workspace.visible.isEmpty)
                 Button("Identify and Repair Current View…") {
                     workspace.identificationRequest = IdentificationRequest(items:workspace.visible)
                 }.disabled(unavailable || workspace.visible.isEmpty)

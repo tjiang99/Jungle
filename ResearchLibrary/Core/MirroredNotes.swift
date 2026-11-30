@@ -431,7 +431,7 @@ struct NoteProblem: Identifiable {
 }
 
 extension LibraryStore {
-    func reconcileNotes() throws -> [NoteProblem] {
+    func reconcileNotes(createMissing: Bool = true) throws -> [NoteProblem] {
         var problems: [NoteProblem] = []
         var inventories: [URL: [NoteFiles.Entry]] = [:]
         for item in try records() where !item.deleted {
@@ -457,7 +457,7 @@ extension LibraryStore {
                     throw LibraryError.message("Several notes claim this library_id.")
                 } else if !item.metadata[.notePath].isEmpty {
                     throw LibraryError.message("Linked note missing or its identity changed.")
-                } else if mapping.automatic, location.state == .present {
+                } else if createMissing, mapping.automatic, location.state == .present {
                     try associatedNote(item, action: .create)
                     // Subsequent candidates must see files just created in this pass.
                     inventories.removeValue(forKey: mapping.vault)

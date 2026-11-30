@@ -3,14 +3,14 @@ import SwiftUI
 enum LibraryAttention: String, CaseIterable {
     case unclassified = "Unclassified", authorization = "Awaiting public lookup permission"
     case failed = "Lookup failed", title = "Check local title", missing = "Missing PDF", note = "No linked note", restricted = "Potentially private"
-    func includes(_ item: Material) -> Bool {
+    func includes(_ item: Material, missingPDFs: Set<UUID> = [], noteIssues: Set<UUID> = []) -> Bool {
         switch self {
         case .unclassified: return item.metadata.kind == .unclassified
         case .authorization: return !PublicIdentifier.isInternalMetadata(item.metadata) && BibTeX.assess(item).status == .notAuthorized
         case .failed: return BibTeX.assess(item).status == .lookupFailed
         case .title: return item.usesFilename || item.metadata.pendingFields?.contains("title") == true
-        case .missing: return item.location?.state == .missing || (item.pdfPath == nil && item.location == nil)
-        case .note: return item.metadata[.notePath].isEmpty
+        case .missing: return missingPDFs.contains(item.id) || (item.location.map { $0.state != .present } ?? (item.pdfPath == nil))
+        case .note: return item.metadata[.notePath].isEmpty || noteIssues.contains(item.id)
         case .restricted: return item.metadata.identification?.disposition == .potentiallyPrivate
         }
     }
@@ -22,8 +22,8 @@ struct CatalogFilters: Equatable {
     var reading: String?
     var collection: String?
     var tag: String?
-    func includes(_ item: Material) -> Bool {
-        (attention?.includes(item) ?? true) && (type == nil || type == item.metadata.typeName)
+    func includes(_ item: Material, missingPDFs: Set<UUID> = [], noteIssues: Set<UUID> = []) -> Bool {
+        (attention?.includes(item,missingPDFs:missingPDFs,noteIssues:noteIssues) ?? true) && (type == nil || type == item.metadata.typeName)
             && (reading == nil || reading == item.reading.rawValue)
             && (collection.map { Scope.collection($0).includes(item) } ?? true)
             && (tag.map(item.metadata.tags.contains) ?? true)

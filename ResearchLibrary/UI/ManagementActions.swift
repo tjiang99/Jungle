@@ -35,7 +35,9 @@ struct ManagementActions: View {
                 Button("Delete Permanently…", role: .destructive) { model.purgeSelection = items }
             } else {
                 RepairActions(model: model, items: items)
+                Button("Verify Selected Citations…") { model.citationAudit = IdentificationRequest(items:items) }.disabled(items.isEmpty)
                 if let item = items.first, items.count == 1 {
+                    Button("Related Versions…") { model.versionsItem = item }
                     if let url = model.store?.pdfURL(for: item) {
                         Button("Open PDF in Default App") {
                             if !NSWorkspace.shared.open(url) { model.message = "macOS could not open the managed PDF." }

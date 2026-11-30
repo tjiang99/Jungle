@@ -70,8 +70,10 @@ struct LibraryWindow: View {
                     Text("ResearchLibrary").font(.largeTitle.weight(.semibold))
                     Text("Choose where to keep your references and PDF copies.")
                         .foregroundStyle(.secondary)
+                    Button("Open or Create Permanent Library") { model.permanentLibrary() }
+                        .buttonStyle(.borderedProminent).controlSize(.large)
                     Button("Choose Library Folder…") { model.chooseLibrary() }
-                        .buttonStyle(.borderedProminent).controlSize(.large).padding(.top, 8)
+                        .buttonStyle(.bordered)
                     Button("Restore from Backup…") { model.showRecovery = true }
                     Button("Use a Temporary Library") { model.temporaryLibrary() }.buttonStyle(.link)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).disabled(model.busy)
@@ -90,6 +92,8 @@ struct LibraryWindow: View {
         } message: { items in Text("Future searches may send the query you see to public bibliography providers for these " + String(items.count) + " records. PDFs and summaries stay on this Mac.") }
         .sheet(item:$model.searchRequest) { TextSearchSheet(model:model,request:$0) }
         .sheet(isPresented: $model.showHealth) { LibraryHealth(model:model) }
+        .sheet(item:$model.versionsItem) { VersionsSheet(model:model,item:$0) }
+        .sheet(item:$model.citationAudit) { CitationAuditSheet(model:model,items:$0.items) }
         .sheet(item: $model.identificationRequest) { IdentificationSheet(model:model, request:$0) }
         .sheet(item: $model.repair) { RepairSheet(model: model, request: $0) }
         .sheet(item: $model.batchCitation) { BatchCitationSheet(model: model, request: $0) }
@@ -179,11 +183,14 @@ struct LibraryWindow: View {
             Button { model.chooseLibrary() } label: {
                 HStack {
                     Image(systemName: "externaldrive")
-                    VStack(alignment: .leading) { Text("Active library").font(.caption); Text(store.root.path).font(.caption).lineLimit(2).truncationMode(.middle) }.help(store.root.path)
+                    VStack(alignment: .leading) { Text(LibraryLocation.isTemporary(store.root) ? "Temporary library" : "Active library").font(.caption); Text(store.root.path).font(.caption).lineLimit(2).truncationMode(.middle) }.help(store.root.path)
                     Spacer()
                     Image(systemName: "chevron.up.chevron.down").font(.caption2)
                 }.padding(12).contentShape(Rectangle())
             }.buttonStyle(.plain).foregroundStyle(.secondary).help("Choose library folder")
+            if LibraryLocation.isTemporary(store.root) {
+                Button("Save as Permanent Library") { model.permanentLibrary() }.font(.caption).padding(.bottom,7)
+            }
         }
     }
 

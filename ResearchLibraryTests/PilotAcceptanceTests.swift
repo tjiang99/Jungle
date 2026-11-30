@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import XCTest
 @testable import ResearchLibrary
 
@@ -23,7 +24,18 @@ final class PilotAcceptanceTests: XCTestCase {
         XCTAssertEqual(hashes.count,18)
         XCTAssertEqual(before.count,18)
         XCTAssertTrue(before.allSatisfy { $0.hash.map(hashes.contains) == true })
-        let results = try await working.identify(before,apply:true, inspectVault:false)
+        var results = try await working.identify(before,apply:true, inspectVault:false)
+        if let notesPath = env["RL_PILOT_NOTE_HASHES"] {
+            let notes = try JSONDecoder().decode(Set<String>.self,from:Data(contentsOf:URL(fileURLWithPath:notesPath)))
+            let byID = Dictionary(uniqueKeysWithValues:before.map { ($0.id,$0) })
+            for i in results.indices {
+                guard let item = byID[results[i].uuid], let relative = results[i].obsidianAssociation,
+                      !item.metadata[.vault].isEmpty else { continue }
+                let path = URL(fileURLWithPath:item.metadata[.vault]).appendingPathComponent(relative).standardizedFileURL.path
+                let digest = SHA256.hash(data:Data(path.precomposedStringWithCanonicalMapping.utf8)).map { String(format:"%02x",$0) }.joined()
+                results[i].associatedNoteExists = notes.contains(digest)
+            }
+        }
         XCTAssertEqual(results.count,18)
         let reopened = try LibraryStore(root:dest,allowCreate:false,expectedID:b.catalog)
         let after = try await reopened.records()
@@ -48,7 +60,9 @@ final class PilotAcceptanceTests: XCTestCase {
             "restricted":after.filter{PublicIdentifier.isInternalMetadata($0.metadata)}.count,
             "titleChanges":results.filter{$0.appliedFields.contains("title")}.count,
             "titlesToCheck":results.filter{$0.remainingActions.contains(where:{$0.localizedCaseInsensitiveContains("title")})}.count,
-            "citationDecisions":after.filter(\.needsCitationDecision).count]
+            "citationDecisions":after.filter(\.needsCitationDecision).count,
+            "recordedNoteLinks":results.filter { $0.obsidianAssociation != nil }.count,
+            "linkedNotesPresent":results.filter { $0.associatedNoteExists == true }.count]
         try encoder.encode(summary).write(to:folder.appendingPathComponent("aggregate.json"),options:.atomic)
     }
 }

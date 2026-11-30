@@ -375,7 +375,9 @@ extension LibraryStore {
     /// Persist the outcome of automatic bibliographic matching without silently overwriting user-confirmed values.
     @discardableResult
     func applyAutoMatch(_ decision: AutoMatchDecision, to item: Material) throws -> Material {
-        let latest = try records().first(where: { $0.id == item.id }) ?? item
+        guard let latest = try records().first(where:{ $0.id == item.id }), !latest.deleted, latest.revision == item.revision else {
+            throw LibraryError.message("The record changed while matching. Review its current metadata and retry.")
+        }
         switch decision {
         case .autoAccept(var proposal, let reason):
             proposal = proposal.keepingSavedKey(latest.metadata)

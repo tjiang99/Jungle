@@ -65,6 +65,8 @@ struct MatchingProgress: Equatable {
 
 @MainActor
 final class Workspace: ObservableObject {
+    @Published var versionsItem: Material?
+    @Published var citationAudit: IdentificationRequest?
     @Published var identificationRequest: IdentificationRequest?
     @Published var store: LibraryStore?
     @Published var records: [Material] = [] { didSet { rebuildCounts(); refreshTextIndex() } }
@@ -184,7 +186,9 @@ final class Workspace: ObservableObject {
 
     var selected: Material? { visible.first { $0.id == selectedID } }
     var visible: [Material] {
-        let filtered = records.filter { (scope ?? .all).includes($0, matchingIDs: matchingIDs) && (scope == .deleted || filters.includes($0)) && $0.matches(search) }
+        let missing = indexCoverage?.unavailableIDs ?? []
+        let notes = filters.attention == .note ? Set(noteProblems.map(\.id)) : []
+        let filtered = records.filter { (scope ?? .all).includes($0, matchingIDs: matchingIDs) && (scope == .deleted || filters.includes($0,missingPDFs:missing,noteIssues:notes)) && $0.matches(search) }
         switch ordering {
         case .recent: return filtered
         case .title: return filtered.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
@@ -200,13 +204,33 @@ final class Workspace: ObservableObject {
         if ProcessInfo.processInfo.environment["RESEARCHLIBRARY_TEST_PREFERENCES"] == nil,
            NSClassFromString("XCTestCase") != nil || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
         let launchArgPath = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)[defaultsKey] as? String
-        if let path = launchArgPath ?? preferences.string(forKey: defaultsKey) {
+        if let path = launchArgPath ?? preferences.string(forKey: defaultsKey) ?? preferences.string(forKey:"lastChosenTemporary") {
             let url = URL(fileURLWithPath: path)
             if FileManager.default.fileExists(atPath: url.appendingPathComponent("library.sqlite").path) {
                 open(url, remember: false)
             } else {
                 message = "The last library at \(path) is unavailable. Reconnect the volume, choose a library folder, or restore a backup. Your saved library path was kept intact."
             }
+        }
+    }
+
+    func permanentLibrary() {
+        guard !busy, editor == nil, batch == nil else { return }
+        if let store, LibraryLocation.isTemporary(store.root) {
+            busy = true
+            Task {
+                do {
+                    let url = try await store.savePermanentCopy()
+                    busy = false
+                    open(url,remember:true)
+                } catch { busy = false; message = error.localizedDescription }
+            }
+        } else {
+            let url = LibraryLocation.standard
+            do {
+                try LibraryLocation.prepareStandard()
+                open(url,remember:true,allowCreate:preferences.string(forKey:"identity."+url.standardizedFileURL.path) == nil && preferences.string(forKey:defaultsKey) != url.path)
+            } catch { message = error.localizedDescription }
         }
     }
 
@@ -241,6 +265,7 @@ final class Workspace: ObservableObject {
     }
 
     func open(_ url: URL, remember: Bool, allowUpgrade: Bool = false, allowCreate: Bool = false, isTemporary: Bool = false) {
+        let onTemporaryVolume = LibraryLocation.isTemporary(url)
         cancelAutoMatch()
         busy = true
         Task {
@@ -251,7 +276,7 @@ final class Workspace: ObservableObject {
                     try LibraryStore(root: url, allowUpgrade: allowUpgrade, allowCreate: allowCreate, expectedID: expected)
                 }.value
                 try await library.rescan()
-                let noteResults = try await library.reconcileNotes()
+                let noteResults = try await library.reconcileNotes(createMissing:false)
                 let contents = try await library.records()
                 let snapshot = try await library.catalogCountSnapshot()
                 roots = try await library.researchRoots()
@@ -275,7 +300,7 @@ final class Workspace: ObservableObject {
                 let prefPrevCount = openedCatalogID.map { preferences.integer(forKey: "lastActiveCount." + $0) } ?? 0
                 let priorKnownCount = max(snapshot.previousActive, prefPrevCount)
                 var warning = await library.cleanupWarning
-                var allowRemember = remember && !isTemporary
+                var allowRemember = remember && !isTemporary && !onTemporaryVolume
 
                 if snapshot.active == 0 && snapshot.deleted > 0 {
                     warning = "All \(snapshot.deleted) record(s) in this library are currently in Recently Deleted. Open Recently Deleted in the sidebar to restore them."
@@ -292,6 +317,9 @@ final class Workspace: ObservableObject {
                 message = warning
                 if allowRemember {
                     preferences.set(library.root.path, forKey: defaultsKey)
+                    preferences.removeObject(forKey:"lastChosenTemporary")
+                } else if remember && onTemporaryVolume && !isTemporary {
+                    preferences.set(library.root.path, forKey:"lastChosenTemporary")
                 }
                 if !isTemporary, let id = openedCatalogID {
                     preferences.set(library.root.path, forKey: "catalog." + id)

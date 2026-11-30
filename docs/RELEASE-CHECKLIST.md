@@ -6,7 +6,7 @@ The integration branch starts at Gemini commit `13ee044`. Stable main remains at
 - [x] Read-only integrity check on the original recovery snapshot, with 18 active UUIDs and 18 matching managed PDF hashes.
 - [x] 0.4.5. Reproduce classification, title, citation-review and privacy failures. Ship selective batch repair, local diagnostic reporting and benchmark the real matching pipeline and optional on-device verification.
 - [x] 0.5. Index page and metadata text, incremental updates, navigation and reading controls. Verify search hits, restoration, large files and rendered layouts.
-- [ ] 0.6. Verify work/version relationships, resilient citation export, Finder moves, failures, note identity, and permanent library selection and recovery.
+- [x] 0.6. Verify work/version relationships, resilient citation export, Finder moves, failures, note identity, and permanent library selection and recovery.
 - [ ] 1.0. Run public, synthetic, private disposable and desktop acceptance, record performance and limitations, build and launch a separate universal RC and document manual migration.
 - [ ] Production migration and adoption of the stable link handler require the owner's explicit acceptance.
 

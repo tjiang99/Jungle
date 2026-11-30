@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension Workspace {
-    enum ExportScope { case selection, collection, library }
+    enum ExportScope { case selection, collection, directory, library }
 
     func exportBib(_ target: ExportScope) {
         guard let store, !busy else { return }
@@ -12,6 +12,9 @@ extension Workspace {
         case .collection:
             guard case .collection(let name) = scope else { return }
             items = records.filter(Scope.collection(name).includes)
+        case .directory:
+            guard let scope, case .physical = scope else { return }
+            items = records.filter(scope.includes)
         case .library: items = records.filter(Scope.all.includes)
         }
         busy = true
@@ -143,6 +146,9 @@ struct ExportActions: View {
             .disabled(!model.visible.contains { model.selectionIDs.contains($0.id) })
         Button("Export Collection Publications…") { model.exportBib(.collection) }
             .disabled(!collectionSelected)
+        if case .physical = model.scope {
+            Button("Export Directory References…") { model.exportBib(.directory) }
+        }
         Button("Export Library Publications…") { model.exportBib(.library) }
             .disabled(model.records.isEmpty)
     }

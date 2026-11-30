@@ -112,12 +112,12 @@ enum AutoMatchEngine {
     /// Perform full asynchronous discovery, completion, and evidence-based automatic acceptance evaluation.
     /// If `pdfURL` is provided for an existing record imported under an older app version, performs local-only
     /// read-only PDF evidence re-extraction when exact identifiers or authors are missing from saved metadata.
-    static func match(item: Material, pdfURL: URL? = nil, catalog: PublicCatalog = PublicCatalog()) async throws -> AutoMatchDecision {
+    static func match(item: Material, pdfURL: URL? = nil, catalog: PublicCatalog = PublicCatalog(), recheckExisting: Bool = false) async throws -> AutoMatchDecision {
         var m = item.metadata
         if m.workflow == .analysis || PublicIdentifier.isInternalMetadata(m) {
             return .notRequired
         }
-        if !m[.bibtex].isEmpty && BibTeX.assess(item).status == .ready {
+        if !recheckExisting && !m[.bibtex].isEmpty && BibTeX.assess(item).status == .ready {
             return .preserved(reason: "Existing verified BibTeX (\(m[.citationKey])) preserved.")
         }
         guard m.publicLookupAllowed == true else {

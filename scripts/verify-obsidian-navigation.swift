@@ -69,9 +69,9 @@ import Foundation
         let file = vault.appendingPathComponent("Nested Ω/" + title + ".md")
         try await store.linkManaged(item, vault: vault, target: file, create: true, template: VaultNotes.defaultTemplate)
         let body = try String(contentsOf: file, encoding: .utf8)
-        let needle = #/\[Open in ResearchLibrary\]\(<(researchlibrary://[^>]+)>\)/#
+        let needle = #/\[Open in ResearchLibrary\]\(<([^>]+)>\)/#
         guard let address = body.firstMatch(of: needle)?.1, let url = URL(string: String(address)),
-              NoteFiles.recordID(url)?.id == id else { throw LibraryError.message("Note has no matching return link.") }
+              url.scheme == NoteFiles.linkScheme, NoteFiles.recordID(url)?.id == id else { throw LibraryError.message("Note has no matching return link.") }
         return Note(title: title, uri: try VaultNotes.uri(for: file), record: url)
     }
 
@@ -79,10 +79,15 @@ import Foundation
         let fm = FileManager.default
         let workspace = NSWorkspace.shared
         guard AXIsProcessTrusted() else { throw LibraryError.message("The desktop test runner needs Accessibility access.") }
-        guard let qa = workspace.urlForApplication(toOpen: URL(string: "researchlibrary://open")!),
-              let identifier = Bundle(url: qa)?.bundleIdentifier, identifier.hasSuffix(".qa041"),
-              NSRunningApplication.runningApplications(withBundleIdentifier: identifier).isEmpty else {
-            throw LibraryError.message("This regression requires the isolated .qa041 test build as the current URL handler, with its test window closed.")
+        guard CommandLine.arguments.count == 2 else { throw LibraryError.message("Pass the exact isolated candidate app bundle path.") }
+        let expected = URL(fileURLWithPath:CommandLine.arguments[1]).resolvingSymlinksInPath().standardizedFileURL
+        let scheme = NoteFiles.linkScheme
+        guard ["researchlibrary-qa","researchlibrary-rc"].contains(scheme),
+              let qa = workspace.urlForApplication(toOpen:URL(string:scheme + "://open")!),
+              qa.resolvingSymlinksInPath().standardizedFileURL.path == expected.path,
+              let identifier = Bundle(url:qa)?.bundleIdentifier, identifier.hasPrefix("org.researchlibrary.ResearchLibrary.candidate"),
+              NSRunningApplication.runningApplications(withBundleIdentifier:identifier).isEmpty else {
+            throw LibraryError.message("The isolated URL scheme must resolve to the specified, closed candidate.")
         }
         guard let app = workspace.urlForApplication(toOpen: URL(string: "obsidian://open")!),
               let binary = Bundle(url: app)?.executableURL else { throw LibraryError.message("Install Obsidian before running this regression.") }

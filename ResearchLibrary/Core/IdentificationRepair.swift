@@ -10,7 +10,7 @@ struct IdentificationRow: Codable {
     let citationAssessment, citationEvidence: String
     let lookupPermissionSaved, lookupPermitted: Bool
     let obsidianAssociation: String?
-    let associatedNoteExists: Bool?
+    var associatedNoteExists: Bool?
     let appliedFields, remainingActions: [String]
 }
 

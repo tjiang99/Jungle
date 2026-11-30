@@ -12,7 +12,8 @@ struct TextHit: Identifiable, Equatable {
 struct IndexCoverage: Equatable {
     var indexed = 0
     var parsedPDFs = 0
-    var unreadable = 0
+    var unavailableIDs: Set<UUID> = []
+    var unreadable: Int { unavailableIDs.count }
     var imageOnly = 0
 }
 
@@ -100,7 +101,7 @@ struct FullTextIndex: Equatable {
             }
             result.indexed += 1
             if coverage == "image" { result.imageOnly += 1 }
-            if coverage == "unreadable" || coverage == "missing" { result.unreadable += 1 }
+            if coverage == "unreadable" || coverage == "missing" { result.unavailableIDs.insert(item.id) }
         }
         return result
     }

@@ -259,6 +259,31 @@ extension LibraryStore {
                         [hash, hash]
                     ) { $0.text(0)! }
                     if !matches.isEmpty {
+                        let known = try indexedLocations()
+                        let candidates = matches.compactMap { UUID(uuidString:$0) }.compactMap { id in known[id].map { (id,$0) } }
+                        var sourceStat = stat()
+                        let sameFile = candidates.filter { $0.1.fileID == info.id && $0.1.state != .superseded }
+                        if sameFile.count == 1, let (id,old) = sameFile.first, old.rootID != registered.id,
+                           lstat(url.path,&sourceStat) == 0, sourceStat.st_nlink == 1,
+                           let oldRoot = try researchRoots().first(where:{ $0.id == old.rootID }),
+                           (try? PhysicalPath.info(oldRoot.url,directory:true).id) == oldRoot.fileID,
+                           let oldURL = try? PhysicalPath.child(old.relative,in:oldRoot.url),
+                           lstat(oldURL.path,&sourceStat) != 0, errno == ENOENT {
+                            try attach(id,registered.id,path,hash,info)
+                            continue
+                        }
+                        // Two simultaneously present files in different directories have distinct physical identities.
+                        if candidates.count == matches.count, !candidates.isEmpty, candidates.allSatisfy({ _,old in
+                            guard old.state == .present, let original = try? PhysicalPath.file(old.relative,in:old.rootURL),
+                                  original.deletingLastPathComponent() != url.deletingLastPathComponent(),
+                                  let current = try? PhysicalPath.info(original) else { return false }
+                            return current.id == old.fileID && current.stamp == old.stamp
+                        }) {
+                            let metadata = try PDFExtraction.inspect(url).metadata
+                            guard info == (try PhysicalPath.info(url)) else { throw LibraryError.message("PDF changed during extraction. Rescan.") }
+                            _ = try insertIndexed(metadata,registered.id,path,hash,info)
+                            continue
+                        }
                         try issue(
                             registered.id, path,
                             "Identical bytes already cataloged. Review the physical copy or relink a missing record.",
