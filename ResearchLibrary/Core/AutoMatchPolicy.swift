@@ -305,7 +305,7 @@ enum AutoMatchEngine {
 
         // 3. Title corroboration (catches accidental cited-reference DOIs / wrong-document identifiers!)
         let localTitle = local[.title].trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasValidLocalTitle = !localTitle.isEmpty && !TitleEvidence.rejected(localTitle)
+        let hasValidLocalTitle = !localTitle.isEmpty && !TitleEvidence.rejected(localTitle) && !ScientificText.hasCorruptedGlyphs(localTitle)
         let titleF1 = titleSimilarity(localTitle, cm[.title])
         let sharedWords = PublicIdentifier.contentWords(localTitle).intersection(PublicIdentifier.contentWords(cm[.title])).count
 

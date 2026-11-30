@@ -520,7 +520,7 @@ extension LibraryStore {
         let review = refs.filter { $0.citationStatus == CitationStatus.needsReview.rawValue }
         let failed = refs.filter { $0.citationStatus == CitationStatus.lookupFailed.rawValue }
         let unauth = refs.filter { $0.citationStatus == CitationStatus.notAuthorized.rawValue }
-        var md = "# Private Citation Acceptance Report — ResearchLibrary v0.4.4-gemini\n\n"
+        var md = "# Private Citation Acceptance Report — ResearchLibrary v1.0-rc2\n\n"
         md += "- Catalog: `\(sourceLabel)`\n"
         md += "- Total active records: **\(rows.count)** (\(analysis.count) Analysis notes, \(refs.count) Reference materials)\n"
         md += "- Reference summary: **\(ready.count) Verified / Ready**, **\(review.count) Needs review**, **\(failed.count) Lookup failed**, **\(unauth.count) Public lookup not authorized**\n\n"

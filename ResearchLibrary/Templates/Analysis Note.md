@@ -10,10 +10,6 @@
 
 {{abstract}}
 
-## Summary
-
-{{summary}}
-
 ## Physics Motivation
 
 ## Data and Simulation

@@ -52,7 +52,7 @@ import Foundation
         try expect(!fm.fileExists(atPath:output.path) && !LibraryLocation.isTemporary(output),"Use a fresh non-temporary acceptance directory.")
         let bundle = Bundle(url:app)
         let domain = "org.researchlibrary.ResearchLibrary.candidate"
-        try expect(bundle?.bundleIdentifier == domain && bundle?.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String == "1.0-rc","Expected isolated release candidate.")
+        try expect(bundle?.bundleIdentifier == domain && bundle?.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String == "1.0-rc2","Expected isolated release candidate.")
         try expect(NSRunningApplication.runningApplications(withBundleIdentifier:domain).isEmpty,"Close the candidate window before release verification.")
         try expect(AXIsProcessTrusted(),"Accessibility access is required for desktop verification.")
         try fm.createDirectory(at:output,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
@@ -123,7 +123,7 @@ import Foundation
         defer { large.terminate() }
         try await wait("2,000-record catalog") { element(large.processIdentifier,text:"2000 materials") != nil || element(large.processIdentifier,text:"2,000 materials") != nil }
         let scaleSeconds = Date().timeIntervalSince(scaleStart)
-        let report: [String:Any] = ["version":"1.0-rc","architecture":ProcessInfo.processInfo.machineHardwareNameForReport,
+        let report: [String:Any] = ["version":"1.0-rc2","architecture":ProcessInfo.processInfo.machineHardwareNameForReport,
             "coldWindowSeconds":launchSeconds,"relaunchWindowSeconds":reopenSeconds,"largeCatalogWindowSeconds":scaleSeconds,"verifiedRecords":rows.count,
             "temporaryPromotion":true,"abruptExitAndReopen":true,"backupAndRestore":true]
         try JSONSerialization.data(withJSONObject:report,options:[.prettyPrinted,.sortedKeys]).write(to:output.appendingPathComponent("smoke.json"))

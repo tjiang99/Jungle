@@ -1,7 +1,7 @@
 import Foundation
 
 enum VaultNotes {
-    static let defaultTemplate = "# {{title}}\n\n{{abstract}}\n\n{{summary}}\n\n{{pdf}}\n"
+    static let defaultTemplate = "# {{title}}\n\n{{abstract}}\n\n{{pdf}}\n"
     static func validateRoot(_ folder: URL) throws {
         let chosen = folder.resolvingSymlinksInPath().standardizedFileURL
         var ancestor = chosen

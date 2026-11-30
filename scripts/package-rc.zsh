@@ -2,22 +2,22 @@
 # Build a separate offline release bundle and verify its ZIP round trip.
 set -euo pipefail
 cd "${0:A:h}/.."
-product="build/ResearchLibrary-1.0-rc"
-archive="build/ResearchLibrary-1.0-rc-macOS.zip"
+product="build/ResearchLibrary-1.0-rc2"
+archive="build/ResearchLibrary-1.0-rc2-macOS.zip"
 if [[ -e "$product" || -e "$archive" ]]; then
     print -u2 "A release is already present. Choose a fresh checkout to package again."
     exit 1
 fi
 mkdir -p build
 xcodebuild build -scheme ResearchLibrary -configuration Release -destination 'generic/platform=macOS' \
-    -derivedDataPath .build-v1-release 'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO
+    -derivedDataPath .build-v1-rc2-release 'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO
 staging=$(mktemp -d "$PWD/build/.rc-package-XXXXXXXX")
 trap 'rmdir "$staging" 2>/dev/null || true' EXIT
-mkdir -p "$staging/ResearchLibrary-1.0-rc" "$staging/extracted"
-app="$staging/ResearchLibrary-1.0-rc/ResearchLibrary.app"
-ditto .build-v1-release/Build/Products/Release/ResearchLibrary.app "$app"
+mkdir -p "$staging/ResearchLibrary-1.0-rc2" "$staging/extracted"
+app="$staging/ResearchLibrary-1.0-rc2/ResearchLibrary.app"
+ditto .build-v1-rc2-release/Build/Products/Release/ResearchLibrary.app "$app"
 plist="$app/Contents/Info.plist"
-[[ "$(plutil -extract CFBundleShortVersionString raw "$plist")" == "1.0-rc" ]]
+[[ "$(plutil -extract CFBundleShortVersionString raw "$plist")" == "1.0-rc2" ]]
 [[ "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$plist")" == "researchlibrary-rc" ]]
 [[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == "org.researchlibrary.ResearchLibrary.candidate" ]]
 architectures=" $(lipo -archs "$app/Contents/MacOS/ResearchLibrary") "
@@ -29,7 +29,7 @@ ditto -x -k "$staging/Release.zip" "$staging/extracted"
 restored="$staging/extracted/ResearchLibrary.app"
 codesign --verify --deep --strict "$restored"
 cmp "$restored/Contents/MacOS/ResearchLibrary" "$app/Contents/MacOS/ResearchLibrary"
-mv "$staging/ResearchLibrary-1.0-rc" "$product"
+mv "$staging/ResearchLibrary-1.0-rc2" "$product"
 mv "$staging/Release.zip" "$archive"
 # Keep only the published bundle and archive after successful verification.
 rm -r "$staging/extracted"

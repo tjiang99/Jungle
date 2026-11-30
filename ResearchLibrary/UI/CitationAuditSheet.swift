@@ -21,7 +21,7 @@ struct CitationAuditSheet: View {
             Text("Online verification checks references with saved permission. You can apply missing provider fields after comparison.").font(.callout)
             List(rows) { row in
                 VStack(alignment:.leading,spacing:4) {
-                    Text(row.item.displayTitle).font(.headline)
+                    ScientificTitle(value: row.item.displayTitle, size: 13).font(.headline)
                     Text(row.local).font(.callout)
                     if let online = row.online { Text(online).foregroundStyle(.secondary) }
                     if let proposal = row.proposal {

@@ -89,8 +89,9 @@ enum NoteFiles {
     }
 
     static func basename(_ title: String) -> String {
-        let unsafe = CharacterSet(charactersIn: "/\\:#^|[]<>*?\"%").union(.controlCharacters)
-        let parts = title.components(separatedBy: unsafe).joined(separator: " ").split(
+        let readable = ScientificText.plainUnicode(title)
+        let unsafe = CharacterSet(charactersIn: "/\\:#^|[]<>*?\"%$").union(.controlCharacters)
+        let parts = readable.components(separatedBy: unsafe).joined(separator: " ").split(
             whereSeparator: \.isWhitespace)
         var result = ""
         for c in parts.joined(separator: " ") {

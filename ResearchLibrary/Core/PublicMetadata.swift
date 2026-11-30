@@ -97,10 +97,22 @@ struct CatalogProposal: Identifiable {
             }
             let existing = value(key, in: original)
             if existing.isEmpty { return true }
-            // Allow verified provider data to upgrade unconfirmed (pending) extracted fields,
-            // except keep a valid locally extracted display title (preserving scientific notation).
-            guard original.pendingFields?.contains(key) == true, original.origins[key] != .manual else { return false }
-            if key == "title" { return TitleEvidence.rejected(existing) }
+            guard original.origins[key] != .manual else { return false }
+            if key == "title" {
+                let candidateTitle = metadata[.title]
+                guard !candidateTitle.isEmpty, !TitleEvidence.rejected(candidateTitle) else { return false }
+                if TitleEvidence.rejected(existing) || ScientificText.hasCorruptedGlyphs(existing) || ScientificText.isDegradedASCIIFormula(existing) {
+                    return true
+                }
+                guard original.pendingFields?.contains(key) == true else { return false }
+                // Upgrade an unconfirmed local title to a canonical TeX provider title when the provider has richer math markup
+                if ScientificText.hasMathMarkup(candidateTitle) && !existing.contains("$") {
+                    return true
+                }
+                return false
+            }
+            // Allow verified provider data to upgrade unconfirmed (pending) extracted fields.
+            guard original.pendingFields?.contains(key) == true else { return false }
             return true
         })
     }
@@ -174,7 +186,7 @@ private final class CatalogRedirects: NSObject, URLSessionTaskDelegate {
 }
 
 struct PublicCatalog {
-    static let userAgent = "ResearchLibrary/0.4.4-gemini (macOS; local academic reference manager)"
+    static let userAgent = "ResearchLibrary/1.0 (macOS; local academic reference manager)"
     let session: URLSession
     private static let publicSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -439,8 +451,8 @@ struct PublicCatalog {
         }) { throw CatalogFailure.missing }
 
         var m = Metadata()
-        if let rawTitle = rawTitles.first {
-            m[.title] = PublicIdentifier.cleanMarkup(rawTitle)
+        if let rawTitle = rawTitles.first(where: { $0.contains("$") || $0.localizedCaseInsensitiveContains("<mml:math") || $0.localizedCaseInsensitiveContains("<math") }) ?? rawTitles.first {
+            m[.title] = ScientificText.markupToTeX(rawTitle)
         }
         // Preserve collaboration and ordered authors (for massive collaborations, keep first 20 + collaboration to avoid multi-thousand-entry bloat)
         if let collab = collabs.first { m[.collaboration] = collab }
@@ -465,7 +477,24 @@ struct PublicCatalog {
 
         // Always record canonical arXiv ID on the proposal; CatalogProposal.keys(for:) preserves any versioned local ID.
         if let firstArxiv = arxivList.first { m[.arxiv] = firstArxiv }
-        if let abs = values(record, "abstracts", "value").first { m[.abstract] = PublicIdentifier.cleanMarkup(abs) }
+        let abstractEntries = record["abstracts"] as? [Object] ?? []
+        let allAbstracts = abstractEntries.compactMap { entry -> (source: String, value: String)? in
+            guard let value = entry["value"] as? String, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return ((entry["source"] as? String ?? "").lowercased(), value)
+        }
+        // Prefer structured LaTeX / MathML abstracts (e.g. arXiv) over stripped plain-text publisher abstracts (e.g. APS)
+        let chosenAbstract = allAbstracts.max { lhs, rhs in
+            func abstractScore(_ item: (source: String, value: String)) -> Int {
+                var score = 0
+                if item.value.contains("$") { score += 50 }
+                if item.value.contains("\\frac") || item.value.contains("\\begin{") || item.value.contains("\\Lambda") || item.value.contains("\\to") { score += 30 }
+                if item.value.localizedCaseInsensitiveContains("<mml:math") || item.value.localizedCaseInsensitiveContains("<math") { score += 25 }
+                if item.source == "arxiv" { score += 10 }
+                return score
+            }
+            return abstractScore(lhs) < abstractScore(rhs)
+        }
+        if let abs = chosenAbstract?.value { m[.abstract] = ScientificText.markupToTeX(abs, preserveParagraphs: true) }
         if let rep = reports.first { m[.reportNumber] = rep }
 
         // Primary publication_info: exclude errata/addenda/reprints; gather fields across primary entries
@@ -595,7 +624,7 @@ struct PublicCatalog {
         m[.issue] = record["issue"] as? String ?? ""
         m[.pages] = record["page"] as? String ?? record["article-number"] as? String ?? ""
         if let rawAbstract = record["abstract"] as? String, !rawAbstract.isEmpty {
-            m[.abstract] = PublicIdentifier.cleanMarkup(rawAbstract)
+            m[.abstract] = ScientificText.markupToTeX(rawAbstract, preserveParagraphs: true)
         }
 
         let containers = (record["container-title"] as? [String] ?? []).map(PublicIdentifier.cleanMarkup).filter { !$0.isEmpty }
@@ -659,7 +688,7 @@ struct PublicCatalog {
             else if general == "journalarticle" { m[.type] = MaterialType.journal.rawValue }
         }
         if let desc = (a["descriptions"] as? [Object])?.first(where: { ($0["descriptionType"] as? String) == "Abstract" })?["description"] as? String {
-            m[.abstract] = PublicIdentifier.cleanMarkup(desc)
+            m[.abstract] = ScientificText.markupToTeX(desc, preserveParagraphs: true)
         }
         return CatalogProposal(origin: .dataCite, metadata: m, evidence: ["DataCite JSON": String(decoding: data, as: UTF8.self)])
     }

@@ -80,7 +80,7 @@ struct TextSearchSheet: View {
                     if let title = titles[hit.document] {
                         Button { model.openHit(hit) } label: {
                             VStack(alignment:.leading,spacing:4) {
-                                Text(title).font(.headline).lineLimit(2)
+                                ScientificTitle(value: title, size: 13).font(.headline).lineLimit(2)
                                 Text(hit.page == 0 ? "Catalog metadata" : "Page \(hit.page)").font(.caption).foregroundStyle(.secondary)
                                 Text(hit.snippet).lineLimit(3)
                             }.padding(.vertical,4).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())

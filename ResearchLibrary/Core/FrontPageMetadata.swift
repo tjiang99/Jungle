@@ -41,6 +41,21 @@ enum FrontPageMetadata {
         }
         propose(.journal, capture(#"^(?:accepted by|journal)\s*:\s*(.+)$"#))
         propose(.publicationReference, capture(#"^(?:journal ref(?:erence)?|publication ref(?:erence)?)\s*:\s*(.+)$"#))
+        if data[.journal].isEmpty {
+            let pageOneFooter = (pages.first ?? "").components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .suffix(10)
+            let bannerPool = Array(lines.prefix(14)) + Array(pageOneFooter)
+            if let banner = bannerPool.compactMap(parseJournalBanner).first {
+                propose(.journal, banner.journal, .header)
+                if data[.volume].isEmpty { propose(.volume, banner.volume, .header) }
+                if data[.pages].isEmpty { propose(.pages, banner.pages, .header) }
+                if data[.year].isEmpty { propose(.year, banner.year, .header) }
+                if data[.publicationReference].isEmpty { propose(.publicationReference, banner.reference, .header) }
+                if data[.publicationStatus].isEmpty { propose(.publicationStatus, "Published", .header) }
+            }
+        }
         propose(.noteID, capture(#"^(?:(?:analysis note|note|document)(?:\s+ID)?\s*:\s*)?(LHCb-(?:ANA|INT)-\d{4}-\d{2,5})(?:[\s,;/]+.*|-v\d+(?:\.\d+)*)?$"#))
         propose(.revisionLabel, capture(#"^(?:revision|version)\s*[: ]\s*(\S.{0,35})$"#)
                 ?? capture(#"^LHCb-(?:ANA|INT)-\d{4}-\d{2,5}[\s,;/-]+(?:rev(?:ision)?\.?\s*|version\s*)?(v?\d+(?:\.\d+)*)$"#))
@@ -88,9 +103,74 @@ enum FrontPageMetadata {
                    options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    struct JournalBanner {
+        let journal: String
+        let volume: String
+        let pages: String
+        let year: String
+        let reference: String
+    }
+
+    /// Recognizes published journal citation banners such as:
+    /// "PHYSICAL REVIEW D 102, 112012 (2020)", "Phys. Rev. Lett. 115, 072001 (2015)",
+    /// "Physics Letters B 810 (2020) 135800", "JHEP 06 (2016) 092", "Eur. Phys. J. C (2021) 81:450".
+    static func parseJournalBanner(_ raw: String) -> JournalBanner? {
+        let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"(?i)^(?:published\s+in|appeared\s+in|reprinted\s+from)\s+"#, with: "", options: .regularExpression)
+        guard (6...160).contains(line.count) else { return nil }
+        let journalNames = #"(?:Physical\s+Review\s+(?:Letters|X|[A-E])|Phys\.?\s*Rev\.?\s*(?:Lett\.?|X|[A-E])|Rev\.?\s*Mod\.?\s*Phys\.?|Reviews?\s+of\s+Modern\s+Physics|Physics\s+Letters\s+[AB]|Phys\.?\s*Lett\.?\s*[AB]|Nuclear\s+Physics\s+[AB]|Nucl\.?\s*Phys\.?\s*[AB]|Journal\s+of\s+High\s+Energy\s+Physics|JHEP|European\s+Physical\s+Journal\s+[A-E]|Eur\.?\s*Phys\.?\s*J\.?\s*[A-E]|Chinese\s+Physics\s+C|Chin\.?\s*Phys\.?\s*C|JINST|Journal\s+of\s+Instrumentation|Class\.?\s*Quantum\s+Grav\.?|Comput\.?\s*Phys\.?\s*Commun\.?|PTEP|Prog\.?\s*Theor\.?\s*(?:Exp\.?\s*)?Phys\.?|Int\.?\s*J\.?\s*Mod\.?\s*Phys\.?\s*[A-E]|Mod\.?\s*Phys\.?\s*Lett\.?\s*[A-E]|Ann\.?\s*Rev\.?\s*Nucl\.?\s*Part\.?\s*Sci\.?|Astronomy\s+(?:&|and)\s+Astrophysics|Astron\.?\s*Astrophys\.?|Astrophys\.?\s*J\.?(?:\s*Lett\.?|\s*Suppl\.?)?|Nature\s+Physics|Nature\s+Communications|Nature\s+Astronomy|EPJ\s+Web\s+of\s+Conferences)"#
+
+        // Pattern A: JOURNAL VOL, PAGE/ARTID (YEAR)  e.g. "PHYSICAL REVIEW D 102, 112012 (2020)"
+        let patA = #"(?i)^("# + journalNames + #")\s*([A-Z]?\d{1,4})\s*,\s*([A-Z]?\d{1,7}(?:[-–]\d{1,7})?)\s*\(((?:19|20)\d{2})\)\s*$"#
+        // Pattern B: JOURNAL VOL (YEAR) PAGE/ARTID  e.g. "Physics Letters B 810 (2020) 135800", "Phys. Rev. D102 (2020) 112012", "JHEP 06 (2016) 092"
+        let patB = #"(?i)^("# + journalNames + #")\s*([A-Z]?\d{1,4})\s*\(((?:19|20)\d{2})\)\s*([A-Z]?\d{1,7}(?:[-–]\d{1,7})?)\s*$"#
+        // Pattern C: JOURNAL (YEAR) VOL:PAGE  e.g. "Eur. Phys. J. C (2021) 81:450"
+        let patC = #"(?i)^("# + journalNames + #")\s*\(((?:19|20)\d{2})\)\s*([A-Z]?\d{1,4})\s*[: ,]\s*([A-Z]?\d{1,7}(?:[-–]\d{1,7})?)\s*$"#
+        // Pattern D: JOURNAL, VOL, PAGE (YEAR) or JOURNAL VOL (YEAR)
+        let patD = #"(?i)^("# + journalNames + #")(?:\s*[,.]?\s*(?:Vol\.?\s*)?(\d{1,4}))?(?:\s*[,:]\s*(?:pp?\.?\s*)?([A-Z]?\d{1,7}(?:[-–]\d{1,7})?))?\s*\(((?:19|20)\d{2})\)\s*$"#
+
+        func match(_ pattern: String) -> [String]? {
+            guard let re = try? NSRegularExpression(pattern: pattern),
+                  let hit = re.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else { return nil }
+            return (1..<hit.numberOfRanges).map { idx in
+                Range(hit.range(at: idx), in: line).map { String(line[$0]) } ?? ""
+            }
+        }
+        func formatJournal(_ raw: String) -> String {
+            let trimmed = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if trimmed == trimmed.uppercased() && trimmed.count > 5 {
+                let small: Set<String> = ["of", "and", "in", "for", "the"]
+                return trimmed.lowercased().split(separator: " ").enumerated().map { idx, word in
+                    let w = String(word)
+                    if idx > 0 && small.contains(w) { return w }
+                    if w.count == 1 { return w.uppercased() }
+                    return w.prefix(1).uppercased() + w.dropFirst()
+                }.joined(separator: " ")
+            }
+            return trimmed
+        }
+
+        if let g = match(patA) {
+            return JournalBanner(journal: formatJournal(g[0]), volume: g[1], pages: g[2], year: g[3], reference: line)
+        }
+        if let g = match(patB) {
+            return JournalBanner(journal: formatJournal(g[0]), volume: g[1], pages: g[3], year: g[2], reference: line)
+        }
+        if let g = match(patC) {
+            return JournalBanner(journal: formatJournal(g[0]), volume: g[2], pages: g[3], year: g[1], reference: line)
+        }
+        if let g = match(patD), !g[3].isEmpty {
+            return JournalBanner(journal: formatJournal(g[0]), volume: g[1], pages: g[2], year: g[3], reference: line)
+        }
+        return nil
+    }
+
     static func isHeader(_ line: String) -> Bool {
-        if line.range(of: #"^(?:©|copyright|.* manuscript no\.|(?:physics letters [ab]|physical review (?:letters|[a-e])|journal of high energy physics|astronomy (?:&|and) astrophysics)$|(?:department|faculty|university|institute) of |(?:the )?[\w -]+ collaboration$|(?:ph\.?d\.?|doctoral|master.?s) thesis$)"#, options: [.regularExpression,.caseInsensitive]) != nil { return true }
-        return line.range(of: #"^(?:LHCb-(?:ANA|PUB|INT)|(?:(?:LHCb\s+)?analysis note|internal note|technical report|preprint|thesis|book(?: chapter)?|presentation|lecture notes?|conference proceedings?|journal article|journal|abstract|title page)$|(?:authors?|by|doi|arxiv|https?|version|revision|abstract|collaboration|date|year|published|document|material type|publication year|original url)\b|the LHCb collaboration$|\d+(?:[./-]\d+)*\s*$)"#, options: [.regularExpression, .caseInsensitive]) != nil
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if parseJournalBanner(trimmed) != nil { return true }
+        if trimmed.range(of: #"^(?:©|copyright|.* manuscript no\.|(?:physics letters [ab]|physical review (?:letters|x|[a-e])|phys\.?\s*rev\.?\s*(?:lett\.?|x|[a-e])|journal of high energy physics|jhep|eur\.?\s*phys\.?\s*j\.?\s*[a-e]|european physical journal [a-e]|nucl\.?\s*phys\.?\s*[ab]|nuclear physics [ab]|chin\.?\s*phys\.?\s*c|jinst|astronomy (?:&|and) astrophysics|nature physics|rev\.?\s*mod\.?\s*phys\.?)(?:\s|$)|(?:department|faculty|university|institute) of |(?:the )?[\w -]+ collaboration$|(?:ph\.?d\.?|doctoral|master.?s) thesis$)"#, options: [.regularExpression, .caseInsensitive]) != nil { return true }
+        if trimmed.range(of: #"^(?:published\s+(?:for|by)\b|available\s+online\s+at\b|contents\s+lists\s+available\b|journal\s+homepage\s*:|\(?\s*received\s+\d|open\s+access$|regular\s+article\b|brief\s+report$|rapid\s+communications?$|letters?$|articles?$|communications?$|short\s+note$|erratum\b|corrigendum\b|pos\s*\([^)]+\))"#, options: [.regularExpression, .caseInsensitive]) != nil { return true }
+        return trimmed.range(of: #"^(?:LHCb-(?:ANA|PUB|INT)|(?:(?:LHCb\s+)?analysis note|internal note|technical report|preprint|thesis|book(?: chapter)?|presentation|lecture notes?|conference proceedings?|journal article|journal|abstract|title page)$|(?:authors?|by|doi|arxiv|https?|version|revision|abstract|collaboration|date|year|published|document|material type|publication year|original url)\b|the LHCb collaboration$|\d+(?:[./-]\d+)*\s*$)"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     private static func overview(_ pages: [String]) -> (Origin, String)? {

@@ -65,7 +65,12 @@ struct FullTextIndex: Equatable {
             let old = previous.removeValue(forKey: id)
             let m = item.metadata
             let fields = [Field.sourceTitle,.abstract,.summary,.doi,.arxiv,.isbn,.reportNumber,.noteID,.inspire,.year,.citationKey,.collaboration,.journal,.institution,.revisionLabel]
-            let body = ([item.displayTitle] + m.authors + m.tags + m.collections + fields.map { m[$0] }).joined(separator: "\n")
+            let searchableParts = [
+                ScientificText.searchableText(item.displayTitle),
+                ScientificText.searchableText(m[.sourceTitle]),
+                ScientificText.searchableText(m[.abstract])
+            ].filter { !$0.isEmpty }
+            let body = ([item.displayTitle] + searchableParts + m.authors + m.tags + m.collections + fields.map { m[$0] }).joined(separator: "\n")
             let meta = SHA256.hash(data: Data(body.utf8)).map { String(format:"%02x",$0) }.joined()
             let url = store.pdfURL(for: item)
             let info = url.flatMap { try? PhysicalPath.info($0) }

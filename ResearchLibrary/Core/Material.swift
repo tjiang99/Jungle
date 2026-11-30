@@ -168,9 +168,16 @@ struct Material: Identifiable, Equatable {
     func matches(_ query: String) -> Bool {
         let terms = query.split(whereSeparator: \.isWhitespace)
         guard !terms.isEmpty else { return true }
-        let metadataValues = [displayTitle, originalName ?? ""] + metadata.authors + metadata.tags + metadata.collections
+        let searchableTitle = ScientificText.searchableText(displayTitle)
+        let searchableSource = ScientificText.searchableText(metadata[.sourceTitle])
+        let metadataValues = [displayTitle, searchableTitle, searchableSource, originalName ?? ""] + metadata.authors + metadata.tags + metadata.collections
         let text = (metadataValues + [Field.collaboration, .doi, .arxiv, .inspire, .journal, .citationKey, .year, .type, .noteID, .revisionLabel].map { metadata[$0] }).joined(separator: " ")
-        return terms.allSatisfy { text.localizedStandardContains(String($0)) }
+        return terms.allSatisfy { term in
+            let token = String(term)
+            if text.localizedStandardContains(token) { return true }
+            let expanded = ScientificText.searchableText(token).split(whereSeparator: \.isWhitespace).map(String.init)
+            return expanded.contains { !$0.isEmpty && text.localizedStandardContains($0) }
+        }
     }
 }
 

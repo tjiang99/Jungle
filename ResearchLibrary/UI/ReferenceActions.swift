@@ -127,7 +127,7 @@ struct TemplateSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("New note template").font(.title2.bold())
-            Text("Available fields: {{title}}, {{summary}}, {{year}}, {{doi}}, {{arxiv}}, {{noteID}}, {{pdf}}")
+            Text("Available fields: {{title}}, {{abstract}}, {{citationKey}}, {{year}}, {{doi}}, {{arxiv}}, {{noteID}}, {{pdf}}")
                 .font(.callout).foregroundStyle(.secondary)
             TextEditor(text: $text).font(.system(.body, design: .monospaced))
             HStack {

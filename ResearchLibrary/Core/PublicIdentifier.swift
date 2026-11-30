@@ -57,7 +57,7 @@ struct PublicIdentifier: Hashable {
         let creator = (authorOK ? m.authors.first : nil) ?? (collabOK && !m[.collaboration].isEmpty ? m[.collaboration] : nil) ?? ""
         if !creator.isEmpty, titleOK,
            !TitleEvidence.rejected(title), title.count <= 320, (2...150).contains(creator.count),
-           ![title, creator].contains(where: { $0.contains("\"") || $0.contains("\\") || $0.contains(where: \.isNewline) }) {
+           ![title, creator].contains(where: { $0.contains("\"") || $0.contains(where: \.isNewline) }) {
             result.append(Self(.title, title, author: creator))
         }
         return result
@@ -84,30 +84,29 @@ struct PublicIdentifier: Hashable {
         return Self(m)
     }
 
-    /// Clean raw HTML / MathML / JATS tags and collapse whitespace from provider titles or abstracts.
+    /// Convert HTML / MathML / JATS tags into clean canonical inline TeX and collapse whitespace.
     static func cleanMarkup(_ text: String) -> String {
-        var s = text
-        s = s.replacingOccurrences(of: #"<math\b[^>]*>(.*?)</math>"#, with: "$1", options: .regularExpression)
-        s = s.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
-        for (entity, rep) in [("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"), ("&nbsp;", " ")] {
-            s = s.replacingOccurrences(of: entity, with: rep)
-        }
-        return s.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        ScientificText.markupToTeX(text)
     }
 
     /// Normalized tokens for title comparison across Unicode, LaTeX, MathML, and INSPIRE ASCII spellings.
     static func words(_ text: String) -> [String] {
-        var s = cleanMarkup(text)
-        // Normalize LaTeX spacing/formatting commands
-        for pat in [#"\\!"#, #"\\,"#, #"\\;"#, #"\\:"#, #"\\quad"#, #"\\qquad"#, #"\\mathrm"#, #"\\mathcal"#, #"\\text"#, #"\\mathbf"#, #"\\it\b"#, #"\\rm\b"#] {
-            s = s.replacingOccurrences(of: pat, with: "", options: .regularExpression)
+        var s = ScientificText.markupToTeX(text)
+        // Normalize LaTeX spacing/formatting commands while preserving content inside braces
+        for pat in [#"\\!"#, #"\\,"#, #"\\;"#, #"\\:"#, #"\\quad\b"#, #"\\qquad\b"#, #"\\mathrm\b"#, #"\\mathcal\b"#, #"\\text\b"#, #"\\textrm\b"#, #"\\mathbf\b"#, #"\\mathit\b"#, #"\\bar\b"#, #"\\overline\b"#, #"\\tilde\b"#, #"\\hat\b"#, #"\\vec\b"#, #"\\frac\b"#, #"\\sqrt\b"#, #"\\ensuremath\b"#, #"\\left\b"#, #"\\right\b"#, #"\\it\b"#, #"\\rm\b"#] {
+            s = s.replacingOccurrences(of: pat, with: " ", options: .regularExpression)
         }
-        s = s.replacingOccurrences(of: #"\\to\b|\\rightarrow\b|--->|-->|->|→"#, with: " to ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"\\to\b|\\rightarrow\b|\\longrightarrow\b|--->|-->|->|→"#, with: " to ", options: .regularExpression)
         s = s.replacingOccurrences(of: #"\\ell\b|ℓ"#, with: " l ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"\\(?:pm|mp|times|cdot|ast|prime)\b"#, with: " ", options: .regularExpression)
+        // Separate TeX Greek commands from subscripts/superscripts so \Lambda_b^0 and Λ_b^0 tokenize consistently
+        s = s.replacingOccurrences(of: #"\\([A-Za-z]+)"#, with: " $1 ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"[\$\{\}\^_]"#, with: "", options: .regularExpression)
         // Expand Unicode superscripts/subscripts to plain characters before tokenizing
         let up = Dictionary(uniqueKeysWithValues: zip(ScientificText.supers, "0123456789+-=()"))
         let down = Dictionary(uniqueKeysWithValues: zip(ScientificText.subs, "0123456789+-=()aehijklmnoprstuvx"))
         s = s.map { c -> String in
+            if c == "\u{0304}" || c == "\u{0303}" || c == "\u{0302}" { return "" }
             if let u = up[c] { return String(u) }
             if let d = down[c] { return String(d) }
             if c == "−" { return "-" }

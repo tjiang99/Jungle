@@ -111,17 +111,53 @@ struct MetadataEditor: View {
                         }
                         typePicker
                         field(.title)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Supports inline TeX math (for example, $\\Lambda_b^0 \\to \\eta_c(1S)pK^-$).")
+                                .font(.caption2).foregroundStyle(.secondary)
+                            if ScientificText.hasMathMarkup(metadata[.title]) || metadata[.title].contains("$") {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Rendered preview").font(.caption2).foregroundStyle(.secondary)
+                                    ScientificTitle(value: metadata[.title], size: 15)
+                                        .font(.headline)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(7)
+                                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
+                                        .accessibilityIdentifier("editorTitlePreview")
+                                    if let err = ScientificText.validateTeX(metadata[.title]) {
+                                        Label(err + " Editable source preserved.", systemImage: "exclamationmark.triangle")
+                                            .font(.caption).foregroundStyle(.orange)
+                                            .accessibilityIdentifier("editorTitleTeXWarning")
+                                    }
+                                }
+                            }
+                            HStack(spacing: 10) {
+                                if !metadata[.sourceTitle].isEmpty && metadata[.title] != metadata[.sourceTitle] {
+                                    Button("Restore Provider Title") {
+                                        metadata[.title] = metadata[.sourceTitle]
+                                        keepPending.remove("title")
+                                    }.controlSize(.small)
+                                }
+                                if let extracted = session.evidence?.metadata[.title], !extracted.isEmpty, metadata[.title] != extracted {
+                                    Button("Reset to Extracted Title") {
+                                        metadata[.title] = extracted
+                                    }.controlSize(.small)
+                                }
+                            }
+                        }
                         if let candidates = session.evidence?.metadata.titleCandidates ?? metadata.titleCandidates, !candidates.isEmpty {
                             DisclosureGroup("Title candidates") {
                                 ForEach(candidates) { c in
                                     Button { metadata[.title] = c.text; keepPending.remove("title") } label: {
-                                        VStack(alignment: .leading) { Text(c.text); Text(c.provenance).font(.caption).foregroundStyle(.secondary) }
+                                        VStack(alignment: .leading) {
+                                            ScientificTitle(value: c.text, size: 13)
+                                            Text(c.provenance).font(.caption).foregroundStyle(.secondary)
+                                        }
                                     }.buttonStyle(.link)
                                 }
                             }
                         }
                         if metadata.workflow == .analysis {
-                            MarkdownField(label: "My summary", source: binding(.summary))
                             lines("Authors (optional)", value: $authors, hint: "One name per line")
                         } else {
                             let people = [.lecture, .presentation].contains(metadata.kind) ? "Authors / speakers" : "Authors"
@@ -134,8 +170,7 @@ struct MetadataEditor: View {
                             field(.doi)
                             field(.arxiv)
                         }
-                    case "Overview":
-                        MarkdownField(label: "My summary", source: binding(.summary))
+                    case "Abstract":
                         MarkdownField(label: "Abstract", source: binding(.abstract))
                     case "Publication":
                         field(.publicationDate)
@@ -152,7 +187,6 @@ struct MetadataEditor: View {
                         field(.pdfVersion)
                         field(.publicationStatus)
                         field(.website)
-                        MarkdownField(label: "Abstract", source: binding(.abstract))
                     case "Review":
                         Text("Checked fields will be saved as confirmed.").font(.caption).foregroundStyle(.secondary)
                         Button("Confirm all fields") { keepPending.removeAll() }
@@ -244,7 +278,7 @@ struct MetadataEditor: View {
         }
     }
     private var sections: [String] {
-        metadata.workflow == .analysis ? (section == "Citation" ? ["Reference", "Overview", "Citation", "Organize", "Review"] : ["Reference", "Overview", "Organize", "Review"]) : ["Reference", "Publication", "Overview", "Citation", "Organize", "Review"]
+        metadata.workflow == .analysis ? (section == "Citation" ? ["Reference", "Abstract", "Citation", "Organize", "Review"] : ["Reference", "Abstract", "Organize", "Review"]) : ["Reference", "Publication", "Abstract", "Citation", "Organize", "Review"]
     }
 
     private var typePicker: some View {

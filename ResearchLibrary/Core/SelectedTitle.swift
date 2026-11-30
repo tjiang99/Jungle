@@ -2,6 +2,29 @@ import PDFKit
 import Vision
 
 enum SelectedTitle {
+    struct RegionComparison {
+        let pdfText: String
+        let ocrText: String
+        let pdfHasCorruptedGlyphs: Bool
+        var preferred: String {
+            if !pdfText.isEmpty && !pdfHasCorruptedGlyphs { return pdfText }
+            return ocrText.isEmpty ? pdfText : ocrText
+        }
+    }
+
+    static func compareRegion(_ page: PDFPage, bounds: CGRect, in document: PDFDocument) -> RegionComparison {
+        let crop = bounds.standardized.intersection(page.bounds(for: .cropBox))
+        var pdfText = ""
+        var corrupted = false
+        if crop.width > 2, crop.height > 2, let sel = page.selection(for: crop) {
+            let extracted = ScientificText.extractSelection(sel, in: document)
+            pdfText = extracted.reconstructed
+            corrupted = extracted.hasCorruptedGlyphs
+        }
+        let ocrText = (try? recognize(page, bounds: bounds)) ?? ""
+        return RegionComparison(pdfText: pdfText, ocrText: ocrText, pdfHasCorruptedGlyphs: corrupted)
+    }
+
     static func recognize(_ page: PDFPage, bounds: CGRect) throws -> String {
         let crop = bounds.standardized.intersection(page.bounds(for:.cropBox))
         guard crop.width > 2, crop.height > 2, let copy = page.copy() as? PDFPage else {

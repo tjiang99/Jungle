@@ -36,16 +36,16 @@ extension LibraryStore {
                 let best = m.titleCandidates?.first
                 proposed = m[.title]
                 let reliable = best.map { $0.score >= 70 && $0.page != nil } ?? false
-                let protected = before.origins["title"] == .manual || (!before[.title].isEmpty && before.pendingFields?.contains("title") != true)
+                let protected = before.origins["title"] == .manual || (!before[.title].isEmpty && before.pendingFields?.contains("title") != true && !TitleEvidence.rejected(before[.title]) && !ScientificText.hasCorruptedGlyphs(before[.title]) && !ScientificText.isDegradedASCIIFormula(before[.title]))
                 quality = proposed.isEmpty ? "Filename fallback; no reliable title" : reliable ? "Prominent opening-page title block" : "Candidate needs local confirmation"
                 if !reliable && !protected { actions.append("Inspect the title block or use the PDF reader’s Use as Title action.") }
-                var eligible: [Field] = [.noteID, .documentDate, .revisionLabel, .pdfVersion]
+                var eligible: [Field] = [.noteID, .documentDate, .revisionLabel, .pdfVersion, .journal, .volume, .pages, .year, .publicationReference, .publicationStatus, .doi, .arxiv]
                 if reliable { eligible.append(.title) }
                 if m.identification?.disposition == .internalNote || m.kind != .unclassified { eligible += [.type,.category] }
                 for field in eligible where !m[field].isEmpty && m[field] != before[field] {
                     let key = field.rawValue
-                    let unknownType = field == .type && before.kind == .unclassified
-                    guard before.origins[key] != .manual && (before[field].isEmpty || before.pendingFields?.contains(key) == true || unknownType) else {
+                    let canUpdate = RepairProposal.isRepairableField(key, old: before[field], in: before)
+                    guard canUpdate else {
                         actions.append("Compare the protected " + field.label + " with the printed cover.")
                         continue
                     }

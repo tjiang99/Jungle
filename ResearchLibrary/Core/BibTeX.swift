@@ -221,20 +221,27 @@ enum BibTeX {
             }
         }
 
-        // 2. Clean raw HTML entities leaked into text fields (e.g. DataCite &gt; / &amp;)
+        // 2. Clean raw HTML / MathML entities leaked into text fields (e.g. Crossref MathML or DataCite &gt; / &amp;)
         for fieldName in ["title", "booktitle", "journal", "publisher", "keywords", "abstract"] {
             if let range = parser.valueRanges[fieldName] {
                 let rawVal = String(chars[range])
-                if rawVal.contains("&gt;") || rawVal.contains("&lt;") || rawVal.contains("&amp;") || rawVal.range(of: #"</?(?:i|b|em|strong|sub|sup|scp|math|mi|mo|mn|mrow)\b[^>]*>"#, options: .regularExpression) != nil {
+                if rawVal.contains("&gt;") || rawVal.contains("&lt;") || rawVal.contains("&amp;") || rawVal.range(of: #"</?(?:mml:math|math|i|b|em|strong|sub|sup|scp|mi|mo|mn|mrow)\b[^>]*>"#, options: [.regularExpression, .caseInsensitive]) != nil {
                     var cleaned = rawVal
-                    cleaned = cleaned.replacingOccurrences(of: "&amp;", with: "\\&")
-                    cleaned = cleaned.replacingOccurrences(of: "&gt;", with: "$>$")
-                    cleaned = cleaned.replacingOccurrences(of: "&lt;", with: "$<$")
-                    cleaned = cleaned.replacingOccurrences(of: #"</?(?:i|b|em|strong|scp|math|mi|mo|mn|mrow)\b[^>]*>"#, with: "", options: .regularExpression)
-                    cleaned = cleaned.replacingOccurrences(of: #"<sub>([^<]{1,12})</sub>"#, with: "\\ensuremath{_{\\mathrm{$1}}}", options: .regularExpression)
-                    cleaned = cleaned.replacingOccurrences(of: #"<sup>([^<]{1,12})</sup>"#, with: "\\ensuremath{^{\\mathrm{$1}}}", options: .regularExpression)
+                    if cleaned.localizedCaseInsensitiveContains("<mml:math") || cleaned.localizedCaseInsensitiveContains("<math") {
+                        let hadOuterBraces = cleaned.hasPrefix("{") && cleaned.hasSuffix("}")
+                        let inner = hadOuterBraces ? String(cleaned.dropFirst().dropLast()) : cleaned
+                        let converted = ScientificText.markupToTeX(inner)
+                        cleaned = hadOuterBraces ? "{" + converted + "}" : converted
+                    } else {
+                        cleaned = cleaned.replacingOccurrences(of: "&amp;", with: "\\&")
+                        cleaned = cleaned.replacingOccurrences(of: "&gt;", with: "$>$")
+                        cleaned = cleaned.replacingOccurrences(of: "&lt;", with: "$<$")
+                        cleaned = cleaned.replacingOccurrences(of: #"</?(?:i|b|em|strong|scp|math|mi|mo|mn|mrow)\b[^>]*>"#, with: "", options: .regularExpression)
+                        cleaned = cleaned.replacingOccurrences(of: #"<sub>([^<]{1,12})</sub>"#, with: "\\ensuremath{_{\\mathrm{$1}}}", options: .regularExpression)
+                        cleaned = cleaned.replacingOccurrences(of: #"<sup>([^<]{1,12})</sup>"#, with: "\\ensuremath{^{\\mathrm{$1}}}", options: .regularExpression)
+                    }
                     if cleaned != rawVal {
-                        edits.append((range, cleaned, "Cleaned HTML/XML markup in " + fieldName))
+                        edits.append((range, cleaned, "Cleaned HTML/MathML markup in " + fieldName))
                     }
                 }
             }
@@ -410,7 +417,7 @@ enum BibTeX {
                 status: .notRequired,
                 reason: nil,
                 summary: "Not required · citation optional for analysis notes",
-                detail: "Analysis notes require only a title, PDF, summary and Obsidian note.",
+                detail: "Analysis notes require only a title, PDF and Obsidian note.",
                 nextAction: "No citation action required.",
                 provenance: nil,
                 warnings: [],
@@ -661,26 +668,36 @@ enum BibTeX {
             "χ":"chi","ψ":"psi","ω":"omega","Γ":"Gamma","Δ":"Delta","Θ":"Theta","Λ":"Lambda","Ξ":"Xi",
             "Π":"Pi","Σ":"Sigma","Φ":"Phi","Ψ":"Psi","Ω":"Omega",
             "→":"to","↔":"leftrightarrow","±":"pm","∓":"mp","×":"times","≤":"leq","≥":"geq",
-            "≈":"approx","∼":"sim","≠":"neq","∞":"infty","·":"cdot","ℓ":"ell"
+            "≈":"approx","∼":"sim","≠":"neq","∞":"infty","·":"cdot","ℓ":"ell",
+            "ℬ":"mathcal{B}","ℒ":"mathcal{L}","ℋ":"mathcal{H}","ℳ":"mathcal{M}","√":"sqrt{}"
         ]
         let textSymbols: [Character: String] = [
             "−":"-", "–":"--", "—":"---", "′":"'", "‘":"`", "’":"'", "“":"``", "”":"''"
         ]
         let up = Dictionary(uniqueKeysWithValues: zip(ScientificText.supers, "0123456789+-=()"))
         let down = Dictionary(uniqueKeysWithValues: zip(ScientificText.subs, "0123456789+-=()aehijklmnoprstuvx"))
+        // Normalize combining overline (e.g. B̄ -> \bar{B}) before scalar loop
+        var normalizedInput = ""
+        for ch in value {
+            if ch.unicodeScalars.count == 2, ch.unicodeScalars.last == "\u{0304}", let base = ch.unicodeScalars.first {
+                normalizedInput += "\\ensuremath{\\bar{" + String(base) + "}}"
+            } else {
+                normalizedInput.append(ch)
+            }
+        }
         var escaped = false, math = false, depth = 0, result = ""
-        var index = value.startIndex
+        var index = normalizedInput.startIndex
         func formula(_ text: String) -> String { math ? text : "\\ensuremath{" + text + "}" }
-        while index < value.endIndex {
-            let c = value[index]
-            index = value.index(after: index)
+        while index < normalizedInput.endIndex {
+            let c = normalizedInput[index]
+            index = normalizedInput.index(after: index)
             if !escaped {
-                if (c == "^" || c == "_"), !math, value[index...].first == "{",
-                   let close = value[index...].firstIndex(of: "}") {
-                    let content = value[value.index(after: index)..<close]
+                if (c == "^" || c == "_"), !math, normalizedInput[index...].first == "{",
+                   let close = normalizedInput[index...].firstIndex(of: "}") {
+                    let content = normalizedInput[normalizedInput.index(after: index)..<close]
                     if !content.isEmpty && content.count <= 8 && content.allSatisfy({ $0.isLetter || $0.isNumber || "±∓+-".contains($0) }) {
                         result += formula(String(c) + "{" + content.map { greek[$0].map { "\\" + $0 } ?? String($0) }.joined() + "}")
-                        index = value.index(after: close)
+                        index = normalizedInput.index(after: close)
                         continue
                     }
                 }

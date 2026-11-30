@@ -37,7 +37,7 @@ struct RepairSheet: View {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach($rows) { $row in
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(row.item.displayTitle).font(.headline)
+                                ScientificTitle(value: row.item.displayTitle, size: 13).font(.headline)
                                 if let detail = row.explanation { Text(detail).font(.callout).foregroundStyle(.secondary) }
                                 if row.keys.isEmpty && row.explanation == nil { Text("No changes proposed").foregroundStyle(.secondary) }
                                 ForEach(row.keys, id: \.self) { key in
@@ -48,16 +48,37 @@ struct RepairSheet: View {
                                     })) {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(Field(rawValue: key)?.label ?? key.capitalized).font(.subheadline.bold())
-                                            if old != new { Text("Saved · " + (old.isEmpty ? "Empty" : old)).foregroundStyle(.secondary) }
-                                            Text((old == new ? "Confirm · " : "Proposed · ") + (new.isEmpty ? "Unresolved" : new))
+                                            if old != new {
+                                                if key == "title" {
+                                                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                                        Text("Saved ·").foregroundStyle(.secondary)
+                                                        ScientificTitle(value: old.isEmpty ? "Empty" : old, size: 12).foregroundStyle(.secondary)
+                                                    }
+                                                } else {
+                                                    Text("Saved · " + (old.isEmpty ? "Empty" : old)).foregroundStyle(.secondary)
+                                                }
+                                            }
+                                            if key == "title" {
+                                                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                                    Text(old == new ? "Confirm ·" : "Proposed ·")
+                                                    ScientificTitle(value: new.isEmpty ? "Unresolved" : new, size: 13)
+                                                }
+                                            } else {
+                                                Text((old == new ? "Confirm · " : "Proposed · ") + (new.isEmpty ? "Unresolved" : new))
+                                            }
                                             if let source = row.proposed.origins[key] { Text(source.rawValue).font(.caption).foregroundStyle(.secondary) }
                                         }.textSelection(.enabled)
                                     }.accessibilityIdentifier("repairField-" + key)
-                                    .disabled(!old.isEmpty && (row.item.metadata.pendingFields?.contains(key) != true || row.item.metadata.origins[key] == .manual))
+                                    .disabled(!RepairProposal.isRepairableField(key, old: old, in: row.item.metadata))
                                 }
                                 if let candidates = row.proposed.titleCandidates, !candidates.isEmpty, [.title, .metadata].contains(request.mode) {
                                     DisclosureGroup("Title candidates") {
-                                        ForEach(candidates) { c in Text(c.text + " · " + c.provenance).font(.callout).textSelection(.enabled) }
+                                        ForEach(candidates) { c in
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                ScientificTitle(value: c.text, size: 12).font(.callout).textSelection(.enabled)
+                                                Text(c.provenance).font(.caption).foregroundStyle(.secondary)
+                                            }
+                                        }
                                     }
                                 }
                             }

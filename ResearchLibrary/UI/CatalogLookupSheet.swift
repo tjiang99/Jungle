@@ -174,7 +174,7 @@ struct CatalogLookupSheet: View {
             Button { complete(p) } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(m[.title]).font(.headline).multilineTextAlignment(.leading)
+                        ScientificTitle(value: m[.title], size: 13).font(.headline).multilineTextAlignment(.leading)
                         Spacer()
                         Text(p.matchConfidence.rawValue)
                             .font(.caption2.weight(.semibold))
@@ -259,12 +259,21 @@ struct CatalogLookupSheet: View {
                             }
                         }
                         if !old.isEmpty {
-                            Text("Saved · " + old).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                            if key == "title" || key == "sourceTitle" {
+                                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                    Text("Saved ·").font(.caption).foregroundStyle(.secondary)
+                                    ScientificTitle(value: old, size: 11).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                                }
+                            } else {
+                                Text("Saved · " + old).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                            }
                         }
                         if key == "bibtex" {
                             Text(p.value(key, in: p.metadata))
                                 .font(.system(.caption, design: .monospaced))
                                 .textSelection(.enabled)
+                        } else if key == "title" || key == "sourceTitle" {
+                            ScientificTitle(value: p.value(key, in: p.metadata), size: 13).textSelection(.enabled)
                         } else {
                             Text(p.value(key, in: p.metadata)).textSelection(.enabled)
                         }

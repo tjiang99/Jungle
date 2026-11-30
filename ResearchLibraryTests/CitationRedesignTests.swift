@@ -78,7 +78,7 @@ final class CitationRedesignTests: XCTestCase {
         XCTAssertEqual(proposal.metadata[.pages], "1554")
         XCTAssertEqual(proposal.metadata[.arxiv], "1007.1727")
         XCTAssertEqual(proposal.metadata[.reportNumber], "LHCb-PAPER-2018-006")
-        XCTAssertEqual(proposal.metadata[.title], "Asymptotic b-hadron tests")
+        XCTAssertEqual(proposal.metadata[.title], "Asymptotic $b$-hadron tests")
         XCTAssertEqual(proposal.metadata.kind, .journal)
         XCTAssertEqual(proposal.metadata[.citationKey], "Cowan:2010js")
     }

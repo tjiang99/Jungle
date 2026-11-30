@@ -19,7 +19,7 @@ struct IdentificationSheet: View {
             if running { ProgressView().controlSize(.small) }
             List(report.filter { !$0.remainingActions.isEmpty || $0.bylineCheck != nil }, id: \.uuid) { row in
                 VStack(alignment: .leading) {
-                    Text(row.revisedTitle).font(.headline)
+                    ScientificTitle(value: row.revisedTitle, size: 13).font(.headline)
                     Text(row.remainingActions.joined(separator: " ")).font(.callout)
                     if let check = row.bylineCheck {
                         DisclosureGroup("Local author-line evidence") {

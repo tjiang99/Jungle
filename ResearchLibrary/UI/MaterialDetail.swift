@@ -37,7 +37,7 @@ struct MaterialDetail: View {
                     }
                     .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Reading status, \(item.reading.rawValue)").accessibilityIdentifier("readingMenu")
                 }
-                ScientificTitle(value: item.displayTitle, size: 20).help(item.displayTitle).font(.title2.weight(.semibold)).lineLimit(3).textSelection(.enabled)
+                ScientificTitle(value: item.displayTitle, size: 20).help(ScientificText.plainUnicode(item.displayTitle)).font(.title2.weight(.semibold)).lineLimit(3).textSelection(.enabled)
                 if item.usesFilename { Text("Filename fallback · check the printed title").font(.caption).foregroundStyle(.secondary) }
                 else if item.metadata.workflow == .analysis && item.metadata.pendingFields?.contains("title") == true {
                     Label("Printed title awaiting confirmation", systemImage:"text.magnifyingglass").font(.caption).foregroundStyle(.secondary)
@@ -59,7 +59,7 @@ struct MaterialDetail: View {
             Divider()
             switch tab {
             case "PDF":
-                if let url { PDFReader(url: url, preferences: model.preferences, recordID: item.id, target:model.readerTarget, didJump: { token in
+                if let url { PDFReader(url: url, preferences: model.preferences, recordID: item.id, savedTitle: item.metadata[.title], sourceTitle: item.metadata[.sourceTitle], titleCandidates: item.metadata.titleCandidates ?? [], target:model.readerTarget, didJump: { token in
                     if model.readerTarget?.token == token { model.readerTarget = nil }
                 }, find: { model.searchRequest = SearchRequest(document:item.id) }, recognize: { page in
                     guard let index = model.textIndex, let store = model.store else { return }
@@ -71,13 +71,23 @@ struct MaterialDetail: View {
                     }
                 }) { title in model.performIndexWork { try await $0.confirmTitle(title, for: item) } } }
                 else { ContentUnavailableView("No PDF attached", systemImage: "doc") }
-            case "Overview":
+            case "Abstract":
                 VStack(alignment:.leading,spacing:8) {
-                    HStack { Text("Abstract").font(.headline); Spacer(); Button("Edit Overview…") { model.edit(item,section:"Overview") } }
-                    MarkdownPreview(source:item.metadata[.abstract]).frame(maxHeight:.infinity)
-                    Divider()
-                    Text("My summary").font(.headline)
-                    MarkdownPreview(source:item.metadata[.summary]).frame(maxHeight:.infinity)
+                    HStack {
+                        Text("Abstract").font(.headline)
+                        Spacer()
+                        Button(item.metadata[.abstract].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Add Abstract…" : "Edit Abstract…") {
+                            model.edit(item, section: "Abstract")
+                        }
+                        .accessibilityIdentifier("editAbstract")
+                    }
+                    if item.metadata[.abstract].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        ContentUnavailableView("No abstract recorded", systemImage: "text.alignleft",
+                                               description: Text("Add an abstract in Edit Metadata or retrieve one from a public bibliography provider."))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        MarkdownPreview(source: item.metadata[.abstract]).frame(maxHeight: .infinity)
+                    }
                 }.padding(14)
             case "Citation":
                 ScrollView {
@@ -163,17 +173,15 @@ struct MaterialDetail: View {
                             Button("Find Reference Online…") { model.lookupItem = item }
                                 .accessibilityIdentifier("fetchMetadata")
                         }
-                        information(.title)
-                        if !item.metadata[.sourceTitle].isEmpty { information(.sourceTitle) }
-                        ForEach([Field.summary, .abstract]) { field in
-                            if !item.metadata[field].isEmpty {
-                                Text(field == .summary ? "My summary" : "Abstract").font(.headline)
-                                MarkdownPreview(source: item.metadata[field]).frame(height: 165)
-                            }
+                        scientificInformation(.title)
+                        if !item.metadata[.sourceTitle].isEmpty { scientificInformation(.sourceTitle) }
+                        if !item.metadata[.abstract].isEmpty {
+                            Text("Abstract").font(.headline)
+                            MarkdownPreview(source: item.metadata[.abstract]).frame(height: 185)
                         }
                         if !item.metadata.authors.isEmpty { value("Authors", item.metadata.authors.joined(separator: "\n")) }
                         ForEach(metadataFields) {
-                            if ![Field.abstract,.summary].contains($0) && !item.metadata[$0].isEmpty { information($0) }
+                            if ![Field.abstract, .summary].contains($0) && !item.metadata[$0].isEmpty { information($0) }
                         }
                         if !item.metadata.collections.isEmpty { value("Collections", item.metadata.collections.joined(separator: ", ")) }
                         if !item.metadata.tags.isEmpty { value("Tags", item.metadata.tags.joined(separator: ", ")) }
@@ -186,6 +194,12 @@ struct MaterialDetail: View {
                         value("Citation", BibTeX.status(item))
                         value("PDF", url == nil ? "Unavailable" : "Available")
                         value("Obsidian", item.metadata[.notePath].isEmpty ? "No linked note" : item.metadata[.notePath])
+                        if !item.metadata[.summary].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            DisclosureGroup("Legacy saved summary (read-only)") {
+                                Text(item.metadata[.summary]).font(.callout).textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+                            }.font(.caption).foregroundStyle(.secondary)
+                        }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(18).textSelection(.enabled)
                 }
             }
@@ -202,7 +216,7 @@ struct MaterialDetail: View {
     private var detailActions: some View {
         HStack(spacing: 8) {
             Picker("View", selection: $tab) {
-                ForEach(item.metadata.workflow == .analysis && item.metadata[.bibtex].isEmpty ? ["PDF", "Overview", "Metadata"] : ["PDF", "Overview", "Metadata", "Citation"], id: \.self) { Text($0) }
+                ForEach(item.metadata.workflow == .analysis && item.metadata[.bibtex].isEmpty ? ["PDF", "Abstract", "Metadata"] : ["PDF", "Abstract", "Metadata", "Citation"], id: \.self) { Text($0) }
             }.pickerStyle(.menu).labelsHidden().fixedSize().accessibilityIdentifier("detailTab")
             let isMatching = model.matchingIDs.contains(item.id)
             let assessment = BibTeX.assess(item, isMatching: isMatching)
@@ -266,7 +280,10 @@ struct MaterialDetail: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Label("Local PDF Evidence", systemImage: "doc.text").font(.subheadline.weight(.semibold))
                     Divider()
-                    evidenceRow("Title", item.displayTitle)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Title").font(.caption2).foregroundStyle(.secondary)
+                        ScientificTitle(value: item.displayTitle, size: 11).font(.caption)
+                    }
                     let creators = !item.metadata.authors.isEmpty ? item.metadata.authors.joined(separator: "; ") : item.metadata[.collaboration]
                     if !creators.isEmpty { evidenceRow("Authors / Collab", creators) }
                     if !item.metadata[.year].isEmpty { evidenceRow("Year", item.metadata[.year]) }
@@ -297,7 +314,7 @@ struct MaterialDetail: View {
                     ForEach(assessment.pendingCandidates.prefix(4)) { cand in
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Text(cand.title).font(.callout.weight(.semibold)).lineLimit(1)
+                                ScientificTitle(value: cand.title, size: 12).font(.callout.weight(.semibold)).lineLimit(2)
                                 Spacer(minLength: 4)
                                 Button("Accept") {
                                     model.acceptPendingCandidate(cand, for: item)
@@ -392,8 +409,20 @@ struct MaterialDetail: View {
         }
     }
     private var metadataFields: [Field] {
-        let details: [Field] = [.publicationStatus, .pdfVersion, .reportNumber, .publicationReference, .publicationDate, .affiliation, .collaboration, .contributorText, .journal, .volume, .issue, .pages, .doi, .arxiv, .arxivSubmitted, .inspire, .summary, .abstract]
+        let details: [Field] = [.publicationStatus, .pdfVersion, .reportNumber, .publicationReference, .publicationDate, .affiliation, .collaboration, .contributorText, .journal, .volume, .issue, .pages, .doi, .arxiv, .arxivSubmitted, .inspire, .abstract]
         return (item.metadata.kind.specificFields + details).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+    }
+    private func scientificInformation(_ field: Field) -> some View {
+        let label = [field.label, item.metadata.origins[field.rawValue]?.rawValue,
+                     item.metadata.pendingFields?.contains(field.rawValue) == true ? "Needs review" : nil].compactMap { $0 }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            if item.metadata[field].isEmpty {
+                Text("—")
+            } else {
+                ScientificTitle(value: item.metadata[field], size: 13)
+            }
+        }
     }
     private func information(_ field: Field) -> some View {
         let label = [field.label, item.metadata.origins[field.rawValue]?.rawValue,
@@ -412,6 +441,9 @@ private struct PDFReader: View {
     let url: URL
     let preferences: UserDefaults
     let recordID: UUID
+    let savedTitle: String
+    let sourceTitle: String
+    let titleCandidates: [TitleCandidate]
     let target: ReaderTarget?
     let didJump: (UUID) -> Void
     let find: () -> Void
@@ -448,6 +480,9 @@ private struct PDFReader: View {
     @State private var selecting = false
     @State private var selection: CGRect?
     @State private var titleDraft = ""
+    @State private var titlePDFEvidence = ""
+    @State private var titleOCREvidence = ""
+    @State private var titleCorruptedWarning = false
     @State private var titleReview = false
     @State private var titleMessage = ""
     private var pageKey: String { "lastPDFPage." + recordID.uuidString }
@@ -482,12 +517,27 @@ private struct PDFReader: View {
                                         let number = document.index(for:p)
                                         Task {
                                             do {
-                                                titleDraft = try await Task.detached(priority:.userInitiated) {
-                                                    guard let page = PDFDocument(url:url)?.page(at:number) else { throw LibraryError.message("The PDF page is unavailable.") }
-                                                    return try SelectedTitle.recognize(page,bounds:bounds)
+                                                let comparison = try await Task.detached(priority: .userInitiated) {
+                                                    guard let doc = PDFDocument(url: url), let page = doc.page(at: number) else {
+                                                        throw LibraryError.message("The PDF page is unavailable.")
+                                                    }
+                                                    return SelectedTitle.compareRegion(page, bounds: bounds, in: doc)
                                                 }.value
-                                                titleMessage = ""
-                                            } catch { titleDraft = ""; titleMessage = error.localizedDescription }
+                                                titlePDFEvidence = comparison.pdfText
+                                                titleOCREvidence = comparison.ocrText
+                                                titleCorruptedWarning = comparison.pdfHasCorruptedGlyphs
+                                                titleDraft = comparison.preferred
+                                                if titleDraft.isEmpty {
+                                                    titleMessage = "No text was found in that region. Select a closer region or enter the title below."
+                                                } else if comparison.pdfHasCorruptedGlyphs {
+                                                    titleMessage = "The PDF text layer in this region contains unreadable math-font symbols. Compare with on-device OCR or enter inline TeX."
+                                                } else {
+                                                    titleMessage = ""
+                                                }
+                                            } catch {
+                                                titlePDFEvidence = ""; titleOCREvidence = ""; titleCorruptedWarning = false
+                                                titleDraft = ""; titleMessage = error.localizedDescription
+                                            }
                                             titleReview = true
                                         }
                                     })
@@ -531,8 +581,23 @@ private struct PDFReader: View {
                         } label: { Image(systemName:"ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("PDF actions")
                         Menu(selecting ? "Cancel region" : "Use as Title") {
                             Button("Use Selected Text as Title…") {
-                                titleDraft = reader.currentSelection?.string?.split(whereSeparator: \.isWhitespace).joined(separator:" ") ?? ""
-                                titleMessage = titleDraft.isEmpty ? "Select text in the PDF, recognize a region, or type the title." : ""
+                                titlePDFEvidence = ""; titleOCREvidence = ""; titleCorruptedWarning = false
+                                if let sel = reader.currentSelection, let doc = reader.document {
+                                    let extracted = ScientificText.extractSelection(sel, in: doc)
+                                    titlePDFEvidence = extracted.reconstructed
+                                    titleCorruptedWarning = extracted.hasCorruptedGlyphs
+                                    titleDraft = extracted.reconstructed
+                                    if let region = extracted.pageBounds, extracted.hasCorruptedGlyphs {
+                                        titleOCREvidence = (try? SelectedTitle.recognize(region.page, bounds: region.bounds)) ?? ""
+                                        if !titleOCREvidence.isEmpty { titleDraft = titleOCREvidence }
+                                        titleMessage = "The selected PDF text contains unreadable math-font glyphs. Compare with OCR, choose a candidate, or edit the TeX source."
+                                    } else {
+                                        titleMessage = titleDraft.isEmpty ? "Select text in the PDF, recognize a region, or type the title." : ""
+                                    }
+                                } else {
+                                    titleDraft = savedTitle
+                                    titleMessage = "Select text in the PDF, recognize a region, or edit the title below."
+                                }
                                 titleReview = true
                             }
                             Button(selecting ? "Cancel Region" : "Recognize Title Region…") { selecting.toggle(); selection = nil }
@@ -549,13 +614,104 @@ private struct PDFReader: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .sheet(isPresented:$titleReview) {
-            VStack(alignment:.leading,spacing:12) {
-                Text("Confirm display title").font(.title2.bold())
-                TextField("Title",text:$titleDraft).textFieldStyle(.roundedBorder)
-                if !titleMessage.isEmpty { Text(titleMessage).font(.callout) }
-                HStack { Button("Cancel") { titleReview = false }; Spacer(); Button("Use as Title") { confirm(titleDraft); titleReview = false }.disabled(titleDraft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty).keyboardShortcut(.defaultAction) }
-            }.padding(20).frame(width:480)
+        .sheet(isPresented: $titleReview) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Edit display title").font(.title2.bold())
+                Text("Edit the canonical title below. Wrap mathematical notation in inline TeX (for example, $\\Lambda_b^0 \\to \\eta_c(1S)pK^-$). File paths, citation keys, and Obsidian links remain unchanged.")
+                    .font(.caption).foregroundStyle(.secondary)
+                TextField("Title", text: $titleDraft, axis: .vertical)
+                    .lineLimit(2...5)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("titleDraftField")
+                if !titleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Live preview").font(.caption).foregroundStyle(.secondary)
+                        ScientificTitle(value: titleDraft, size: 16)
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
+                            .accessibilityIdentifier("titleLivePreview")
+                        if let texError = ScientificText.validateTeX(titleDraft) {
+                            Label(texError + " Raw source is preserved until fixed.", systemImage: "exclamationmark.triangle")
+                                .font(.caption).foregroundStyle(.orange)
+                                .accessibilityIdentifier("titleTeXWarning")
+                        }
+                    }
+                }
+                if !titleMessage.isEmpty {
+                    Label(titleMessage, systemImage: titleCorruptedWarning ? "exclamationmark.triangle" : "info.circle")
+                        .font(.callout)
+                        .foregroundStyle(titleCorruptedWarning ? .orange : .secondary)
+                }
+                if !titlePDFEvidence.isEmpty || !titleOCREvidence.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Selected region comparison").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        if !titlePDFEvidence.isEmpty {
+                            HStack(alignment: .top) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(titleCorruptedWarning ? "PDF text layer (corrupted symbols detected)" : "PDF text layer").font(.caption2).foregroundStyle(titleCorruptedWarning ? .orange : .secondary)
+                                    ScientificTitle(value: titlePDFEvidence, size: 12).font(.callout).lineLimit(3)
+                                }
+                                Spacer()
+                                Button("Use PDF Text") { titleDraft = titlePDFEvidence }.controlSize(.small)
+                            }
+                        }
+                        if !titleOCREvidence.isEmpty && titleOCREvidence != titlePDFEvidence {
+                            HStack(alignment: .top) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("On-device OCR").font(.caption2).foregroundStyle(.secondary)
+                                    ScientificTitle(value: titleOCREvidence, size: 12).font(.callout).lineLimit(3)
+                                }
+                                Spacer()
+                                Button("Use OCR") { titleDraft = titleOCREvidence }.controlSize(.small)
+                            }
+                        }
+                    }
+                    .padding(8)
+                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                }
+                if !sourceTitle.isEmpty || !titleCandidates.isEmpty {
+                    DisclosureGroup("Original evidence & candidates") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !sourceTitle.isEmpty {
+                                HStack {
+                                    VStack(alignment: .leading) {
+                                        Text("Verified bibliographic title").font(.caption2).foregroundStyle(.secondary)
+                                        ScientificTitle(value: sourceTitle, size: 12).font(.callout)
+                                    }
+                                    Spacer()
+                                    Button("Use") { titleDraft = sourceTitle }.controlSize(.small)
+                                }
+                            }
+                            ForEach(titleCandidates.prefix(4)) { c in
+                                HStack {
+                                    VStack(alignment: .leading) {
+                                        Text(c.provenance).font(.caption2).foregroundStyle(.secondary)
+                                        ScientificTitle(value: c.text, size: 12).font(.callout).lineLimit(2)
+                                    }
+                                    Spacer()
+                                    Button("Use") { titleDraft = c.text }.controlSize(.small)
+                                }
+                            }
+                        }.padding(.top, 4)
+                    }.font(.callout)
+                }
+                HStack {
+                    Button("Cancel") { titleReview = false }.keyboardShortcut(.cancelAction)
+                    if !savedTitle.isEmpty && titleDraft != savedTitle {
+                        Button("Reset to Saved") { titleDraft = savedTitle }
+                    } else if !sourceTitle.isEmpty && titleDraft != sourceTitle {
+                        Button("Restore Provider Title") { titleDraft = sourceTitle }
+                    }
+                    Spacer()
+                    Button("Use as Title") { confirm(titleDraft); titleReview = false }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(titleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .keyboardShortcut(.defaultAction)
+                }
+            }.padding(20).frame(minWidth: 520, idealWidth: 560)
         }
         .task(id: url) {
             let result = await Task.detached(priority: .userInitiated) { PDFDocument(url: url) }.value

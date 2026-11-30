@@ -88,7 +88,7 @@ struct BatchCitationSheet: View {
                                     Toggle(isOn: $row.authorized) {
                                         VStack(alignment: .leading, spacing: 2) {
                                             HStack(spacing: 6) {
-                                                Text(row.item.displayTitle).font(.headline).lineLimit(1)
+                                                ScientificTitle(value: row.item.displayTitle, size: 13).font(.headline).lineLimit(2)
                                                 if row.item.metadata.publicLookupAllowed == true {
                                                     Text("Authorized")
                                                         .font(.caption2.weight(.medium))
@@ -107,7 +107,7 @@ struct BatchCitationSheet: View {
                                         .foregroundStyle(color(for: row.status))
                                         .frame(width: 18)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(row.item.displayTitle).font(.headline).lineLimit(1)
+                                        ScientificTitle(value: row.item.displayTitle, size: 13).font(.headline).lineLimit(2)
                                         Text(row.status.rawValue + " · " + row.detail)
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
@@ -137,7 +137,7 @@ struct BatchCitationSheet: View {
                                     } else {
                                         Image(systemName: row.status.symbol).foregroundStyle(color(for: row.status))
                                     }
-                                    Text(row.item.displayTitle).font(.headline).lineLimit(2)
+                                    ScientificTitle(value: row.item.displayTitle, size: 13).font(.headline).lineLimit(2)
                                     Spacer()
                                     Text(row.status == .autoAccepted ? "Verified / Ready" : row.status.rawValue)
                                         .font(.caption.weight(.medium))
@@ -162,7 +162,7 @@ struct BatchCitationSheet: View {
                                             Button { selectCandidate(cand, for: row.id) } label: {
                                                 HStack {
                                                     VStack(alignment: .leading, spacing: 1) {
-                                                        Text(cm[.title]).font(.callout).lineLimit(1)
+                                                        ScientificTitle(value: cm[.title], size: 12).font(.callout).lineLimit(2)
                                                         Text([cm.authors.prefix(2).joined(separator: ", "), cm[.year], cm[.edition].isEmpty ? "" : "Ed. " + cm[.edition], cm[.doi], cand.origin.rawValue].filter { !$0.isEmpty }.joined(separator: " · "))
                                                             .font(.caption2).foregroundStyle(.secondary)
                                                     }

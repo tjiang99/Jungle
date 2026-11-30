@@ -302,18 +302,23 @@ struct LibraryHealth: View {
                     }
                     ForEach(missing) { item in
                         HStack {
-                            Text(item.displayTitle)
+                            ScientificTitle(value: item.displayTitle, size: 13)
                             Spacer()
                             Button("Relink PDF…") { model.relinkPDF(item) }.disabled(item.location == nil)
                         }
                     }
                     ForEach(missingLegacyNotes) { item in
-                        Button("Relink note · " + item.displayTitle) { model.linkNote(item, create: false) }
+                        Button { model.linkNote(item, create: false) } label: {
+                            HStack(spacing: 4) {
+                                Text("Relink note ·")
+                                ScientificTitle(value: item.displayTitle, size: 13)
+                            }
+                        }
                     }
                     ForEach(model.noteProblems) { problem in
                         if let item = active.first(where: { $0.id == problem.id }) {
                             VStack(alignment: .leading) {
-                                Text(item.displayTitle).bold()
+                                ScientificTitle(value: item.displayTitle, size: 13).font(.headline)
                                 Text(problem.detail)
                                 HStack {
                                     Button("Link Existing Note…") { model.chooseNote(item) }
@@ -333,9 +338,14 @@ struct LibraryHealth: View {
                         }
                     }
                     ForEach(invalid) { item in
-                        Button("Review website · " + item.displayTitle) {
+                        Button {
                             model.showHealth = false
                             model.edit(item)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("Review website ·")
+                                ScientificTitle(value: item.displayTitle, size: 13)
+                            }
                         }
                     }
                     Button("Review Pending Metadata") {

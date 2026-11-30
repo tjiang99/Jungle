@@ -53,17 +53,17 @@ struct TitleEvidence {
     static func formulaLine(_ text: String) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return (2...110).contains(t.count) && t.contains(where: \.isLetter)
-            && matches(t, #"[→↔±∓⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻₀-₉]|[α-ωΑ-Ω].*[+−-]"#)
+            && matches(t, #"[→↔⇌±∓√ℬ⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻₀-₉]|\u0304|[α-ωΑ-Ω].*[+−-]|[\^_]\{[^{}]+\}|\$[^$]+\$|\b\d+(?:\.\d+)?\s*(?:TeV|GeV|MeV|keV)\b"#)
             && !matches(t, #"(?i)^(?:fig|table|eq|doi|arxiv|reference)\b"#)
     }
     static func rejected(_ value: String) -> Bool {
         let s = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (3...380).contains(s.count), s.filter(\.isLetter).count >= 3,
-              !s.contains("�"), !s.unicodeScalars.contains(where: { $0.properties.generalCategory == .privateUse }) else { return true }
+              !ScientificText.hasCorruptedGlyphs(s) else { return true }
         let folded = s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
         if matches(folded, #"(?i)^(?:universit(?:y|e|a|at)\b|ecole (?:doctorale|superieure)|doctoral school|docteur\b|doctorat\b|th[èe]se$|present[ée]e? (?:par|pour)|pour obtenir|specialit[ée]\b|institut(?:e)? (?:de|des|of)\b|facult[ée] (?:de|des)\b|soutenue?\b)"#) { return true }
         if headerDate(s) != nil || internalID(s) != nil || FrontPageMetadata.isHeader(s) || matches(s, #"^(?:"# + reportPattern + #")$"#) { return true }
-        return matches(s, #"(?i)^(?:untitled(?: document)?|title(?: of (?:the )?(?:paper|document))?|document(?: title)?|untitled presentation|slides|microsoft (?:word|powerpoint).{0,20}|contents|table of contents|front matter|copyright.*|(?:first|second|third|fourth|\d+(?:st|nd|rd|th)) edition|(?:19|20)\d{2}|[a-z]+ \d{4}|[a-z]+ \d+, \d{4})$|(?:\.(?:dvi|tex|pdf|docx?|pptx?|ps)$)|^(?:template\b|.*\b(?:paper|thesis|article|manuscript) template\b|10\.\d{4,9}/|[a-z.-]+/\d{7}|\d{4}\.\d{4,5}|ISBN\b|accepted by\b|submitted (?:to|for|in)\b|a (?:doctoral |master.s )?(?:thesis|dissertation) (?:submitted|presented)|in partial fulfi[l]+ment|(?:doctor|master|bachelor) of\b|research (?:note|report)$|(?:abstract|summary|overview|references|bibliography|keywords|figure|table|chapter \d+|introduction|edition)\s*(?:[:.]|$)|(?:prepared|written|edited|presented) by\b)|\b(?:university press|universit[yéà] (?:of|press)|department of|faculty of|institute of|laboratory for|organisation for nuclear research|accelerator cent(?:er|re)|collaboration:\s|degree of|all rights reserved)\b"#)
+        return matches(s, #"(?i)^(?:untitled(?: document)?|title(?: of (?:the )?(?:paper|document))?|document(?: title)?|untitled presentation|slides|microsoft (?:word|powerpoint).{0,20}|contents|table of contents|front matter|copyright.*|(?:first|second|third|fourth|\d+(?:st|nd|rd|th)) edition|(?:19|20)\d{2}|[a-z]+ \d{4}|[a-z]+ \d+, \d{4}|(?:journal\s+)?(?:paper|manuscript|article|draft)\s+(?:final\s*)?(?:v\d+|draft)|draft[\s_-]*v?\d+)$|(?:\.(?:dvi|tex|pdf|docx?|pptx?|ps)$)|^(?:template\b|.*\b(?:paper|thesis|article|manuscript) template\b|10\.\d{4,9}/|[a-z.-]+/\d{7}|\d{4}\.\d{4,5}|ISBN\b|accepted by\b|submitted (?:to|for|in)\b|a (?:doctoral |master.s )?(?:thesis|dissertation) (?:submitted|presented)|in partial fulfi[l]+ment|(?:doctor|master|bachelor) of\b|research (?:note|report)$|(?:abstract|summary|overview|references|bibliography|keywords|figure|table|chapter \d+|introduction|edition)\s*(?:[:.]|$)|(?:prepared|written|edited|presented) by\b)|\b(?:university press|universit[yéà] (?:of|press)|department of|faculty of|institute of|laboratory for|organisation for nuclear research|accelerator cent(?:er|re)|collaboration:\s|degree of|all rights reserved)\b"#)
     }
 
     static func matches(_ text: String, _ pattern: String) -> Bool {
@@ -75,7 +75,8 @@ struct TitleEvidence {
         var ranked: [TitleCandidate] = []
         let attribute = embedded?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !rejected(attribute), attribute.caseInsensitiveCompare((filename as NSString).deletingPathExtension) != .orderedSame {
-            ranked.append(TitleCandidate(text: attribute, page: nil, origin: .embedded, score: 61))
+            let embeddedScore = ScientificText.isDegradedASCIIFormula(attribute) ? 45 : 61
+            ranked.append(TitleCandidate(text: attribute, page: nil, origin: .embedded, score: embeddedScore))
         }
         var ocrPages = 0
         var longFrontMatter = false
@@ -87,8 +88,10 @@ struct TitleEvidence {
             let first = raw.components(separatedBy: .newlines).prefix(8).joined(separator: " ")
             if index > 0 && matches(first, #"(?i)^\s*(?:\d+\s+)?(?:references|bibliography|table of contents|introduction)\b"#) { break }
             var lines = textLines(page)
+            let topCorrupted = lines.prefix(18).contains { ScientificText.hasCorruptedGlyphs($0.text) }
             let weakLayer = raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || lines.isEmpty ||
-                raw.contains("�") || raw.unicodeScalars.filter { $0.properties.generalCategory == .privateUse }.count > 2
+                raw.contains("\u{FFFD}") || topCorrupted ||
+                raw.unicodeScalars.filter { $0.properties.generalCategory == .privateUse }.count > 2
             var pageRanks = rank(lines, bounds: bounds, page: index + 1, longForm: longFrontMatter || DocumentClassification.longForm(raw))
             if ocrPages < 3 && (weakLayer || pageRanks.isEmpty && hasArt(page) && index < 3),
                let recognized = try recognize(page) {
@@ -98,7 +101,14 @@ struct TitleEvidence {
                     let extra = rank(recognized, bounds: bounds, page: index + 1, longForm: DocumentClassification.longForm(read) || longFrontMatter)
                     pageRanks += extra
                     if weakLayer || lines.isEmpty {
-                        lines = recognized
+                        if topCorrupted && !lines.isEmpty {
+                            let cleanPDF = lines.filter { !ScientificText.hasCorruptedGlyphs($0.text) }
+                            lines = recognized + cleanPDF.filter { line in
+                                !recognized.contains(where: { $0.text.caseInsensitiveCompare(line.text) == .orderedSame })
+                            }
+                        } else {
+                            lines = recognized
+                        }
                         result.ocrText[index] = read
                     }
                 }
@@ -168,33 +178,54 @@ struct TitleEvidence {
     private static func textLines(_ page: PDFPage) -> [Line] {
         let box = page.bounds(for: .cropBox)
         let selections = page.selection(for: box)?.selectionsByLine() ?? []
-        var result: [Line] = []
+        guard !selections.isEmpty else { return [] }
+        let glyphMap = ScientificText.PageGlyphMap(page: page)
+
+        struct RawFragment {
+            let attributed: NSAttributedString
+            let range: NSRange
+            let rect: CGRect
+            let size: CGFloat
+            let bold: Bool
+        }
+
+        var fragments: [RawFragment] = []
         for selection in selections.prefix(72) {
             let rect = selection.bounds(for: page)
-            guard rect.width > rect.height * 0.8 || (selection.string?.count ?? 0) <= 3, let attr = selection.attributedString, attr.length > 0 else { continue }
+            guard rect.width > rect.height * 0.8 || (selection.string?.count ?? 0) <= 3,
+                  let attr = selection.attributedString, attr.length > 0 else { continue }
+
+            // Check whether PDFKit combined two vertically distinct lines (e.g. a header and the title below it)
+            // using exact glyph geometry via PageGlyphMap rather than raw characterBounds indices.
             if selection.numberOfTextRanges(on: page) == 1 {
                 let start = selection.range(at: 0, on: page).location
-                var runs: [Line] = []
+                var splitRuns: [(NSAttributedString, NSRange, CGRect, CGFloat, Bool)] = []
+                var sawNonLetterRun = false
                 attr.enumerateAttribute(.font, in: NSRange(location: 0, length: attr.length)) { value, span, _ in
                     guard let font = value as? NSFont else { return }
-                    let text = (attr.string as NSString).substring(with: span)
-                    let boxes = (span.location..<NSMaxRange(span)).compactMap { index -> CGRect? in
-                        guard start + index < page.numberOfCharacters else { return nil }
-                        let box = page.characterBounds(at: start + index)
-                        return box.height > 1 && box.width > 0 ? box : nil
+                    let subAttr = attr.attributedSubstring(from: span)
+                    let text = subAttr.string
+                    if text.filter(\.isLetter).count < 3 {
+                        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { sawNonLetterRun = true }
+                        return
+                    }
+                    let boxes = (span.location..<NSMaxRange(span)).compactMap { offset -> CGRect? in
+                        glyphMap.glyphBox(atPageOffset: start + offset, lineRect: rect, fontSize: font.pointSize)
                     }
                     guard let first = boxes.first else { return }
-                    let box = boxes.dropFirst().reduce(first) { $0.union($1) }
-                    runs.append(Line(text: text, box: box, size: font.pointSize,
-                        bold: font.fontDescriptor.symbolicTraits.contains(.bold), ocr: false))
+                    let runBox = boxes.dropFirst().reduce(first) { $0.union($1) }
+                    splitRuns.append((subAttr, NSRange(location: start + span.location, length: span.length), runBox, font.pointSize,
+                                      font.fontDescriptor.symbolicTraits.contains(.bold)))
                 }
-                // PDFKit sometimes returns a header and the line below as one selection.
-                if runs.count >= 2, runs.allSatisfy({ $0.text.filter(\.isLetter).count >= 3 }),
-                   zip(runs, runs.dropFirst()).allSatisfy({ abs($0.box.midY - $1.box.midY) > min($0.size, $1.size) * 0.65 }) {
-                    result.append(contentsOf: runs)
+                if !sawNonLetterRun, splitRuns.count >= 2,
+                   zip(splitRuns, splitRuns.dropFirst()).allSatisfy({ abs($0.2.midY - $1.2.midY) > min($0.3, $1.3) * 0.65 }) {
+                    for r in splitRuns {
+                        fragments.append(RawFragment(attributed: r.0, range: r.1, rect: r.2, size: r.3, bold: r.4))
+                    }
                     continue
                 }
             }
+
             var sizes: [CGFloat: Int] = [:]
             var boldCount = 0
             attr.enumerateAttribute(.font, in: NSRange(location: 0, length: attr.length)) { value, range, _ in
@@ -203,53 +234,106 @@ struct TitleEvidence {
                 if font.fontDescriptor.symbolicTraits.contains(.bold) { boldCount += range.length }
             }
             let size = sizes.max { $0.value < $1.value }?.key ?? rect.height
-            var text = attr.string
-            // A separated, reduced trailing digit following prose marks a title footnote.
-            if let mark = text.range(of: #"(?<=\p{Ll})\s+[1-9]$"#, options: .regularExpression),
-               let font = attr.attribute(.font, at: attr.length - 1, effectiveRange: nil) as? NSFont,
-               font.pointSize < size * 0.9 { text.removeSubrange(mark) }
-            if text == attr.string { text = ScientificText.restoringScripts(attr, selection: selection, page: page, size: size) }
-            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { continue }
-            result.append(Line(text: text, box: rect, size: size, bold: boldCount > attr.length / 2, ocr: false))
+            let range = selection.numberOfTextRanges(on: page) > 0 ? selection.range(at: 0, on: page) : NSRange(location: NSNotFound, length: 0)
+            fragments.append(RawFragment(attributed: attr, range: range, rect: rect, size: size, bold: boldCount > attr.length / 2))
         }
-        // A PDF content stream may paint later lines first. Order baselines geometrically
-        // before attaching scripts and grouping the title. Keep fragments on a baseline left-to-right.
-        result.sort { $0.box.midY > $1.box.midY }
+
+        // Order top-to-bottom so baseline-aligned fragments (including stacked super/subscripts such as
+        // "Λ0" + "b→ηc(1S)pK−" or "Measurements of X" + "0" + "s" + " in matter") merge into ONE visual
+        // line BEFORE restoring scripts against a shared baseline.
+        fragments.sort { lhs, rhs in
+            if abs(lhs.rect.midY - rhs.rect.midY) > 1 { return lhs.rect.midY > rhs.rect.midY }
+            return lhs.rect.minX < rhs.rect.minX
+        }
+
+        struct VisualLine {
+            var fragments: [RawFragment]
+            var box: CGRect
+            var mainSize: CGFloat
+            var boldChars: Int
+            var totalChars: Int
+        }
+
+        var visualLines: [VisualLine] = []
+        for frag in fragments {
+            let trimmed = frag.attributed.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let matchIdx = visualLines.indices.first { idx in
+                let group = visualLines[idx]
+                let isSmallScript = frag.size < group.mainSize * 0.85 && trimmed.count <= 4
+                let dy = abs(group.box.midY - frag.rect.midY)
+                let yLimit = isSmallScript ? group.mainSize * 0.72 : max(group.mainSize, frag.size) * 0.42
+                guard dy < yLimit else { return false }
+                let horizGap = max(frag.rect.minX - group.box.maxX, group.box.minX - frag.rect.maxX)
+                let xLimit = isSmallScript ? group.mainSize * 0.55 : max(group.mainSize, frag.size) * 1.15
+                return horizGap < xLimit
+            }
+            if let idx = matchIdx {
+                visualLines[idx].fragments.append(frag)
+                if frag.size >= visualLines[idx].mainSize * 0.85 {
+                    visualLines[idx].box = visualLines[idx].box.union(frag.rect)
+                    visualLines[idx].mainSize = max(visualLines[idx].mainSize, frag.size)
+                } else {
+                    // Extend horizontal span without distorting the main line's vertical midY
+                    let b = visualLines[idx].box
+                    visualLines[idx].box = CGRect(x: min(b.minX, frag.rect.minX), y: b.minY,
+                                                  width: max(b.maxX, frag.rect.maxX) - min(b.minX, frag.rect.minX), height: b.height)
+                }
+                if frag.bold { visualLines[idx].boldChars += frag.attributed.length }
+                visualLines[idx].totalChars += frag.attributed.length
+            } else {
+                visualLines.append(VisualLine(fragments: [frag], box: frag.rect, mainSize: frag.size,
+                                              boldChars: frag.bold ? frag.attributed.length : 0,
+                                              totalChars: frag.attributed.length))
+            }
+        }
+
+        // Order visual lines top-to-bottom, and left-to-right for side-by-side columns on the same baseline
+        visualLines.sort { $0.box.midY > $1.box.midY }
         var start = 0
-        while start < result.count {
-            let top = result[start]
+        while start < visualLines.count {
+            let top = visualLines[start]
             var end = start + 1
-            while end < result.count, top.box.midY - result[end].box.midY < min(top.size,result[end].size) * 0.26 { end += 1 }
-            result[start..<end].sort { $0.box.minX < $1.box.minX }
+            while end < visualLines.count, top.box.midY - visualLines[end].box.midY < min(top.mainSize, visualLines[end].mainSize) * 0.26 { end += 1 }
+            visualLines[start..<end].sort { $0.box.minX < $1.box.minX }
             start = end
         }
-        // PDFKit may return a subscript as a separate line after the following prose.
-        // Attach only a small glyph sharing the end position of a larger fragment.
-        var detached: Set<Int> = []
-        for (i, piece) in result.enumerated() where piece.text.count <= 2 {
-            guard let base = result.indices.first(where: { j in
-                let other = result[j]
-                let delta = abs(piece.box.midY - other.box.midY)
-                return j != i && other.text.count > 2 && piece.size < other.size * 0.82 &&
-                    abs(piece.box.maxX - other.box.maxX) < other.size * 0.45 &&
-                    delta > other.size * 0.18 && delta < other.size * 0.95
-            }) else { continue }
-            let line = result[base]
-            result[base] = Line(text: line.text + ScientificText.script(piece.text, raised: piece.box.midY > line.box.midY),
-                                box: line.box, size: line.size, bold: line.bold, ocr: false)
-            detached.insert(i)
+
+        var result: [Line] = []
+        for group in visualLines {
+            let ordered = group.fragments.sorted { lhs, rhs in
+                if abs(lhs.rect.minX - rhs.rect.minX) > 2.2 { return lhs.rect.minX < rhs.rect.minX }
+                return lhs.range.location < rhs.range.location
+            }
+            var scriptFrags: [ScientificText.ScriptFragment] = []
+            for (i, frag) in ordered.enumerated() {
+                if i > 0 {
+                    let prev = ordered[i - 1]
+                    let gap = frag.rect.minX - prev.rect.maxX
+                    let needsSpace = gap > group.mainSize * 0.18 &&
+                        !(prev.attributed.string.last?.isWhitespace ?? false) &&
+                        !(frag.attributed.string.first?.isWhitespace ?? false)
+                    if needsSpace {
+                        let spacer = NSAttributedString(string: " ", attributes: [.font: NSFont.systemFont(ofSize: group.mainSize)])
+                        scriptFrags.append(ScientificText.ScriptFragment(attributed: spacer, range: NSRange(location: NSNotFound, length: 0), rect: .zero))
+                    }
+                }
+                scriptFrags.append(ScientificText.ScriptFragment(attributed: frag.attributed, range: frag.range, rect: frag.rect))
+            }
+            var text = ScientificText.restoringScripts(fragments: scriptFrags, page: page, mainSize: group.mainSize, map: glyphMap)
+            // Remove separated trailing title footnote digit if present
+            if let lastFrag = ordered.last,
+               let mark = text.range(of: #"(?<=\p{Ll})\s+[1-9]$"#, options: .regularExpression),
+               lastFrag.attributed.length > 0,
+               let font = lastFrag.attributed.attribute(.font, at: lastFrag.attributed.length - 1, effectiveRange: nil) as? NSFont,
+               font.pointSize < group.mainSize * 0.9 {
+                text.removeSubrange(mark)
+            }
+            text = ScientificText.normalizedSpacing(text).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            result.append(Line(text: text, box: group.box, size: group.mainSize, bold: group.boldChars > group.totalChars / 2, ocr: false))
         }
-        var joined: [Line] = []
-        for (i, line) in result.enumerated() where !detached.contains(i) {
-            if let previous = joined.last, abs(previous.box.midY - line.box.midY) < line.size * 0.3,
-               abs(line.box.minX - previous.box.maxX) < line.size * 0.6, line.box.midX > previous.box.midX {
-                let space = line.box.minX - previous.box.maxX > line.size * 0.18 ? " " : ""
-                joined[joined.count - 1] = Line(text: previous.text + space + line.text, box: previous.box.union(line.box),
-                                               size: max(previous.size, line.size), bold: previous.bold || line.bold, ocr: false)
-            } else { joined.append(line) }
-        }
-        return joined
+        return result
     }
 
     private static func rank(_ lines: [Line], bounds: CGRect, page: Int, longForm: Bool) -> [TitleCandidate] {

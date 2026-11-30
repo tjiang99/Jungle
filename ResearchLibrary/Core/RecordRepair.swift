@@ -18,6 +18,17 @@ struct RepairProposal: Identifiable {
         key == "authors" ? m.authors.joined(separator: "\n") : m.fields[key] ?? ""
     }
 
+    static func isRepairableField(_ key: String, old: String, in original: Metadata) -> Bool {
+        guard original.origins[key] != .manual else { return false }
+        if old.isEmpty { return true }
+        if original.pendingFields?.contains(key) == true { return true }
+        if key == "title" {
+            return TitleEvidence.rejected(old) || ScientificText.hasCorruptedGlyphs(old) || ScientificText.isDegradedASCIIFormula(old)
+        }
+        if key == "type" && original.kind == .unclassified { return true }
+        return false
+    }
+
     init(item: Material, mode: RepairMode, proposed: Metadata = Metadata(), explanation: String? = nil) {
         self.item = item; self.mode = mode; self.proposed = proposed; self.explanation = explanation
         let original = item.metadata
@@ -41,7 +52,7 @@ struct RepairProposal: Identifiable {
         }
         selected = Set(keys.filter { key in
             if key == "bibtex" && (!original[.bibtex].isEmpty || (!original[.citationKey].isEmpty && original[.citationKey] != proposed[.citationKey])) { return false }
-            return Self.value(key, in: original).isEmpty || (original.pendingFields?.contains(key) == true && original.origins[key] != .manual)
+            return Self.isRepairableField(key, old: Self.value(key, in: original), in: original)
         })
     }
     func applying() -> Metadata {
@@ -49,7 +60,7 @@ struct RepairProposal: Identifiable {
         guard !selected.isEmpty else { return m }
         for k in keys where selected.contains(k) {
             let old = Self.value(k, in: item.metadata)
-            guard old.isEmpty || (item.metadata.pendingFields?.contains(k) == true && item.metadata.origins[k] != .manual) else { continue }
+            guard Self.isRepairableField(k, old: old, in: item.metadata) else { continue }
             if k == "authors" { m.authors = proposed.authors } else { m.fields[k] = proposed.fields[k] }
             m.origins[k] = proposed.origins[k]
             m.pendingFields?.remove(k)
@@ -77,7 +88,20 @@ extension LibraryStore {
         let identity = try PhysicalPath.info(url)
         let hash = try PDFExtraction.hash(url)
         guard hash == (item.location?.hash ?? item.hash) else { throw LibraryError.message("The PDF has changed. Review the file in Library Health.") }
-        let result = try PDFExtraction.inspect(url, originalName: item.originalName)
+        var result = try PDFExtraction.inspect(url, originalName: item.originalName)
+        if !item.metadata[.sourceTitle].isEmpty, ScientificText.hasMathMarkup(item.metadata[.sourceTitle]),
+           result.metadata[.title] != item.metadata[.sourceTitle] {
+            let providerOrigin = item.metadata.origins["sourceTitle"] ?? .inspireCatalog
+            var cands = result.metadata.titleCandidates ?? []
+            if !cands.contains(where: { $0.text == item.metadata[.sourceTitle] }) {
+                cands.insert(TitleCandidate(text: item.metadata[.sourceTitle], page: nil, origin: providerOrigin, score: 95), at: 0)
+            }
+            result.metadata.titleCandidates = cands
+            if mode == .title && item.metadata.origins["title"] != .manual && !item.metadata[.title].contains("$") {
+                result.metadata[.title] = item.metadata[.sourceTitle]
+                result.metadata.origins["title"] = providerOrigin
+            }
+        }
         let missing = result.metadata[.title].isEmpty && mode != .classification
         guard try PhysicalPath.info(url) == identity else { throw LibraryError.message("The PDF changed during extraction. Rebuild the preview.") }
         var proposal = RepairProposal(item: item, mode: mode, proposed: result.metadata,

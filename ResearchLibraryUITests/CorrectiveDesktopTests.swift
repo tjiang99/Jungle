@@ -119,8 +119,8 @@ final class CorrectiveDesktopTests: XCTestCase {
     }
     @MainActor private func math(_ dark: Bool) throws {
         continueAfterFailure = false
-        let summary = #"""
-        For the decay $B_s^0 \to K^\pm \pi^\mp \pi^0$, compare the partial widths.
+        let abstract = #"""
+        For the decay $B_s^0 \to K^\pm \pi^\mp \pi^0$, the *time-integrated* rate depends on $\Gamma_f$ and $\Delta\Gamma_s$.
 
         $$
         \begin{aligned}
@@ -128,14 +128,17 @@ final class CorrectiveDesktopTests: XCTestCase {
         A_{\mathrm{CP}} &= \frac{\Gamma(\bar B_s^0 \to \bar f)-\Gamma(B_s^0 \to f)}{\Gamma(\bar B_s^0 \to \bar f)+\Gamma(B_s^0 \to f)} .
         \end{aligned}
         $$
+
+        Upper limit at 90% CL: \begin{equation*}\frac{\mathcal{B}(\Lambda_b^0 \to P_c(4312)^+ K^-)}{\mathcal{B}(\Lambda_b^0 \to \eta_c(1S) p K^-)} < 0.24\end{equation*}
         """#
-        let (app,root,suite) = try fixture(["title":"Branching fractions and CP asymmetry","summary":summary,"abstract":#"The *time-integrated* rate depends on $\Gamma_f$ and $\Delta\Gamma_s$. The tagged observable is measured for $K^\pm\pi^\mp\pi^0$."#],dark:dark)
+        let (app,root,suite) = try fixture(["title":#"First observation of the decay $\Lambda_b^0 \to \eta_c(1S) p K^-$"#,"summary":"Legacy preserved note","abstract":abstract],dark:dark)
         defer { app.terminate(); UserDefaults.standard.removePersistentDomain(forName:suite); try? FileManager.default.removeItem(at:root) }
         let window = app.windows["library"]
         let picker = app.descendants(matching:.any)["detailTab"].firstMatch
-        XCTAssertTrue(picker.waitForExistence(timeout:12)); picker.click(); window.menuItems["Overview"].click()
+        XCTAssertTrue(picker.waitForExistence(timeout:12)); picker.click(); window.menuItems["Abstract"].click()
         if dark { XCTAssertLessThan(window.frame.width, 1020) }
-        XCTAssertTrue(app.buttons["Edit Overview…"].waitForExistence(timeout:8))
+        XCTAssertTrue(app.buttons["Edit Abstract…"].waitForExistence(timeout:8))
+        XCTAssertFalse(app.staticTexts["My summary"].exists)
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout:8))
         RunLoop.current.run(until:Date().addingTimeInterval(1.5))
         capture(dark ? "042-math-narrow-dark" : "042-math-light",window)

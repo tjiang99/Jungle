@@ -24,7 +24,7 @@ struct ObsidianSetup: View {
                 ForEach([NoteFiles.research,NoteFiles.analysis,"Custom"],id:\.self) { Text($0) }
             }
             if draft.templateName == "Custom" {
-                Text("Variables: {{uuid}}, {{title}}, {{citationKey}}, {{abstract}}, {{summary}}, {{pdf}}").font(.caption)
+                Text("Variables: {{uuid}}, {{title}}, {{citationKey}}, {{abstract}}, {{pdf}}").font(.caption)
                 TextEditor(text:$draft.customTemplate).frame(height:75)
             }
             Text("Resolved note path").font(.headline)

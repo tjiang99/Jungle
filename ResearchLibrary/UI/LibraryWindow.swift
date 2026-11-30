@@ -89,7 +89,7 @@ struct LibraryWindow: View {
         .alert("Allow online lookup for these materials?", isPresented: Binding(get: { !model.lookupGrant.isEmpty }, set: { if !$0 { model.lookupGrant = [] } }), presenting: model.lookupGrant) { items in
             Button("Allow for Selection") { model.setLookupPermission(items, true) }
             Button("Cancel", role: .cancel) {}
-        } message: { items in Text("Future searches may send the query you see to public bibliography providers for these " + String(items.count) + " records. PDFs and summaries stay on this Mac.") }
+        } message: { items in Text("Future searches may send the query you see to public bibliography providers for these " + String(items.count) + " records. PDFs and local metadata stay on this Mac.") }
         .sheet(item:$model.searchRequest) { TextSearchSheet(model:model,request:$0) }
         .sheet(isPresented: $model.showHealth) { LibraryHealth(model:model) }
         .sheet(item:$model.versionsItem) { VersionsSheet(model:model,item:$0) }

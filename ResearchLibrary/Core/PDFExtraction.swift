@@ -79,8 +79,12 @@ enum PDFExtraction {
             result[.title] = title.text
             result.origins["title"] = title.origin
         }
-        FrontPageMetadata.apply(to: &result, lines: lines, pages: pages)
-        DocumentClassification.apply(to: &result, openings: evidence.openings, pages: pages)
+        let effectiveFrontLines = lines.isEmpty ? (evidence.openings.first ?? []) : lines
+        let effectivePages = pages.enumerated().map { idx, pageText in
+            pageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (evidence.ocrText[idx] ?? "") : pageText
+        }
+        FrontPageMetadata.apply(to: &result, lines: effectiveFrontLines, pages: effectivePages)
+        DocumentClassification.apply(to: &result, openings: evidence.openings, pages: effectivePages)
         if result[.isbn].isEmpty {
             let scanPages = (0..<min(10, document.pageCount)).compactMap { document.page(at: $0)?.string }
             let foundISBNs = extractISBNs(in: scanPages)

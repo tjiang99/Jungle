@@ -10,10 +10,6 @@
 
 {{abstract}}
 
-## Summary
-
-{{summary}}
-
 ## Key Results
 
 ## Methods and Theoretical Foundations

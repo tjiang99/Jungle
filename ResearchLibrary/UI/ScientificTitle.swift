@@ -1,20 +1,37 @@
 import SwiftUI
 
-// Unicode supplies most scientific scripts, but has no superscript ± or ∓.
-// Render the remaining short TeX script groups at their proper baseline.
+/// Lightweight native mathematical title view.
+/// Renders canonical inline TeX (`$...$`, `\(...\)`), bare script groups (`^{...}`, `_{...}`),
+/// and Unicode scientific notation using native SwiftUI `Text` without per-row WebViews.
 struct ScientificTitle: View {
     let value: String
     let size: CGFloat
+
     var body: some View {
-        let matches = value.ranges(of: #/[\^_]\{[^{}\n]{1,8}\}/#)
-        var result = Text(""), start = value.startIndex
-        for match in matches {
-            let token = value[match]
-            result = result + Text(verbatim: String(value[start..<match.lowerBound]))
-            result = result + Text(verbatim: String(token.dropFirst(2).dropLast())).font(.system(size: size * 0.70))
-                .baselineOffset(token.first == "^" ? size * 0.34 : -size * 0.15)
-            start = match.upperBound
+        let runs = ScientificText.parseInlineMath(value)
+        var result = Text("")
+        for run in runs {
+            var segment = Text(verbatim: run.text)
+            if run.italic {
+                segment = segment.italic()
+            }
+            switch run.script {
+            case .normal:
+                break
+            case .superscript:
+                segment = segment
+                    .font(.system(size: max(8, size * 0.72)))
+                    .baselineOffset(size * 0.34)
+            case .subscriptScript:
+                segment = segment
+                    .font(.system(size: max(8, size * 0.72)))
+                    .baselineOffset(-size * 0.16)
+            }
+            if run.isError {
+                segment = segment.foregroundColor(.orange)
+            }
+            result = result + segment
         }
-        return (result + Text(verbatim: String(value[start...]))).accessibilityLabel(value)
+        return result.accessibilityLabel(ScientificText.plainUnicode(value))
     }
 }
