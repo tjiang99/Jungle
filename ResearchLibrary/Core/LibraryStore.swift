@@ -42,7 +42,7 @@ actor LibraryStore {
             throw LibraryError.message("This catalog is unavailable. Reconnect it or use Restore from Backup.")
         }
         if create && children.contains(where: { $0.lastPathComponent != ".DS_Store" }) {
-            throw LibraryError.message("Choose an empty folder for a new library, or one containing an existing ResearchLibrary database.")
+            throw LibraryError.message("Choose an empty folder for a new library, or one containing an existing Jungle / ResearchLibrary database.")
         }
         for name in ["PDFs", "Exports", "Backups", "library.sqlite", "library.sqlite-journal", "library.sqlite-wal", "library.sqlite-shm"] {
             let url = root.appendingPathComponent(name)
@@ -530,7 +530,8 @@ extension LibraryStore {
         let review = refs.filter { $0.citationStatus == CitationStatus.needsReview.rawValue }
         let failed = refs.filter { $0.citationStatus == CitationStatus.lookupFailed.rawValue }
         let unauth = refs.filter { $0.citationStatus == CitationStatus.notAuthorized.rawValue }
-        var md = "# Private Citation Acceptance Report — ResearchLibrary v1.0-rc2\n\n"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.1"
+        var md = "# Private Citation Acceptance Report — Jungle \(version)\n\n"
         md += "- Catalog: `\(sourceLabel)`\n"
         md += "- Total active records: **\(rows.count)** (\(analysis.count) Analysis notes, \(refs.count) Reference materials)\n"
         md += "- Reference summary: **\(ready.count) Verified / Ready**, **\(review.count) Needs review**, **\(failed.count) Lookup failed**, **\(unauth.count) Public lookup not authorized**\n\n"

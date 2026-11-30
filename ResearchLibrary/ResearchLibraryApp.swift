@@ -4,7 +4,7 @@ import SwiftUI
 struct ResearchLibraryApp: App {
     @StateObject private var workspace = Workspace()
     var body: some Scene {
-        Window("ResearchLibrary", id: "library") {
+        Window("Jungle", id: "library") {
             LibraryWindow(model: workspace)
                 .frame(minWidth: 880, minHeight: 520)
                 .onAppear { workspace.start() }

@@ -269,7 +269,7 @@ struct PublicCitationBenchmark {
         let discovered = pos.filter(\.discoveryFoundExpected).count
         let negPass = neg.filter { $0.autoMatchOutcome == "negative_pass" }.count
 
-        print("\n=== ResearchLibrary public citation benchmark (\(cases.count) cases) ===")
+        print("\n=== Jungle (Research Library) public citation benchmark (\(cases.count) cases) ===")
         print("Positive cases (\(pos.count)):")
         print("  Candidate discovery found expected: \(discovered)/\(pos.count)")
         print("  Automatically accepted (usable & verified): \(autoOK)/\(pos.count)")

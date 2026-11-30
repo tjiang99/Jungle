@@ -45,9 +45,9 @@ import Foundation
             try await Task.sleep(for:.milliseconds(100))
         }
     }
-    static func sendLink(to pid: pid_t, record: UUID, catalog: String? = nil) throws {
+    static func sendLink(to pid: pid_t, record: UUID, catalog: String? = nil, scheme: String = "researchlibrary") throws {
         var components = URLComponents()
-        components.scheme = "researchlibrary"
+        components.scheme = scheme
         components.host = "open"
         components.queryItems = [URLQueryItem(name: "id", value: record.uuidString)]
         if let catalog { components.queryItems?.append(URLQueryItem(name: "catalog", value: catalog)) }
@@ -89,7 +89,7 @@ import Foundation
         let originalPreferences = catalogPreferences()
         try fm.createDirectory(at: output, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let extraction = output.appendingPathComponent("Unpacked release", isDirectory: true)
-        let app = extraction.appendingPathComponent("ResearchLibrary.app", isDirectory: true)
+        let app = extraction.appendingPathComponent("Jungle.app", isDirectory: true)
         try fm.createDirectory(at: extraction, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: extraction) }
         if input.pathExtension == "zip" {
@@ -99,10 +99,11 @@ import Foundation
         }
         try command("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
         guard let bundle = Bundle(url: app), bundle.bundleIdentifier == domain,
-              bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == "1.0"
-        else { throw Failure.check("Expected the signed production release.") }
+              bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String == "Jungle",
+              bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == "1.0.1"
+        else { throw Failure.check("Expected the signed Jungle 1.0.1 production release.") }
         let schemes = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String:Any]]
-        try expect(schemes?.count == 1 && schemes?.first?["CFBundleURLSchemes"] as? [String] == ["researchlibrary"], "Incorrect production link scheme.")
+        try expect(schemes?.count == 1 && schemes?.first?["CFBundleURLSchemes"] as? [String] == ["researchlibrary", "jungle"], "Incorrect production link schemes.")
         let suite = "org.researchlibrary.tests.packaged." + UUID().uuidString
         let result: Result<[String: Any], Error>
         do { result = .success(try await exercise(app: app, bundle: bundle, output: output, suite: suite)) }
@@ -216,7 +217,7 @@ import Foundation
         for n in 1...2000 {
             var meta = Metadata(); meta[.title] = "Synthetic scale record " + String(n); meta.tags = ["synthetic"]; meta[.summary] = "Detector response studies."
             let id = try await scale.insert(meta,reading:.unread)
-            if n <= 2 { linkRecords.append(id) }
+            if n <= 3 { linkRecords.append(id) }
         }
         let scaleStart = Date()
         let large = try await launch(["-libraryLocation",scaleRoot.path])
@@ -225,17 +226,19 @@ import Foundation
         let scaleSeconds = Date().timeIntervalSince(scaleStart)
         let scalePID = large.processIdentifier
         try expect(large.bundleURL?.resolvingSymlinksInPath().path == app.path, "Unexpected application for URL testing.")
-        try sendLink(to: scalePID, record: linkRecords[0])
+        try sendLink(to: scalePID, record: linkRecords[0], scheme: "researchlibrary")
         try await wait("legacy URL in production inspector") { element(scalePID, text: "Synthetic scale record 1") != nil }
         guard let scaleCatalog = try await scale.setting("catalog_id") else { throw Failure.check("Missing scale catalog ID.") }
-        try sendLink(to: scalePID, record: linkRecords[1], catalog: scaleCatalog)
+        try sendLink(to: scalePID, record: linkRecords[1], catalog: scaleCatalog, scheme: "researchlibrary")
         try await wait("catalog-qualified URL in production inspector") { element(scalePID, text: "Synthetic scale record 2") != nil }
+        try sendLink(to: scalePID, record: linkRecords[2], catalog: scaleCatalog, scheme: "jungle")
+        try await wait("jungle alias URL in production inspector") { element(scalePID, text: "Synthetic scale record 3") != nil }
         large.terminate()
         try await wait("scale release exit") { large.isTerminated }
-        return ["version":"1.0","architecture": targetArchitecture == NSBundleExecutableArchitectureARM64 ? "arm64" : "x86_64",
+        return ["version":"1.0.1","displayName":"Jungle","architecture": targetArchitecture == NSBundleExecutableArchitectureARM64 ? "arm64" : "x86_64",
             "coldWindowSeconds":launchSeconds,"relaunchWindowSeconds":reopenSeconds,"largeCatalogWindowSeconds":scaleSeconds,"verifiedRecords":rows.count,
             "temporaryPromotion":true,"abruptExitAndReopen":true,"backupAndRestore":true,
-            "legacyProductionLink":true,"catalogQualifiedProductionLink":true]
+            "legacyProductionLink":true,"catalogQualifiedProductionLink":true,"jungleAliasLink":true]
     }
     static func main() async {
         do { try await run() } catch { FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8)); exit(1) }

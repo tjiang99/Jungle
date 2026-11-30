@@ -65,13 +65,14 @@ extension Workspace {
 extension Workspace {
     func exportReview() {
         guard let store, !busy else { return }
-        let panel = NSSavePanel(); panel.nameFieldStringValue = "ResearchLibrary review.json"; panel.allowedContentTypes = [.json]
+        let panel = NSSavePanel(); panel.nameFieldStringValue = "Jungle review.json"; panel.allowedContentTypes = [.json]
         guard panel.runModal() == .OK, let target = panel.url else { return }
         busy = true
         Task { defer { busy = false }; do {
             let rows = try await store.reviewLibrary()
             let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
             try encoder.encode(rows).write(to:target,options:.atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
             message = "Saved review for " + String(rows.count) + " materials."
         } catch { message = error.localizedDescription } }
     }

@@ -165,29 +165,45 @@ struct CatalogProposal: Identifiable {
     }
 }
 
-private final class CatalogRedirects: NSObject, URLSessionTaskDelegate {
+final class CatalogRedirects: NSObject, URLSessionTaskDelegate {
+    static let allowedRootDomains: Set<String> = [
+        "inspirehep.net", "crossref.org", "datacite.org", "crosscite.org",
+        "arxiv.org", "openlibrary.org", "archive.org", "doi.org"
+    ]
+    static let doiHosts: Set<String> = [
+        "doi.org", "dx.doi.org", "data.crossref.org", "api.crossref.org",
+        "data.datacite.org", "api.datacite.org", "data.crosscite.org"
+    ]
+
+    static func isAllowedRedirect(from originalHost: String?, to targetURL: URL?) -> Bool {
+        guard let targetURL, targetURL.scheme?.lowercased() == "https",
+              let from = originalHost?.lowercased(), let to = targetURL.host?.lowercased() else {
+            return false
+        }
+        if from == to { return true }
+        if from == "doi.org" || from == "dx.doi.org", doiHosts.contains(to) { return true }
+        for root in allowedRootDomains {
+            let fromInRoot = (from == root || from.hasSuffix("." + root))
+            let toInRoot = (to == root || to.hasSuffix("." + root))
+            if fromInRoot && toInRoot { return true }
+        }
+        // Open Library redirects ISBN/work queries to archive.org cover/data endpoints.
+        if (from == "openlibrary.org" || from.hasSuffix(".openlibrary.org")),
+           (to == "archive.org" || to.hasSuffix(".archive.org")) {
+            return true
+        }
+        return false
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        let from = task.originalRequest?.url?.host?.lowercased()
-        let to = request.url?.host?.lowercased()
-        let doiHosts: Set<String> = [
-            "doi.org", "dx.doi.org", "data.crossref.org", "api.crossref.org",
-            "data.datacite.org", "api.datacite.org", "data.crosscite.org"
-        ]
-        let sameDomain: Bool = {
-            guard let from, let to else { return false }
-            if from == to { return true }
-            let fParts = from.split(separator: ".").suffix(2)
-            let tParts = to.split(separator: ".").suffix(2)
-            return fParts.count == 2 && fParts == tParts
-        }()
-        let allowed = request.url?.scheme == "https" && (sameDomain || (from == "doi.org" && doiHosts.contains(to ?? "")))
+        let allowed = Self.isAllowedRedirect(from: task.originalRequest?.url?.host, to: request.url)
         completionHandler(allowed ? request : nil)
     }
 }
 
 struct PublicCatalog {
-    static let userAgent = "ResearchLibrary/1.0 (macOS; local academic reference manager)"
+    static let userAgent = "Jungle/1.0.1 (ResearchLibrary; macOS; local academic reference manager)"
     let session: URLSession
     private static let publicSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -207,6 +223,7 @@ struct PublicCatalog {
     let malformed = CatalogFailure.invalid
 
     func get(_ url: URL, accept: String? = nil) async throws -> Data {
+        guard url.scheme?.lowercased() == "https", url.host != nil else { throw malformed }
         if let cache { try await cache.wait(for: url.host ?? "") }
         try Task.checkCancellation()
         var request = URLRequest(url: url)

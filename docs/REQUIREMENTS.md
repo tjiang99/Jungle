@@ -1,6 +1,6 @@
-# ResearchLibrary v1.0 requirements
+# Jungle (Research Library) requirements
 
-ResearchLibrary supports a local daily workflow for a researcher who owns the PDFs and notes. Finder, the catalog and Obsidian each retain a distinct role. The following behaviors define the maintained release.
+Jungle (formerly ResearchLibrary) supports a local daily workflow for a researcher who owns the PDFs and notes. Finder, the catalog and Obsidian each retain a distinct role. The following behaviors define the maintained release.
 
 ## Documents and metadata
 
@@ -29,6 +29,6 @@ ResearchLibrary supports a local daily workflow for a researcher who owns the PD
 - Stage managed copies from read-only originals. Keep Finder paths and vaults independent. Reconcile renamed, moved, revised and missing files using filesystem identity and hashes. Ask about ambiguous changes. Never purge an indexed original or a user note as part of removing a record.
 - Keep a durable production working catalog, verified backups and a rebuildable search index in local Application Support by default. Display the active path. Gate schema upgrades, maintain catalog identity across restarts, preserve recently deleted records and surface an unexpectedly empty catalog.
 - Keep test/experimental preferences and runtime data independent of production. Use synthetic or public fixtures for development. Data inspection, exports, explicit public queries and production cutover must respect the user's choices.
-- Build the production release with the universal architectures, offline rendering resources, app icon and production return-link scheme. Record tested hardware separately from verified binary slices. Package the bundle, ZIP, checksum, release notes, user guide and verification report.
+- Build the production release as `Jungle.app` with universal `arm64 + x86_64` architectures, offline rendering resources, book-grove app icon, and both `researchlibrary://` (primary backward-compatible) and `jungle://` (alias) return-link schemes. Record tested hardware separately from verified binary slices. Package `Jungle.app`, `.pkg` installer, portable `.zip`, checksums (`SHA256SUMS`), release notes, user guide, and audit/verification reports.
 
-[Implementation](ARCHITECTURE.md) · [Verification](V1.0-FINAL-REPORT.md)
+[Implementation](ARCHITECTURE.md) · [v1.0.1 Audit & Release](V1.0.1-AUDIT-AND-RELEASE-REPORT.md) · [v1.0 Verification](V1.0-FINAL-REPORT.md)

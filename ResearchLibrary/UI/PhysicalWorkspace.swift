@@ -142,7 +142,7 @@ extension Workspace {
     }
     func navigate(_ url: URL) {
         guard let request = NoteFiles.recordID(url) else {
-            message = "Unrecognized ResearchLibrary document link."
+            message = "Unrecognized Jungle document link."
             return
         }
         pendingLink = request
@@ -258,13 +258,24 @@ struct LibraryHealth: View {
                     }
                     if let report {
                         Text(report).font(.callout).textSelection(.enabled)
-                        if NSWorkspace.shared.urlForApplication(toOpen: URL(string: NoteFiles.linkScheme + "://open")!)?.standardizedFileURL.path != Bundle.main.bundleURL.standardizedFileURL.path {
+                        let needsHandler = NoteFiles.declaredLinkSchemes.contains { scheme in
+                            NSWorkspace.shared.urlForApplication(toOpen: URL(string: scheme + "://open")!)?.standardizedFileURL.path != Bundle.main.bundleURL.standardizedFileURL.path
+                        }
+                        if needsHandler {
                             Button("Use This App for Return Links…") {
-                                NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: NoteFiles.linkScheme) { error in
-                                    Task { @MainActor in
-                                        if let error { model.message = error.localizedDescription }
-                                        self.report = await model.testNoteConnection()
+                                let schemes = NoteFiles.declaredLinkSchemes
+                                Task { @MainActor in
+                                    var firstError: Error?
+                                    for scheme in schemes {
+                                        await withCheckedContinuation { continuation in
+                                            NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: scheme) { error in
+                                                if let error, firstError == nil { firstError = error }
+                                                continuation.resume()
+                                            }
+                                        }
                                     }
+                                    if let firstError { model.message = firstError.localizedDescription }
+                                    self.report = await model.testNoteConnection()
                                 }
                             }
                         }

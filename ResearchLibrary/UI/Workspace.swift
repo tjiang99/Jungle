@@ -182,6 +182,9 @@ final class Workspace: ObservableObject {
            let isolated = UserDefaults(suiteName: suite) { return isolated }
         if NSClassFromString("XCTestCase") != nil,
            let isolated = UserDefaults(suiteName: windowPreferenceName) { return isolated }
+        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+           version.contains("-"),
+           let isolated = UserDefaults(suiteName: "org.researchlibrary.ResearchLibrary.experimental") { return isolated }
         return .standard
     }
 
@@ -680,10 +683,12 @@ final class Workspace: ObservableObject {
                 let rows = try await store.citationAcceptanceReport()
                 let markdown = LibraryStore.formatAcceptanceMarkdown(rows, sourceLabel: store.root.path)
                 try markdown.write(to: target, atomically: true, encoding: .utf8)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
                 let jsonURL = target.deletingPathExtension().appendingPathExtension("json")
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 try encoder.encode(rows).write(to: jsonURL, options: .atomic)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: jsonURL.path)
                 message = "Saved private citation acceptance report for \(rows.count) records (Markdown and JSON)."
             } catch {
                 message = error.localizedDescription

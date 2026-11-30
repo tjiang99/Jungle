@@ -116,7 +116,7 @@ final class SQLite {
             }
             guard create, identity == "0", version == "0",
                   try rows("SELECT name FROM sqlite_master", map: { _ in true }).isEmpty else {
-                throw LibraryError.message("This database is unrecognized or requires a different version of ResearchLibrary.")
+                throw LibraryError.message("This database is unrecognized or requires a different version of Jungle.")
             }
             try execute("""
                 CREATE TABLE materials (

@@ -65,7 +65,7 @@ struct MaterialDetail: View {
                     guard let index = model.textIndex, let store = model.store else { return }
                     Task {
                         do {
-                            try await Task.detached(priority:.utility) { try index.recognizePage(page,item:item,store:store) }.value
+                            try await Task.detached(priority:.userInitiated) { try index.recognizePage(page,item:item,store:store) }.value
                             model.refreshTextIndex()
                         } catch { model.message = error.localizedDescription }
                     }

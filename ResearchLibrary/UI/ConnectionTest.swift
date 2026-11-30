@@ -6,20 +6,20 @@ extension Workspace {
         let workspace = NSWorkspace.shared
         let bundle = Bundle.main
         let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
-        var lines = ["ResearchLibrary " + version + " · " + bundle.bundlePath,
+        var lines = ["Jungle (Research Library) " + version + " · " + bundle.bundlePath,
                      "Database · " + store.root.appendingPathComponent("library.sqlite").path]
-        if store.root.lastPathComponent.hasPrefix("ResearchLibrary-Validation-") {
+        if LibraryLocation.requiresExplicitSelection(store.root) {
             lines.append("Temporary library. Quit the app and copy the entire catalog folder to a durable location before repairing it.")
         }
-        for scheme in ["obsidian", NoteFiles.linkScheme] {
+        for scheme in ["obsidian"] + NoteFiles.declaredLinkSchemes {
             let url = URL(string: scheme + "://open")!
             let handler = workspace.urlForApplication(toOpen: url)
             lines.append(scheme + " handler · " + (handler?.path ?? "Missing. Open the installed app once and retry."))
-            if scheme == NoteFiles.linkScheme {
+            if NoteFiles.declaredLinkSchemes.contains(scheme) {
                 let copies = workspace.urlsForApplications(toOpen: url)
-                if copies.count > 1 { lines.append("Registered ResearchLibrary copies · " + copies.map(\.path).joined(separator: ", ")) }
+                if copies.count > 1 { lines.append("Registered \(scheme) copies · " + copies.map(\.path).joined(separator: ", ")) }
                 if handler?.standardizedFileURL.path != bundle.bundleURL.standardizedFileURL.path {
-                    lines.append("The return link targets another app. Open the desired release and choose Use This App for Return Links.")
+                    lines.append("The \(scheme) return link targets another app. Open the desired release and choose Use This App for Return Links.")
                 }
             }
         }
@@ -54,7 +54,7 @@ extension LibraryStore {
                 registry = Set(known.values.compactMap { $0["path"] as? String })
             }
             if (json["openSchemes"] as? [String: Bool])?[NoteFiles.linkScheme] != true {
-                lines.append("Obsidian may ask before opening the first ResearchLibrary link. Choose Open Link for the expected record in its external-link dialog.")
+                lines.append("Obsidian may ask before opening the first Jungle return link. Choose Open Link for the expected record in its external-link dialog.")
             }
         }
         var inventories: [String: [NoteFiles.Entry]] = [:]
@@ -85,7 +85,7 @@ extension LibraryStore {
             let owners = entries.filter { $0.id == item.id }
             return owners.count == 1 || (owners.isEmpty && entries.contains { $0.relative == item.metadata[.notePath] && $0.id == nil })
         }.count
-        lines.append("Linked notes resolvable · \(reachable) of \(linked.count). Open a linked note and follow its ResearchLibrary link to test delivery.")
+        lines.append("Linked notes resolvable · \(reachable) of \(linked.count). Open a linked note and follow its return link to test delivery.")
         return lines
     }
 }

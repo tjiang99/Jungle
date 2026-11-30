@@ -21,18 +21,24 @@ extension Workspace {
         textIndex = index
         indexError = nil
         indexing = true
-        indexTask = Task {
-            let worker = Task.detached(priority:.utility) { try index.update(items,store:store) }
+        indexTask = Task.detached(priority: .utility) { [weak self] in
             do {
-                let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                let result = try index.update(items, store: store)
                 guard !Task.isCancelled else { return }
-                indexCoverage = result
-                indexRevision += 1
+                await MainActor.run {
+                    guard let self, self.textIndex == index else { return }
+                    self.indexCoverage = result
+                    self.indexRevision += 1
+                    self.indexing = false
+                }
             } catch {
                 guard !Task.isCancelled else { return }
-                indexError = error.localizedDescription
+                await MainActor.run {
+                    guard let self, self.textIndex == index else { return }
+                    self.indexError = error.localizedDescription
+                    self.indexing = false
+                }
             }
-            indexing = false
         }
     }
 

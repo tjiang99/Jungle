@@ -66,8 +66,15 @@ struct LibraryWindow: View {
                 .disabled(model.busy)
             } else {
                 VStack(spacing: 14) {
-                    Image(systemName: "books.vertical").font(.system(size: 48, weight: .light)).foregroundStyle(.tint)
-                    Text("ResearchLibrary").font(.largeTitle.weight(.semibold))
+                    if let icon = NSApp.applicationIconImage {
+                        Image(nsImage: icon).resizable().interpolation(.high).frame(width: 84, height: 84)
+                    } else {
+                        Image(systemName: "books.vertical").font(.system(size: 48, weight: .light)).foregroundStyle(.tint)
+                    }
+                    VStack(spacing: 4) {
+                        Text("Jungle").font(.largeTitle.weight(.semibold))
+                        Text("Research Library").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                    }
                     Text("Choose where to keep your references and PDF copies.")
                         .foregroundStyle(.secondary)
                     Button("Open or Create Permanent Library") { model.permanentLibrary() }
@@ -110,7 +117,7 @@ struct LibraryWindow: View {
             Button("Cancel", role: .cancel) {}
             Button("Back Up and Upgrade") { model.approveUpgrade(request) }
         } message: { request in
-            Text("\(request.url.path) uses schema v\(request.version). ResearchLibrary will save a verified database copy in Backups, then upgrade the catalog to v4.")
+            Text("\(request.url.path) uses schema v\(request.version). Jungle will save a verified database copy in Backups, then upgrade the catalog to v4.")
         }
         .confirmationDialog("Move \(model.trashConfirmation.count) selected materials to Recently Deleted?",
                             isPresented: Binding(get: { !model.trashConfirmation.isEmpty }, set: { if !$0 { model.trashConfirmation = [] } }),
@@ -124,7 +131,7 @@ struct LibraryWindow: View {
             Button("Delete Permanently", role: .destructive) { model.manage(items, .purge) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in Text("Unreferenced managed PDF copies will also be deleted. This action cannot be undone.") }
-        .alert("ResearchLibrary", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
+        .alert("Jungle", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
             Button("OK") { model.message = nil }
         } message: { Text(model.message ?? "") }
     }
@@ -183,7 +190,7 @@ struct LibraryWindow: View {
             Button { model.chooseLibrary() } label: {
                 HStack {
                     Image(systemName: "externaldrive")
-                    VStack(alignment: .leading) { Text(LibraryLocation.requiresExplicitSelection(store.root) ? "Temporary library" : "Active library").font(.caption); Text(store.root.path).font(.caption).lineLimit(2).truncationMode(.middle) }.help(store.root.path)
+                    VStack(alignment: .leading) { Text(LibraryLocation.requiresExplicitSelection(store.root) ? "Temporary library" : "Active library").font(.caption); Text((store.root.path as NSString).abbreviatingWithTildeInPath).font(.caption).lineLimit(2).truncationMode(.middle) }.help((store.root.path as NSString).abbreviatingWithTildeInPath)
                     Spacer()
                     Image(systemName: "chevron.up.chevron.down").font(.caption2)
                 }.padding(12).contentShape(Rectangle())

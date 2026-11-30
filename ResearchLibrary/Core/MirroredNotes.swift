@@ -59,9 +59,16 @@ enum NoteFiles {
         }
         return ([begin] + lines + [end]).joined(separator: "\n")
     }
-    static var linkScheme: String {
+    static var declaredLinkSchemes: [String] {
         let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
-        return (types?.first?["CFBundleURLSchemes"] as? [String])?.first ?? "researchlibrary-qa"
+        let schemes = (types?.first?["CFBundleURLSchemes"] as? [String] ?? []).map { $0.lowercased() }.filter { !$0.isEmpty }
+        return schemes.isEmpty ? ["researchlibrary-qa", "jungle-qa"] : schemes
+    }
+    static var linkScheme: String {
+        declaredLinkSchemes.first ?? "researchlibrary-qa"
+    }
+    static var aliasLinkScheme: String? {
+        declaredLinkSchemes.dropFirst().first
     }
     static func recordURL(_ id: UUID, catalog: String) -> URL {
         var c = URLComponents()
@@ -73,8 +80,9 @@ enum NoteFiles {
         return c.url!
     }
     static func recordID(_ url: URL) -> (id: UUID, catalog: String?)? {
+        let accepted = Set(declaredLinkSchemes + ["researchlibrary", "jungle"])
         guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
-            [linkScheme, "researchlibrary"].contains(c.scheme?.lowercased() ?? ""),
+            accepted.contains(c.scheme?.lowercased() ?? ""),
             c.host == "open", c.path.isEmpty, c.user == nil, c.password == nil, c.port == nil,
             c.fragment == nil
         else { return nil }
@@ -175,7 +183,7 @@ enum NoteFiles {
                 "Template needs a YAML {{properties}} block, a {{title}} heading and {{links}}.")
         }
         let link =
-            "[ResearchLibrary](<" + recordURL(item.id, catalog: catalog).absoluteString + ">) · [PDF](<"
+            "[Jungle](<" + recordURL(item.id, catalog: catalog).absoluteString + ">) · [PDF](<"
             + pdf.absoluteString + ">)"
         let tokens = [
             "properties": try properties(item, catalog: catalog),
@@ -274,7 +282,7 @@ enum NoteFiles {
                                     .trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) == uri {
                             return
                         } else {
-                            throw LibraryError.message("Review the conflicting ResearchLibrary link in this note.")
+                            throw LibraryError.message("Review the conflicting Jungle/ResearchLibrary link in this note.")
                         }
                     } else {
                         throw LibraryError.message(

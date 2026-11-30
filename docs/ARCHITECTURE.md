@@ -1,19 +1,19 @@
-# ResearchLibrary architecture
+# Jungle (Research Library) architecture
 
-ResearchLibrary is a native macOS app built with SwiftUI, AppKit, PDFKit, Vision, CryptoKit and the system SQLite library. The main-actor `Workspace` owns the current selection, editors and cancellable UI tasks. `LibraryStore` serializes catalog mutations in an actor. A per-record revision protects updates against a stale editor, batch or provider response.
+Jungle (formerly ResearchLibrary) is a native macOS app built with SwiftUI, AppKit, PDFKit, Vision, CryptoKit and the system SQLite library. The main-actor `Workspace` owns the current selection, editors and cancellable UI tasks. `LibraryStore` serializes catalog mutations in an actor. A per-record revision protects updates against a stale editor, batch or provider response.
 
 ## Storage and identity
 
 | Owner | Location and identity |
 | --- | --- |
-| Application | The signed bundle contains the executable, icon, default note templates and offline math renderer. Source and build products can be moved independently of research data. |
-| Production catalog | The standard working folder is `~/Library/Application Support/ResearchLibrary/Library/`. The user can explicitly choose another folder. `library.sqlite` stores a stable catalog UUID and record UUIDs. Managed files use `PDFs/<sha256>.pdf`. |
+| Application | `Jungle.app` contains the universal `arm64 + x86_64` executable, book-grove icon, About credits (`Credits.rtf`), default note templates and offline math renderer (`Render.bundle`). Source and build products can be moved independently of research data. |
+| Production catalog | To preserve 100% compatibility with existing ResearchLibrary catalogs and backups, the standard working folder remains `~/Library/Application Support/ResearchLibrary/Library/`. The user can explicitly choose another folder. `library.sqlite` stores a stable catalog UUID and record UUIDs (`application_id = 0x524C4942`, schema v4). Managed files use `PDFs/<sha256>.pdf`. |
 | Indexed PDF | A registered Finder root stores a bookmark and filesystem identity. Each location records a root ID, relative path, hash, file identity, change stamp and availability. |
 | Search cache | `FullTextIndex` uses local Application Support storage under `Search/`. Its key includes the catalog UUID and canonical folder path, so a restored catalog has its own cache. |
 | Obsidian note | Markdown lives in the selected vault. The association uses a relative path, vault information and a document UUID. Note content and templates in the vault belong to the researcher. |
 | Backups | `RecoverySnapshots/` contains verified snapshots. Restore copies are published under `Libraries/`. Migration backups are stored separately inside the selected catalog's `Backups/` directory. |
 
-Production uses bundle and preference domain `org.researchlibrary.ResearchLibrary` and emits `researchlibrary://open?id=…&catalog=…`. Debug uses its QA bundle identity and scheme. Acceptance runners explicitly choose separate preference suites, storage and synthetic inputs. A remembered temporary or acceptance folder requires explicit selection on startup. A production record link can reopen a known permanent catalog by its UUID. Reopen checks the existing database and expected catalog UUID. The active path and recovery guidance are visible in the window.
+Production retains bundle and preference domain `org.researchlibrary.ResearchLibrary`, emits `researchlibrary://open?id=…&catalog=…` for full compatibility with existing Obsidian notes, and also registers `jungle://` as a supported alias scheme (`researchlibrary-qa://` and `jungle-qa://` in Debug). Pre-release builds (`CFBundleShortVersionString` containing `-`) isolate preferences into `org.researchlibrary.ResearchLibrary.experimental`. Acceptance runners explicitly choose separate preference suites, storage and synthetic inputs. A remembered temporary or acceptance folder requires explicit selection on startup. A production record link can reopen a known permanent catalog by its UUID. Reopen checks the existing database and expected catalog UUID. The active path (abbreviated with `~`) and recovery guidance are visible in the window.
 
 ## Catalog transactions and schema
 
@@ -37,7 +37,7 @@ The catalog keeps scientific source representations for editing and citation. `S
 
 ## Citation and retrieval
 
-`PublicIdentifier` and the physical-cover check guard lookup eligibility. Explicit authorization unlocks the eligible query routes in `PublicCatalog`, `ReferenceDiscovery` and `AutoMatchEngine`. Exact identifiers and corroborated title/creator evidence can establish a match. Multiple plausible works, incompatible identifiers, or edition conflicts require review. Connection errors and missing permission have distinct statuses. The catalog retains provenance, provider BibTeX, and decisions about normalized entries and keys.
+`PublicIdentifier` and the physical-cover check guard lookup eligibility. Explicit authorization unlocks the eligible query routes in `PublicCatalog`, `ReferenceDiscovery` and `AutoMatchEngine`. `PublicCatalog` enforces `https` on initial requests, restricts redirects via `CatalogRedirects` to explicit bibliographic provider root domains and DOI resolver hosts, and parses XML/MathML with external entity loading disabled (`[.nodeLoadExternalEntitiesNever]`). Exact identifiers and corroborated title/creator evidence can establish a match. Multiple plausible works, incompatible identifiers, or edition conflicts require review. Connection errors and missing permission have distinct statuses. The catalog retains provenance, provider BibTeX, and decisions about normalized entries and keys.
 
 The deterministic BibTeX parser validates the entry type, key and fields. It compares available confirmed identifiers with the exported entry and retains original provider data when applying supported normalizations. When saved identity, citation data or provider evidence disagree, the review and export paths surface that discrepancy. Batch exports can skip unresolved rows and report duplicate keys disambiguated in the exported file. Explicit exports write a user-selected file.
 
@@ -51,4 +51,4 @@ Note creation uses a bounded Unicode filename and an exclusive write. `library_i
 
 ## Verification
 
-Native unit and integration suites exercise preparation, migration, hash validation, local identification, provider matching, export, search, backup and recovery. Public live, recorded and synthetic paths are tested separately. Desktop workflows inspect rendered controls and reopen disposable libraries. The release report records external bibliography compilation, timings, architecture coverage and remaining limitations. [Final verification](V1.0-FINAL-REPORT.md) · [Requirements](REQUIREMENTS.md)
+Native unit and integration suites exercise preparation, migration, hash validation, local identification, provider matching, redirect/HTTPS hardening, URL scheme compatibility, export, search, backup and recovery. Public live, recorded and synthetic paths are tested separately. Desktop workflows inspect rendered controls, branding and reopen disposable libraries. Private review and acceptance exports use owner-only (`0600`) file permissions. The release report records external bibliography compilation, timings, architecture coverage and remaining limitations. [v1.0.1 audit & release report](V1.0.1-AUDIT-AND-RELEASE-REPORT.md) · [v1.0 verification](V1.0-FINAL-REPORT.md) · [Requirements](REQUIREMENTS.md)

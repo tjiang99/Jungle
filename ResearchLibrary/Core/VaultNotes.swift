@@ -66,7 +66,7 @@ enum VaultNotes {
                       !body[..<close.lowerBound].contains("researchlibrary_uri:") else { throw LibraryError.message("Review the YAML identity in the managed note template.") }
                 body.insert(contentsOf: identity, at: body.index(body.startIndex, offsetBy: 4))
             } else { body = "---\n" + identity + "---\n" + body }
-            body += "\n[Open in ResearchLibrary](<" + record + ">)\n"
+            body += "\n[Open in Jungle](<" + record + ">)\n"
         }
         // Exclusive creation also protects against a note appearing after the save panel closes.
         try Data(body.utf8).write(to: url, options: .withoutOverwriting)

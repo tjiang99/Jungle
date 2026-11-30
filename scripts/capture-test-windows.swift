@@ -14,7 +14,7 @@ func windowID(for request: String) -> Int? {
     let parts = request.split(separator: " ")
     guard parts.count == 2, let number = Int(parts[1]) else { return nil }
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-    for window in windows where window[kCGWindowOwnerName as String] as? String == "ResearchLibrary" {
+    for window in windows where ["Jungle", "ResearchLibrary"].contains(window[kCGWindowOwnerName as String] as? String ?? "") {
         guard let id = window[kCGWindowNumber as String] as? Int else { continue }
         if parts[0] == "window", id == number { return id }
         if parts[0] == "pid", window[kCGWindowOwnerPID as String] as? Int == number,
@@ -31,7 +31,7 @@ tests.arguments = ["xcodebuild", "test", "-scheme", "ResearchLibrary", "-destina
                    "-derivedDataPath", ".build", "-parallel-testing-enabled", "NO"] + CommandLine.arguments.dropFirst()
 var environment = ProcessInfo.processInfo.environment
 environment["TEST_RUNNER_RESEARCHLIBRARY_VISUAL_DIRECTORY"] = folder.path
-environment["TEST_RUNNER_RESEARCHLIBRARY_VISUAL_APP"] = files.currentDirectoryPath + "/.build/Build/Products/Debug/ResearchLibrary.app"
+environment["TEST_RUNNER_RESEARCHLIBRARY_VISUAL_APP"] = files.currentDirectoryPath + "/.build/Build/Products/Debug/Jungle.app"
 tests.environment = environment
 try tests.run()
 var failed = false

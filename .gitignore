@@ -13,6 +13,9 @@ xcuserdata/
 # Local worktrees, release bundles and signing material
 /.worktrees/
 *.app/
+*.pkg
+Jungle-*-macOS.zip
+Jungle-*-macOS.pkg
 ResearchLibrary-*-macOS.zip
 .env
 .env.*
@@ -21,12 +24,16 @@ ResearchLibrary-*-macOS.zip
 *.pfx
 *.key
 *.pem
+*.cer
+*.mobileprovision
 
 # Private exports and recovery snapshots
 RecoverySnapshots/
 Pilot identification.json
 Library identification review.json
+Jungle identification review.json
 ResearchLibrary review.json
+Jungle review.json
 Import diagnostics.json
 Citation Acceptance Report.md
 Citation Acceptance Report.json

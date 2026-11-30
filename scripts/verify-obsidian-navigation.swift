@@ -69,7 +69,7 @@ import Foundation
         let file = vault.appendingPathComponent("Nested Ω/" + title + ".md")
         try await store.linkManaged(item, vault: vault, target: file, create: true, template: VaultNotes.defaultTemplate)
         let body = try String(contentsOf: file, encoding: .utf8)
-        let needle = #/\[Open in ResearchLibrary\]\(<([^>]+)>\)/#
+        let needle = #/\[Open in (?:Jungle|ResearchLibrary)\]\(<([^>]+)>\)/#
         guard let address = body.firstMatch(of: needle)?.1, let url = URL(string: String(address)),
               url.scheme == NoteFiles.linkScheme, NoteFiles.recordID(url)?.id == id else { throw LibraryError.message("Note has no matching return link.") }
         return Note(title: title, uri: try VaultNotes.uri(for: file), record: url)

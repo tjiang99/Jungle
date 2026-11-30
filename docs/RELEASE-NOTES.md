@@ -1,4 +1,15 @@
-# ResearchLibrary release notes
+# Jungle (Research Library) release notes
+
+## 1.0.1 · 30 November 2026
+
+**Jungle** (Research Library) is the rebranded, independently audited maintenance and distribution release of ResearchLibrary 1.0. It introduces the new **Jungle** identity and custom book-grove icon, adds a simple macOS `.pkg` installer alongside the portable ZIP, hardens network/permission/concurrency behavior, and preserves 100% compatibility with existing ResearchLibrary catalogs, preferences, backups, and `researchlibrary://` Obsidian return links.
+
+- **Rebranding & icon.** Shipped as **Jungle.app** with an original minimalist blue book-grove icon (`assets/branding/jungle-icon.svg`) and GitLab README logo (`assets/branding/jungle-logo.svg`). Menus, windows, About dialog (`Credits.rtf`), welcome screen, and user documentation now carry the **Jungle — Research Library** identity.
+- **Full backward compatibility.** Retains the stable internal bundle identifier (`org.researchlibrary.ResearchLibrary`), preference domain, schema v4 SQLite format, and default catalog storage (`~/Library/Application Support/ResearchLibrary/Library/`) so existing libraries reopen seamlessly without migration or data loss. Existing `researchlibrary://` return links keep working alongside the new `jungle://` alias.
+- **Audit fixes & hardening.** Enforces HTTPS on initial provider requests and explicit provider root-domain allowlists for HTTP redirects; restores pre-release preference suite isolation; writes private review/acceptance exports with owner-only (`0600`) permissions; resolves main-actor-to-utility thread-priority inversions in FTS5 indexing and single-page OCR; abbreviates home-directory paths (`~/…`) in the sidebar; and generalizes temporary-library detection in Library Health diagnostics.
+- **Distributable macOS release.** `build/Jungle-1.0.1/` includes universal `Jungle.app` (`arm64 + x86_64`, macOS 14+), a script-free `/Applications` installer (`Jungle-1.0.1-macOS.pkg`), portable archive (`Jungle-1.0.1-macOS.zip`), `SHA256SUMS`, and these release notes. Built with hardened ad-hoc signing (no Apple Developer ID notarization).
+
+See `docs/USER-GUIDE.md` for everyday instructions and `docs/V1.0.1-AUDIT-AND-RELEASE-REPORT.md` for the complete independent audit, cleanup inventory, and verification evidence.
 
 ## 1.0 · 30 November 2026
 
@@ -8,8 +19,6 @@ ResearchLibrary brings Finder PDFs, a local research catalog and Obsidian notes 
 - **Identification and citations.** Internal analysis notes stay local and bypass citation review. Authorized public references use INSPIRE-HEP, Crossref, DataCite, arXiv, Open Library and DOI resolution. Compare ambiguous works or editions, inspect provenance, copy BibTeX and export valid references in batches.
 - **Finder, search and notes.** Index directories in place, find words on a PDF page, reopen the matching page and compare related versions. Link a paper to one Markdown note or mirror directories into an explicitly configured Obsidian subtree. Stock note templates carry the abstract and document links. Archived personal text stays in the catalog unless a custom template explicitly includes it.
 - **Recovery.** Create verified snapshots, restore a new permanent working copy and identify temporary, missing and all-soft-deleted catalogs. Research PDFs and notes retain independent ownership.
-
-The universal app targets macOS 14 and later. It is locally ad-hoc signed. Open the extracted app and choose **Open or Create Permanent Library** for a fresh catalog. For a previous installation, make a verified backup and use **Restore as New Working Library** to inspect a separate copy. After launching a production copy, check the active return-link handler in Library Health. Both production versions use the same bundle identifier. The source checkout includes the full instructions in `docs/USER-GUIDE.md` and the measured release gates in `docs/V1.0-FINAL-REPORT.md`.
 
 ## Earlier releases
 

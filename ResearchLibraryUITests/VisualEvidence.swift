@@ -11,7 +11,7 @@ extension XCTestCase {
         }
         let expected = environment["RESEARCHLIBRARY_VISUAL_APP"]
         let candidates = NSWorkspace.shared.runningApplications.filter {
-            $0.localizedName == "ResearchLibrary" && (expected == nil ? $0.bundleURL?.deletingLastPathComponent().lastPathComponent == "Debug" : $0.bundleURL?.path == expected)
+            ["Jungle", "ResearchLibrary"].contains($0.localizedName ?? "") && (expected == nil ? $0.bundleURL?.deletingLastPathComponent().lastPathComponent == "Debug" : $0.bundleURL?.path == expected)
         }
         let testedPID = window.debugDescription.firstMatch(of: #/\bpid:\s*(\d+)/#).flatMap { Int32($0.1) }
         let app = testedPID.flatMap { pid in candidates.first { $0.processIdentifier == pid } }
