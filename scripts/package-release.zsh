@@ -93,8 +93,9 @@ codesign --verify --deep --strict "$stage/extracted-zip/Jungle.app"
 diff -qr "$app" "$stage/extracted-zip/Jungle.app"
 
 # 2. Simple macOS .pkg application installer targeting /Applications/Jungle.app
-#    (non-relocatable, zero scripts, zero background services, never touches ResearchLibrary.app or user data).
-ditto "$app" "$stage/pkg-root/Jungle.app"
+#    (non-relocatable, zero scripts, zero background services, zero AppleDouble sidecars,
+#     never touches ResearchLibrary.app or user data).
+ditto --norsrc "$stage/extracted-zip/Jungle.app" "$stage/pkg-root/Jungle.app"
 xattr -cr "$stage/pkg-root/Jungle.app" 2>/dev/null || true
 codesign --verify --deep --strict "$stage/pkg-root/Jungle.app"
 
@@ -120,7 +121,7 @@ cat > "$stage/pkg-work/component.plist" <<'PLIST'
 PLIST
 
 component_pkg="$stage/pkg-work/Jungle-component.pkg"
-pkgbuild \
+COPYFILE_DISABLE=1 pkgbuild \
     --root "$stage/pkg-root" \
     --component-plist "$stage/pkg-work/component.plist" \
     --identifier "org.researchlibrary.Jungle.pkg" \
@@ -186,10 +187,14 @@ if [[ -n "${DEVELOPER_ID_INSTALLER:-}" ]]; then
 fi
 productbuild "${productbuild_args[@]}" "$stage/product/$pkg_name"
 
-# Verify .pkg structure, payload destination, absence of scripts, and embedded app signature.
+# Verify .pkg structure, payload destination, absence of scripts, zero AppleDouble entries, and embedded app signature.
 pkgutil --expand-full "$stage/product/$pkg_name" "$stage/extracted-pkg"
 [[ ! -d "$stage/extracted-pkg/Jungle-component.pkg/Scripts" ]]
 grep -q 'install-location="/Applications"' "$stage/extracted-pkg/Jungle-component.pkg/PackageInfo"
+if lsbom "$stage/extracted-pkg/Jungle-component.pkg/Bom" | grep -q '/\._'; then
+    print -u2 "Unexpected AppleDouble entries detected in .pkg BOM"
+    exit 1
+fi
 codesign --verify --deep --strict "$stage/extracted-pkg/Jungle-component.pkg/Payload/Jungle.app"
 diff -qr "$app" "$stage/extracted-pkg/Jungle-component.pkg/Payload/Jungle.app"
 

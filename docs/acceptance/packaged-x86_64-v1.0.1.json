@@ -1,0 +1,19 @@
+{
+  "abruptExitAndReopen" : true,
+  "architecture" : "x86_64",
+  "backupAndRestore" : true,
+  "catalogQualifiedProductionLink" : true,
+  "coldWindowSeconds" : 3.0533709526062012,
+  "displayName" : "Jungle",
+  "jungleAliasLink" : true,
+  "largeCatalogWindowSeconds" : 1.4212659597396851,
+  "legacyProductionLink" : true,
+  "originalHandlerVerifiedAfterCleanup" : true,
+  "productionCatalogPreferencesPreserved" : true,
+  "relaunchWindowSeconds" : 1.1608179807662964,
+  "sourceRevision" : "84a41a6e14b066c195cba879ca02ca4509e19908",
+  "temporaryPromotion" : true,
+  "testCopySelectedBeforeCleanup" : true,
+  "verifiedRecords" : 1,
+  "version" : "1.0.1"
+}
