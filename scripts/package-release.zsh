@@ -57,9 +57,11 @@ signature=$(codesign --display --verbose=2 "$app" 2>&1)
 print -r -- "$signature" | grep -Fxq 'Identifier=org.researchlibrary.ResearchLibrary'
 print -r -- "$signature" | grep -Fxq 'Signature=adhoc'
 archive=ResearchLibrary-1.0-macOS.zip
-ditto -c -k --keepParent "$app" "$stage/product/$archive"
+# Extended attributes otherwise add AppleDouble files that ordinary ZIP extractors leave
+# inside the signed bundle. All required code-signing data is embedded in this release.
+ditto -c -k --norsrc --keepParent "$app" "$stage/product/$archive"
 unzip -tq "$stage/product/$archive"
-ditto -x -k "$stage/product/$archive" "$stage/extracted"
+unzip -q "$stage/product/$archive" -d "$stage/extracted"
 codesign --verify --deep --strict "$stage/extracted/ResearchLibrary.app"
 diff -qr "$app" "$stage/extracted/ResearchLibrary.app"
 cp docs/RELEASE-NOTES.md "$stage/product/RELEASE-NOTES.md"

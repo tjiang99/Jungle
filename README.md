@@ -6,7 +6,7 @@ ResearchLibrary is a native macOS app for reading research PDFs, checking scient
 
 1. Open the `build/ResearchLibrary-1.0/` release folder. It contains **ResearchLibrary.app**, **ResearchLibrary-1.0-macOS.zip**, **SHA256SUMS** and release notes. To verify the ZIP, run `shasum -a 256 -c SHA256SUMS` from that folder, then extract it once. Keep the final app in a dedicated local folder alongside any older installation.
 2. Launch **ResearchLibrary.app** on macOS 14 or later. This universal build is locally ad-hoc signed. Developer ID signing and Apple notarization are outside this release.
-3. For a fresh catalog, choose **Open or Create Permanent Library**. The production default is `~/Library/Application Support/ResearchLibrary/Library/`. Check **Active library** in the sidebar. For an existing installation, use the backup and restore procedure before adopting v1.0. [Safe migration and rollback](docs/USER-GUIDE.md#move-an-existing-library-to-v10)
+3. For a fresh catalog, choose **Open or Create Permanent Library**. The production default is `~/Library/Application Support/ResearchLibrary/Library/`. Check **Active library** in the sidebar. For an existing installation, follow the backup and restore procedure before adopting v1.0. macOS may select the last launched copy for return links, so check the handler during cutover. [Safe migration and rollback](docs/USER-GUIDE.md#move-an-existing-library-to-v10)
 
 ## Start using the library
 
