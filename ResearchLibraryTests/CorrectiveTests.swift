@@ -56,7 +56,8 @@ extension LibraryTests {
         var x = draw("Measurements of X", x: 68, y: 494, size: 26)
         _ = draw("0", x: x, y: 504, size: 15)
         x = draw("s", x: x, y: 485, size: 15)
-        _ = draw(" in matter", x: x + 3, y: 494, size: 26)
+        x = draw(" in matter", x: x + 3, y: 494, size: 26)
+        _ = draw("1", x: x + 8, y: 504, size: 15) // A title footnote, distinct from the scientific scripts.
         _ = draw("Docteur en sciences", x: 135, y: 390, size: 14)
         pdf.endPDFPage(); pdf.closePDF()
         let m = try PDFExtraction.inspect(source).metadata

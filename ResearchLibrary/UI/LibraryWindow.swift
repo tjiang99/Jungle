@@ -183,12 +183,12 @@ struct LibraryWindow: View {
             Button { model.chooseLibrary() } label: {
                 HStack {
                     Image(systemName: "externaldrive")
-                    VStack(alignment: .leading) { Text(LibraryLocation.isTemporary(store.root) ? "Temporary library" : "Active library").font(.caption); Text(store.root.path).font(.caption).lineLimit(2).truncationMode(.middle) }.help(store.root.path)
+                    VStack(alignment: .leading) { Text(LibraryLocation.requiresExplicitSelection(store.root) ? "Temporary library" : "Active library").font(.caption); Text(store.root.path).font(.caption).lineLimit(2).truncationMode(.middle) }.help(store.root.path)
                     Spacer()
                     Image(systemName: "chevron.up.chevron.down").font(.caption2)
                 }.padding(12).contentShape(Rectangle())
             }.buttonStyle(.plain).foregroundStyle(.secondary).help("Choose library folder")
-            if LibraryLocation.isTemporary(store.root) {
+            if LibraryLocation.requiresExplicitSelection(store.root) {
                 Button("Save as Permanent Library") { model.permanentLibrary() }.font(.caption).padding(.bottom,7)
             }
         }

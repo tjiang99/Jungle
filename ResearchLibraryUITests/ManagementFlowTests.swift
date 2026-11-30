@@ -4,7 +4,7 @@ final class ManagementFlowTests: XCTestCase {
     @MainActor func testBulkSelectionAndWindowRestoration() throws {
         continueAfterFailure = false
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("RLManagement-" + UUID().uuidString)
+        let root = fm.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("RLManagement-" + UUID().uuidString)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         let suite = "org.researchlibrary.tests." + UUID().uuidString
         let app = XCUIApplication()

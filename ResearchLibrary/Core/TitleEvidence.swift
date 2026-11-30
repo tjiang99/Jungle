@@ -321,9 +321,9 @@ struct TitleEvidence {
                 scriptFrags.append(ScientificText.ScriptFragment(attributed: frag.attributed, range: frag.range, rect: frag.rect))
             }
             var text = ScientificText.restoringScripts(fragments: scriptFrags, page: page, mainSize: group.mainSize, map: glyphMap)
-            // Remove separated trailing title footnote digit if present
+            // Script restoration can turn an isolated footnote digit into its Unicode superscript.
             if let lastFrag = ordered.last,
-               let mark = text.range(of: #"(?<=\p{Ll})\s+[1-9]$"#, options: .regularExpression),
+               let mark = text.range(of: #"(?<=\p{Ll}\p{Ll})\s+[1-9¹²³⁴⁵⁶⁷⁸⁹]$"#, options: .regularExpression),
                lastFrag.attributed.length > 0,
                let font = lastFrag.attributed.attribute(.font, at: lastFrag.attributed.length - 1, effectiveRange: nil) as? NSFont,
                font.pointSize < group.mainSize * 0.9 {

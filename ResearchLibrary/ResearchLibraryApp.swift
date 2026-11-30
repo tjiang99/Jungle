@@ -29,7 +29,7 @@ struct ResearchLibraryApp: App {
                 Button("Library Health…") { workspace.showHealth = true }.disabled(unavailable)
                 Button("Last Import Results…") { workspace.batch = workspace.lastBatch }
                     .disabled(unavailable || workspace.lastBatch == nil)
-                Button(workspace.store.map { LibraryLocation.isTemporary($0.root) } == true ? "Save as Permanent Library" : "Open or Create Permanent Library") { workspace.permanentLibrary() }
+                Button(workspace.store.map { LibraryLocation.requiresExplicitSelection($0.root) } == true ? "Save as Permanent Library" : "Open or Create Permanent Library") { workspace.permanentLibrary() }
                     .disabled(workspace.busy || workspace.editor != nil || workspace.batch != nil)
                 Button("New Temporary Library") { workspace.temporaryLibrary() }
                     .disabled(workspace.busy || workspace.editor != nil || workspace.batch != nil || workspace.lookupItem != nil || workspace.repair != nil || workspace.batchCitation != nil || workspace.showTemplate)

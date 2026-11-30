@@ -1,34 +1,16 @@
-# Roadmap
+# ResearchLibrary roadmap
 
-| Release | Scope |
+The planned v1.0 development milestones are complete. The maintained scope is a native local catalog and reader with public citation matching and Obsidian links. The release report records what was exercised on the release Mac. [Final verification](V1.0-FINAL-REPORT.md)
+
+| Stage | Delivered capability |
 | --- | --- |
-| 0.1 | Local catalog, single-PDF review, native reader, basic metadata and exact duplicate checks. |
-| 0.2 | Category-specific records, v1 migration, batch import and recovery, local extraction and diagnostics, initial BibTeX and Obsidian workflows, application icon and local release package. |
-| 0.3 | Adaptive review, managed deletion and recovery, nested directory collections, richer types and local extraction, opt-in public metadata, tested backups and release icon. |
-| 0.4 | Indexed Finder directories, explicit copy destinations, stable identities, conflict review, mirrored note templates and Library Health. Production pilot awaits manifest approval. |
-| 0.4.1 | Correct title extraction, public BibTeX, existing-record repair and plugin-independent note navigation. Manual pilot acceptance and production migration approval remain separate. |
-| Later | Additional layout and extraction coverage from public examples, compatibility testing on additional macOS releases, and refinement informed by local pilot results. |
+| 0.1–0.3 | Local catalog, managed import, durable migrations, typed metadata, bibliography workflows and native reader. |
+| 0.4–0.4.2 | In-place Finder indexing, Obsidian links, scientific title repair, public reference discovery and catalog recovery. |
+| 0.4.3–0.4.5 | Multi-provider discovery, bibliographic evidence and privacy decisions, internal-note detection, title repair and citation verification. |
+| 0.5 | Local page-level and metadata search, reading-position restoration, PDF navigation and explicit OCR. |
+| 0.6 | Version and edition comparisons, Finder reconciliation, collection and directory exports, verified permanent working copies. |
+| 1.0 | Scientific-text extraction, provider math preservation, native title preview, offline abstracts, production packaging and a consolidated guide. |
 
-## v0.4.2
+## After release
 
-Delivered the two primary workflows, guarded reopening, verified backup and restore, title-region correction, public edition comparison, real-vault setup, local Markdown/math preview and per-record library review. The verification report records the limits of historical recovery. Further classification and citation decisions for unconfirmed pilot materials remain with the researcher.
-
-## v0.4.3-gemini (experimental branch)
-
-Independently audited and redesigned the citation subsystem on isolated branch `gemini/citation-redesign`: multi-provider discovery (INSPIRE-HEP, Crossref, DataCite, arXiv, Open Library), evidence-based candidate matching, five-level BibTeX validation and provider normalization, resilient library/collection export across all reference workflows, unified single-record and batch **Find Reference(s) Online** UI, and expanded benchmark and desktop UI test coverage.
-
-## v0.4.4-gemini (experimental branch)
-
-Completed the automatic bibliographic matching workflow and catalog-integrity hardening on `gemini/citation-redesign`: evidence-based automatic acceptance (`AutoMatchEngine`) on import and batch operations, simplified six-state citation UI with side-by-side Local PDF Evidence vs. Proposed Online Candidates review, opt-in per-record batch authorization (**Authorize & Auto-Match**), private per-record acceptance report export, Release-safe test and experimental preference isolation, bulk-trash confirmation, all-trashed recovery guidance, and full regression verification (`78` unit/live tests + `15/15` desktop UI tests). Pending final researcher acceptance before any merge to `main`.
-
-## Integration milestones
-
-0.4.5 covers local document identification, privacy and citation decisions. 0.5 covers on-device retrieval and reading. 0.6 covers bibliography export, document versions and directory reconciliation. 1.0 requires end-to-end acceptance, integrity and performance checks, and a packaged candidate. Abstracts and personal summaries retain their editable Markdown source. See [release checklist](RELEASE-CHECKLIST.md).
-
-## Release candidate
-
-The first release candidate completes local identification, page-level search, the reader, version comparison, citation verification and permanent-library promotion. Production adoption awaits the researcher's review of the private pilot and approval to migrate. Compatibility testing on additional macOS versions, Intel hardware and broader real-world libraries remains open. See [release acceptance](V1.0-REPORT.md).
-
-## v1.0-rc2 (final scientific-text refinement)
-
-Completed on isolated branch `gemini/final-release-refinement` from `v1.0-rc` (`855e320`): fixed journal-banner title misclassification and PDFKit glyph-index script corruption, added structured MathML/JATS/HTML-to-TeX provider normalization and structured LaTeX abstract selection, unified lightweight native `ScientificTitle` math rendering across all UI surfaces, extended offline KaTeX abstract rendering to bare `\begin{equation*}`/`\begin{align*}` blocks, upgraded **Use as Title** and **Edit Metadata** with live previews, invalid-TeX validation, and PDF-vs-OCR region comparison, removed **My summary** from the normal UI with zero data loss, added particle-name/Unicode/TeX search and clean Obsidian Unicode filenames, verified `101` native unit/integration tests + `18` desktop UI tests + `42`-case public citation benchmark + disposable private pilot integrity + universal `v1.0-rc2` packaged smoke checks. Awaiting final manual acceptance before local merge to `main` and production `v1.0` cutover. See [v1.0-rc2 report](V1.0-RC2-REPORT.md).
+The researcher can adopt the release using a restored working copy, inspect uncertain titles, confirm public-lookup permissions and select the production link handler. Real catalog migration and note creation remain explicit user actions. Broader Intel/macOS hardware coverage and a full VoiceOver audit are useful follow-up validation. Future changes should address reproducible defects or concrete daily-use needs and retain existing user data. [Installation, adoption and rollback](USER-GUIDE.md#move-an-existing-library-to-v10) · [Release history](RELEASE-NOTES.md)

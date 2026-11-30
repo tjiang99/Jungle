@@ -8,6 +8,22 @@ if [[ -e "$product" || -e "$archive" ]]; then
     print -u2 "A release is already present. Choose a fresh checkout to package again."
     exit 1
 fi
+# Inspect the target before building. Xcode registers built apps with Launch Services.
+settingsDir=$(mktemp -d)
+trap 'rm -rf -- "$settingsDir"' EXIT
+settings=$(xcodebuild -project ResearchLibrary.xcodeproj -scheme ResearchLibrary -configuration Release \
+    -destination 'generic/platform=macOS' -derivedDataPath "$settingsDir" -showBuildSettings)
+if ! print -r -- "$settings" | awk -F ' = ' '
+    /^ *MARKETING_VERSION = / {version=($2=="1.0-rc2")}
+    /^ *PRODUCT_BUNDLE_IDENTIFIER = / {bundle=($2=="org.researchlibrary.ResearchLibrary.candidate")}
+    /^ *RL_LINK_SCHEME = / {scheme=($2=="researchlibrary-rc")}
+    END {exit !(version && bundle && scheme)}'
+then
+    print -u2 "RC2 packaging requires the historical 1.0-rc2 Release target. Use scripts/package-release.zsh for v1.0."
+    exit 1
+fi
+rm -r -- "$settingsDir"
+trap - EXIT
 mkdir -p build
 xcodebuild build -scheme ResearchLibrary -configuration Release -destination 'generic/platform=macOS' \
     -derivedDataPath .build-v1-rc2-release 'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO

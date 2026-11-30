@@ -17,10 +17,21 @@ enum LibraryBackup {
         if let suite = env["RESEARCHLIBRARY_TEST_PREFERENCES"] {
             return FileManager.default.temporaryDirectory.appendingPathComponent("ResearchLibrary-QA").appendingPathComponent(suite)
         }
+        if NSClassFromString("XCTestCase") != nil || env["XCTestConfigurationFilePath"] != nil {
+            return FileManager.default.temporaryDirectory.appendingPathComponent("ResearchLibrary-QA/hosted-" + String(ProcessInfo.processInfo.processIdentifier))
+        }
         let domain = Bundle.main.bundleIdentifier ?? "ResearchLibrary-Acceptance"
-        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(domain)
+        let directory = domain == "org.researchlibrary.ResearchLibrary" ? "ResearchLibrary" : domain
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(directory)
     }
     static var repository: URL { support.appendingPathComponent("RecoverySnapshots") }
+
+    static func isRecoveryLocation(_ url: URL) -> Bool {
+        let path = url.resolvingSymlinksInPath()
+        let oldStable = FileManager.default.urls(for:.applicationSupportDirectory, in:.userDomainMask)[0]
+            .appendingPathComponent("org.researchlibrary.ResearchLibrary/RecoverySnapshots")
+        return [repository, oldStable].contains { ImportFiles.within(path, $0.resolvingSymlinksInPath()) }
+    }
 
     static func describe(_ folder: URL) throws -> BackupEntry {
         let db = try SQLite(at: folder.appendingPathComponent("library.sqlite"), create: false, readOnly: true)

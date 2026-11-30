@@ -46,7 +46,16 @@ final class PilotAcceptanceTests: XCTestCase {
             XCTAssertTrue(row.reading == next.reading && row.pdfPath == next.pdfPath && row.hash == next.hash)
             XCTAssertTrue(row.metadata.tags == next.metadata.tags && row.metadata.collections == next.metadata.collections)
             for f in [Field.bibtex,.citationKey,.summary,.abstract,.notePath,.vault] { XCTAssertTrue(row.metadata[f] == next.metadata[f]) }
-            if row.metadata.origins["title"] == .manual { XCTAssertTrue(row.metadata[.title] == next.metadata[.title]) }
+            XCTAssertEqual(row.location, next.location)
+            XCTAssertEqual(row.originalName, next.originalName)
+            XCTAssertEqual(row.metadata.publicLookupAllowed, next.metadata.publicLookupAllowed)
+            for field in Field.allCases where row.metadata.origins[field.rawValue] == .manual {
+                XCTAssertEqual(row.metadata[field], next.metadata[field])
+            }
+            if row.metadata.pendingFields?.contains("title") != true, !row.metadata[.title].isEmpty {
+                XCTAssertEqual(row.metadata[.title], next.metadata[.title])
+            }
+            if row.metadata.origins["authors"] == .manual { XCTAssertEqual(row.metadata.authors, next.metadata.authors) }
             let pdf = try XCTUnwrap(reopened.pdfURL(for:next)); XCTAssertTrue(try PDFExtraction.hash(pdf) == next.hash)
             if next.metadata.workflow == .analysis { XCTAssertFalse(Scope.unreviewed.includes(next)) }
         }

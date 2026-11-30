@@ -149,7 +149,8 @@ extension Workspace {
         if !busy, store != nil {
             finishNavigation()
         } else if !busy, let id = request.catalog,
-            let path = preferences.string(forKey: "catalog." + id)
+            let path = preferences.string(forKey: "catalog." + id),
+            !LibraryLocation.requiresExplicitSelection(URL(fileURLWithPath:path))
         {
             open(URL(fileURLWithPath: path), remember: false)
         } else if !busy {
@@ -159,7 +160,8 @@ extension Workspace {
     func finishNavigation() {
         guard !busy, upgradeRequest == nil, let link = pendingLink else { return }
         if let requested = link.catalog, requested != catalogID {
-            if let path = preferences.string(forKey: "catalog." + requested), path != store?.root.path {
+            if let path = preferences.string(forKey: "catalog." + requested), path != store?.root.path,
+               !LibraryLocation.requiresExplicitSelection(URL(fileURLWithPath:path)) {
                 open(URL(fileURLWithPath: path), remember: false)
             } else {
                 message = "Choose the library containing the linked document."

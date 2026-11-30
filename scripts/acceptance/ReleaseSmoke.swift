@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon
 import CoreText
 import Foundation
 
@@ -44,6 +45,20 @@ import Foundation
             try await Task.sleep(for:.milliseconds(100))
         }
     }
+    static func sendLink(to pid: pid_t, record: UUID, catalog: String? = nil) throws {
+        var components = URLComponents()
+        components.scheme = "researchlibrary"
+        components.host = "open"
+        components.queryItems = [URLQueryItem(name: "id", value: record.uuidString)]
+        if let catalog { components.queryItems?.append(URLQueryItem(name: "catalog", value: catalog)) }
+        guard let url = components.url else { throw Failure.check("Cannot construct the synthetic record URL.") }
+        // Target only this PID. Asking the default handler to open the URL could open a user's catalog.
+        let event = NSAppleEventDescriptor(eventClass: AEEventClass(kInternetEventClass),
+            eventID: AEEventID(kAEGetURL), targetDescriptor: NSAppleEventDescriptor(processIdentifier: pid),
+            returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        event.setParam(NSAppleEventDescriptor(string: url.absoluteString), forKeyword: AEKeyword(keyDirectObject))
+        _ = try event.sendEvent(options: [.noReply, .neverInteract], timeout: 5)
+    }
     @MainActor static func run() async throws {
         try expect(CommandLine.arguments.count == 3,"Pass the packaged .app and a new acceptance directory.")
         let app = URL(fileURLWithPath:CommandLine.arguments[1]).resolvingSymlinksInPath()
@@ -51,9 +66,23 @@ import Foundation
         let fm = FileManager.default
         try expect(!fm.fileExists(atPath:output.path) && !LibraryLocation.isTemporary(output),"Use a fresh non-temporary acceptance directory.")
         let bundle = Bundle(url:app)
-        let domain = "org.researchlibrary.ResearchLibrary.candidate"
-        try expect(bundle?.bundleIdentifier == domain && bundle?.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String == "1.0-rc2","Expected isolated release candidate.")
-        try expect(NSRunningApplication.runningApplications(withBundleIdentifier:domain).isEmpty,"Close the candidate window before release verification.")
+        let domain = "org.researchlibrary.ResearchLibrary"
+        try expect(bundle?.bundleIdentifier == domain && bundle?.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String == "1.0","Expected the signed production release.")
+        let schemes = bundle?.object(forInfoDictionaryKey:"CFBundleURLTypes") as? [[String:Any]]
+        try expect(schemes?.first?["CFBundleURLSchemes"] as? [String] == ["researchlibrary"],"Incorrect production link scheme.")
+        let productionURL = URL(string: "researchlibrary://open")!
+        func defaultHandler() -> URL? {
+            NSWorkspace.shared.urlForApplication(toOpen: productionURL)?.resolvingSymlinksInPath().standardizedFileURL
+        }
+        func catalogPreferences() -> NSDictionary {
+            CFPreferencesAppSynchronize(domain as CFString)
+            let prefs = UserDefaults.standard.persistentDomain(forName: domain) ?? [:]
+            return prefs.filter { $0.key == "libraryLocation" || $0.key.hasPrefix("catalog.") } as NSDictionary
+        }
+        let originalHandler = defaultHandler()
+        let originalPreferences = catalogPreferences()
+        let profile = output.appendingPathComponent("Synthetic User",isDirectory:true)
+
         try expect(AXIsProcessTrusted(),"Accessibility access is required for desktop verification.")
         try fm.createDirectory(at:output,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         let temp = fm.temporaryDirectory.appendingPathComponent("RL-ReleaseSmoke-"+UUID().uuidString)
@@ -68,17 +97,33 @@ import Foundation
         pdf.endPDFPage(); pdf.closePDF()
         let source = try LibraryStore(root:initial)
         let draft = try await source.prepare(fixture)
-        var m = Metadata(); m[.title] = "Packaged candidate acceptance"; m.tags = ["synthetic"]
+        var m = Metadata(); m[.title] = "Packaged release acceptance"; m.tags = ["synthetic"]
         let record = try await source.insert(m,reading:.reading,draft:draft)
         let identity = try await source.setting("catalog_id")
         let suite = "org.researchlibrary.tests.packaged." + UUID().uuidString
-        defer { UserDefaults.standard.removePersistentDomain(forName:suite) }
+        try fm.createDirectory(at:profile,withIntermediateDirectories:true)
         func launch(_ arguments:[String]) async throws -> NSRunningApplication {
-            let config = NSWorkspace.OpenConfiguration()
-            config.createsNewApplicationInstance = true
-            config.arguments = arguments
-            config.environment = ["RESEARCHLIBRARY_TEST_PREFERENCES":suite,"RESEARCHLIBRARY_TEST_BACKUP_HOME":output.path]
-            return try await NSWorkspace.shared.openApplication(at:app,configuration:config)
+            // Start the exact executable in a separate preferences home. Direct launch avoids asking
+            // Launch Services to adopt this uninstalled release as the user's document handler.
+            let process = Process()
+            process.executableURL = bundle?.executableURL
+            process.arguments = arguments
+            var env = ProcessInfo.processInfo.environment
+            env["CFFIXED_USER_HOME"] = profile.path
+            env["RESEARCHLIBRARY_TEST_PREFERENCES"] = suite
+            env["RESEARCHLIBRARY_TEST_BACKUP_HOME"] = output.path
+            process.environment = env
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            do {
+                try await wait("new test process") { NSRunningApplication(processIdentifier:process.processIdentifier)?.isFinishedLaunching == true }
+            } catch {
+                if process.isRunning { process.terminate() }
+                throw error
+            }
+            guard let application = NSRunningApplication(processIdentifier:process.processIdentifier) else { throw Failure.check("Test process stopped during launch.") }
+            return application
         }
         let start = Date()
         let first = try await launch(["-libraryLocation",initial.path])
@@ -91,11 +136,11 @@ import Foundation
         try expect(AXUIElementPerformAction(save,kAXPressAction as CFString) == .success,"Cannot invoke Save as Permanent Library.")
         let target = output.appendingPathComponent("Library")
         try await wait("permanent catalog adoption") {
-            (UserDefaults.standard.persistentDomain(forName:suite)?["libraryLocation"] as? String) == target.path &&
+            fm.fileExists(atPath:target.appendingPathComponent("library.sqlite").path) &&
             element(pid,text:m[.title]) != nil && element(pid,text:"Temporary library") == nil
         }
-        try expect(first.forceTerminate(),"Could not simulate unexpected termination of the isolated candidate.")
-        try await wait("candidate exit") { first.isTerminated }
+        try expect(first.forceTerminate(),"Could not simulate unexpected termination of the isolated release.")
+        try await wait("release exit") { first.isTerminated }
         let restarted = Date(); let second = try await launch([])
         defer { second.terminate() }
         try await wait("saved material after relaunch") { element(second.processIdentifier,text:m[.title]) != nil }
@@ -114,20 +159,35 @@ import Foundation
         let scaleRoot = output.appendingPathComponent("Scale")
         try fm.createDirectory(at:scaleRoot,withIntermediateDirectories:false)
         let scale = try LibraryStore(root:scaleRoot)
+        var linkRecords: [UUID] = []
         for n in 1...2000 {
             var meta = Metadata(); meta[.title] = "Synthetic scale record " + String(n); meta.tags = ["synthetic"]; meta[.summary] = "Detector response studies."
-            _ = try await scale.insert(meta,reading:.unread)
+            let id = try await scale.insert(meta,reading:.unread)
+            if n <= 2 { linkRecords.append(id) }
         }
         let scaleStart = Date()
         let large = try await launch(["-libraryLocation",scaleRoot.path])
         defer { large.terminate() }
         try await wait("2,000-record catalog") { element(large.processIdentifier,text:"2000 materials") != nil || element(large.processIdentifier,text:"2,000 materials") != nil }
         let scaleSeconds = Date().timeIntervalSince(scaleStart)
-        let report: [String:Any] = ["version":"1.0-rc2","architecture":ProcessInfo.processInfo.machineHardwareNameForReport,
+        let scalePID = large.processIdentifier
+        try expect(large.bundleURL?.resolvingSymlinksInPath().path == app.path, "Unexpected application for URL testing.")
+        try sendLink(to: scalePID, record: linkRecords[0])
+        try await wait("legacy URL in production inspector") { element(scalePID, text: "Synthetic scale record 1") != nil }
+        guard let scaleCatalog = try await scale.setting("catalog_id") else { throw Failure.check("Missing scale catalog ID.") }
+        try sendLink(to: scalePID, record: linkRecords[1], catalog: scaleCatalog)
+        try await wait("catalog-qualified URL in production inspector") { element(scalePID, text: "Synthetic scale record 2") != nil }
+        large.terminate()
+        try await wait("scale release exit") { large.isTerminated }
+        try expect(defaultHandler() == originalHandler, "The registered production URL handler changed during smoke verification.")
+        try expect(catalogPreferences() == originalPreferences, "The production library preferences changed during smoke verification.")
+        let report: [String:Any] = ["version":"1.0","architecture":ProcessInfo.processInfo.machineHardwareNameForReport,
             "coldWindowSeconds":launchSeconds,"relaunchWindowSeconds":reopenSeconds,"largeCatalogWindowSeconds":scaleSeconds,"verifiedRecords":rows.count,
-            "temporaryPromotion":true,"abruptExitAndReopen":true,"backupAndRestore":true]
+            "temporaryPromotion":true,"abruptExitAndReopen":true,"backupAndRestore":true,
+            "legacyProductionLink":true,"catalogQualifiedProductionLink":true,
+            "productionHandlerPreserved":true,"productionCatalogPreferencesPreserved":true]
         try JSONSerialization.data(withJSONObject:report,options:[.prettyPrinted,.sortedKeys]).write(to:output.appendingPathComponent("smoke.json"))
-        print("Passed packaged launch, permanent copy, forced termination, relaunch and restored identity.")
+        print("Passed packaged launch, permanent copy, forced termination, relaunch, restored identity, production record links and preference isolation.")
     }
     static func main() async {
         do { try await run() } catch { FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8)); exit(1) }

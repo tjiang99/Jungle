@@ -8,7 +8,21 @@ enum LibraryLocation {
         let roots = [FileManager.default.temporaryDirectory, URL(fileURLWithPath:"/tmp")]
         if roots.contains(where:{ ImportFiles.within(path,$0.resolvingSymlinksInPath().standardizedFileURL) }) { return true }
         let components = path.pathComponents
+        if let library = components.firstIndex(of:"Library"),
+           components.indices.contains(library + 4),
+           components[library + 1] == "Containers",
+           components[library + 3] == "Data", components[library + 4] == "tmp" { return true }
         return components.starts(with:["/","private","var","folders"]) && components.dropFirst(4).dropFirst(2).first == "T"
+    }
+
+    /// Historical test builds could write their selected folder into production preferences.
+    static func requiresExplicitSelection(_ url: URL) -> Bool {
+        if isTemporary(url) { return true }
+        let support = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
+        let experimental = ["ResearchLibrary-Acceptance", "ResearchLibrary-QA",
+                            "org.researchlibrary.ResearchLibrary.candidate", "org.researchlibrary.ResearchLibrary.candidate.qa"]
+        let path = url.resolvingSymlinksInPath().standardizedFileURL
+        return experimental.contains { ImportFiles.within(path,support.appendingPathComponent($0)) }
     }
 
     static func prepareStandard(at url: URL = standard) throws {

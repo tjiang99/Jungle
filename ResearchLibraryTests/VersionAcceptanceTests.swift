@@ -63,4 +63,17 @@ extension LibraryTests {
         let file = try XCTUnwrap(reopened.pdfURL(for:record)); XCTAssertEqual(try PDFExtraction.hash(file),draft.hash)
         XCTAssertEqual(try String(contentsOf:occupied.appendingPathComponent("sentinel"),encoding:.utf8),"Existing working data")
     }
+    func testProductionLocationAndLegacyReturnLinks() throws {
+        let support = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
+        XCTAssertTrue(LibraryLocation.requiresExplicitSelection(support.appendingPathComponent("ResearchLibrary-Acceptance/Diagnostics/Working")))
+        XCTAssertTrue(LibraryLocation.isTemporary(URL(fileURLWithPath:"/Users/test/Library/Containers/example/Data/tmp/Fixture")))
+        XCTAssertFalse(LibraryLocation.requiresExplicitSelection(support.appendingPathComponent("ResearchLibrary/Library")))
+        XCTAssertTrue(LibraryBackup.isRecoveryLocation(LibraryBackup.repository.appendingPathComponent("Snapshot")))
+        XCTAssertTrue(LibraryBackup.isRecoveryLocation(support.appendingPathComponent("org.researchlibrary.ResearchLibrary/RecoverySnapshots/Active")))
+        XCTAssertFalse(LibraryBackup.isRecoveryLocation(support.appendingPathComponent("ResearchLibrary/Library")))
+        let id = UUID(), catalog = UUID().uuidString
+        XCTAssertEqual(NoteFiles.recordID(URL(string:"researchlibrary://open?id=" + id.uuidString)!)?.id,id)
+        XCTAssertEqual(NoteFiles.recordID(URL(string:"researchlibrary://open?id=" + id.uuidString + "&catalog=" + catalog)!)?.catalog,catalog)
+        XCTAssertNil(NoteFiles.recordID(URL(string:"researchlibrary://open?id=" + id.uuidString + "&id=" + id.uuidString)!))
+    }
 }

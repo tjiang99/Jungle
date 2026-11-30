@@ -9,3 +9,24 @@ xcuserdata/
 *.sqlite*
 *.pdf
 !ResearchLibraryUITests/Fixtures/*.pdf
+
+# Local worktrees, release bundles and signing material
+/.worktrees/
+*.app/
+ResearchLibrary-*-macOS.zip
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.key
+*.pem
+
+# Private exports and recovery snapshots
+RecoverySnapshots/
+Pilot identification.json
+Library identification review.json
+ResearchLibrary review.json
+Import diagnostics.json
+Citation Acceptance Report.md
+Citation Acceptance Report.json

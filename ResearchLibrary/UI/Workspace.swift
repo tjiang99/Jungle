@@ -117,7 +117,7 @@ final class Workspace: ObservableObject {
         if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, version.contains("-") {
             return "ResearchLibrary.Experimental." + version
         }
-        return "ResearchLibrary.Main"
+        return Bundle.main.bundleIdentifier == "org.researchlibrary.ResearchLibrary" ? "ResearchLibrary.Main" : (Bundle.main.bundleIdentifier ?? "ResearchLibrary.Local")
     }
 
     private struct Selection: Equatable {
@@ -210,6 +210,10 @@ final class Workspace: ObservableObject {
         let launchArgPath = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)[defaultsKey] as? String
         if let path = launchArgPath ?? preferences.string(forKey: defaultsKey) ?? preferences.string(forKey:"lastChosenTemporary") {
             let url = URL(fileURLWithPath: path)
+            if launchArgPath == nil && LibraryLocation.requiresExplicitSelection(url) {
+                message = "The last library was in a temporary or acceptance folder. Choose a permanent library or restore a backup. You can reopen the temporary copy explicitly."
+                return
+            }
             if FileManager.default.fileExists(atPath: url.appendingPathComponent("library.sqlite").path) {
                 open(url, remember: false)
             } else {
@@ -220,7 +224,7 @@ final class Workspace: ObservableObject {
 
     func permanentLibrary() {
         guard !busy, editor == nil, batch == nil else { return }
-        if let store, LibraryLocation.isTemporary(store.root) {
+        if let store, LibraryLocation.requiresExplicitSelection(store.root) {
             busy = true
             Task {
                 do {
@@ -269,7 +273,12 @@ final class Workspace: ObservableObject {
     }
 
     func open(_ url: URL, remember: Bool, allowUpgrade: Bool = false, allowCreate: Bool = false, isTemporary: Bool = false) {
-        let onTemporaryVolume = LibraryLocation.isTemporary(url)
+        if LibraryBackup.isRecoveryLocation(url) {
+            showRecovery = true
+            message = "Choose a backup and restore it as a new working library."
+            return
+        }
+        let onTemporaryVolume = LibraryLocation.requiresExplicitSelection(url)
         cancelAutoMatch()
         busy = true
         Task {
@@ -314,7 +323,7 @@ final class Workspace: ObservableObject {
                        currentRemembered != library.root.path {
                         allowRemember = false
                     }
-                } else if !isTemporary, let id = openedCatalogID, snapshot.active > 0 {
+                } else if !isTemporary && !onTemporaryVolume, let id = openedCatalogID, snapshot.active > 0 {
                     preferences.set(snapshot.active, forKey: "lastActiveCount." + id)
                 }
 
@@ -325,7 +334,7 @@ final class Workspace: ObservableObject {
                 } else if remember && onTemporaryVolume && !isTemporary {
                     preferences.set(library.root.path, forKey:"lastChosenTemporary")
                 }
-                if !isTemporary, let id = openedCatalogID {
+                if !isTemporary && !onTemporaryVolume && (!remember || allowRemember), let id = openedCatalogID {
                     preferences.set(library.root.path, forKey: "catalog." + id)
                     preferences.set(id, forKey: "identity." + url.standardizedFileURL.path)
                 }

@@ -45,7 +45,7 @@ final class CorrectiveDesktopTests: XCTestCase {
     @MainActor func testRestoreFromVisibleBackupAndRelaunch() throws {
         continueAfterFailure = false
         let (app,root,suite) = try fixture(["title":"Backup rehearsal"])
-        let recovery = root.deletingLastPathComponent().appendingPathComponent("RL042-Recovery-" + UUID().uuidString)
+        let recovery = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("RL042-Recovery-" + UUID().uuidString)
         defer {
             app.terminate(); UserDefaults.standard.removePersistentDomain(forName:suite)
             for url in [root,recovery] { try? FileManager.default.removeItem(at:url) }

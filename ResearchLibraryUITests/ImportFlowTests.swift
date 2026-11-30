@@ -5,7 +5,7 @@ final class ImportFlowTests: XCTestCase {
     func testImportReviewPreviewSearchDuplicateAndRelaunch() throws {
         continueAfterFailure = false
         let fm = FileManager.default
-        let testFolder = fm.temporaryDirectory.appendingPathComponent("RLInterface-\(UUID())")
+        let testFolder = fm.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("RLInterface-\(UUID())")
         let library = testFolder.appendingPathComponent("Library")
         try fm.createDirectory(at: library, withIntermediateDirectories: true)
         let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "TrackingStudy", withExtension: "pdf"))

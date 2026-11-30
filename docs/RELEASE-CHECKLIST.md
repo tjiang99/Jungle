@@ -1,6 +1,8 @@
-# Release checklist and engineering decisions
+# Historical release-candidate checklist and engineering decisions
 
-The integration branch starts at Gemini commit `13ee044`. Stable main remains at `a9af8c2`. The integration checkout has a dedicated application bundle identifier, UserDefaults domain, Application Support directory and return-link scheme. Release builds use `researchlibrary-rc` and desktop test builds use `researchlibrary-qa`. Legacy record URLs can still be decoded when explicitly handed to the candidate.
+This checklist records the candidate at `855e320`. For the production build and current acceptance results, see the [final report](V1.0-FINAL-REPORT.md).
+
+The integration branch started at Gemini commit `13ee044`. At that point main was at `a9af8c2`. The candidate checkout had a dedicated application bundle identifier, UserDefaults domain, Application Support directory and return-link scheme. Candidate Release builds used `researchlibrary-rc` and desktop test builds use `researchlibrary-qa`. Legacy record URLs can still be decoded when explicitly handed to the candidate.
 
 - [x] Verify both branches, create the isolated checkout, locate the original public benchmark corpus.
 - [x] Read-only integrity check on the original recovery snapshot, with 18 active UUIDs and 18 matching managed PDF hashes.

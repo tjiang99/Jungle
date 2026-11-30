@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+<key>ResearchLibrarySourceRevision</key><string>$(RL_SOURCE_REVISION)</string>
 <key>CFBundleURLTypes</key><array><dict>
 <key>CFBundleURLName</key><string>org.researchlibrary.document</string>
 <key>CFBundleURLSchemes</key><array><string>$(RL_LINK_SCHEME)</string></array>
