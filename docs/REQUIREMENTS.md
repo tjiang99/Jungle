@@ -8,7 +8,7 @@ ResearchLibrary supports a local daily workflow for a researcher who owns the PD
 - Distinguish **Analysis notes** and **Reference materials**. Retain secondary types such as book, thesis, journal article and preprint. Keep internal identifiers, revision and local document dates optional. Public lookup requires its own permission.
 - Prefer evidence from the printed title block. Preserve multiline text, Greek letters, scripts, charges and antiparticle notation. Recognize publication banners, draft placeholders, public report identifiers and internal note headers in context. Record the provenance of title candidates. Offer a labeled filename fallback and local correction for unresolved cases.
 - Support editing a title in TeX with live preview, selecting printed PDF text, and comparing a selected region with on-device OCR. Protect confirmed values and stable associations on reimport, repair or metadata refresh.
-- Display and edit abstracts as offline Markdown and TeX. Retain earlier personal summaries for read-only inspection. New research notes belong in the selected Obsidian vault.
+- Display and edit abstracts as offline Markdown and TeX. Distinguish an untouched PDF extraction from a confirmed abstract when applying authorized metadata. Retain earlier personal summaries for read-only inspection. New research notes belong in the selected Obsidian vault.
 
 ## Search, reading and notes
 

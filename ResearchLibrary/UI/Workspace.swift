@@ -52,7 +52,7 @@ struct EditorSession: Identifiable {
     var draft: ImportDraft?
     var savedEvidence: Extraction?
     var evidence: Extraction? { draft?.extraction ?? savedEvidence }
-    var metadata: Metadata { record?.metadata ?? draft?.extraction.metadata ?? Metadata() }
+    var metadata: Metadata { record?.metadata ?? draft?.metadataForReview ?? Metadata() }
 }
 
 struct MatchingProgress: Equatable {

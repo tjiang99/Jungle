@@ -96,7 +96,7 @@ struct CatalogProposal: Identifiable {
                 return original[.citationKey].isEmpty || original[.citationKey] == metadata[.citationKey]
             }
             let existing = value(key, in: original)
-            if existing.isEmpty { return true }
+            if existing.isEmpty { return original.acknowledgedMissing?.contains(key) != true || key != "abstract" }
             guard original.origins[key] != .manual else { return false }
             if key == "title" {
                 let candidateTitle = metadata[.title]
@@ -132,7 +132,7 @@ struct CatalogProposal: Identifiable {
                 result[.sourceTitle] = metadata[.title]
                 result.origins["sourceTitle"] = origin
             }
-            for key in ["title", "authors", "type"] where !value(key, in: metadata).isEmpty && result.pendingFields?.contains(key) == true {
+            for key in ["title", "authors", "type", "abstract"] where !value(key, in: metadata).isEmpty && result.pendingFields?.contains(key) == true {
                 let same: Bool
                 if key == "title" {
                     same = PublicIdentifier.words(value(key, in: original)) == PublicIdentifier.words(value(key, in: metadata))

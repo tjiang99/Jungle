@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import SQLite3
 import XCTest
 
 final class ProductionAcceptanceTests: XCTestCase {
@@ -81,7 +82,21 @@ final class ProductionAcceptanceTests: XCTestCase {
         let picker = app.descendants(matching:.any)["detailTab"].firstMatch
         picker.click()
         app.windows["library"].menuItems["Abstract"].click()
-        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout:10))
+        let preview = app.webViews.firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout:10))
+        let prose = preview.descendants(matching:.any).matching(NSPredicate(
+            format:"value CONTAINS[c] %@ OR label CONTAINS[c] %@", "integrated luminosity", "integrated luminosity"
+        )).firstMatch
+        XCTAssertTrue(prose.waitForExistence(timeout:12), "The public abstract should finish rendering before capture.")
+        var db: OpaquePointer?, statement: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(library.appendingPathComponent("library.sqlite").path, &db, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+        defer { sqlite3_finalize(statement); sqlite3_close(db) }
+        let query = "SELECT json_extract(metadata_json, '$.fields.abstract') FROM materials WHERE deleted=0"
+        XCTAssertEqual(sqlite3_prepare_v2(db, query, -1, &statement, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
+        let stored = String(cString:try XCTUnwrap(sqlite3_column_text(statement, 0)))
+        XCTAssertTrue(stored.contains(#"\Lambda"#) && stored.contains(#"\eta"#), "The displayed abstract must retain provider math markup.")
+        XCTAssertFalse(stored.contains("Full author list") || stored.contains("Published in Phys."))
         capture("v1-public-paper-abstract",app.windows["library"])
     }
 }

@@ -58,6 +58,62 @@ final class AutoMatchAndIntegrityTests: XCTestCase {
         return Material(id: UUID(), metadata: m, reading: .unread, imported: Date(), modified: Date(), revision: 1, verified: pending == nil, pdfPath: nil, hash: nil, originalName: nil)
     }
 
+    func testSinglePDFImportKeepsOnlyUnconfirmedAbstractEligibleForMatching() async throws {
+        let printed = "The detector response was measured with a calibrated optical reference."
+        let deposited = #"The detector response was measured at $\sqrt{s} = 13$ TeV."#
+        let edited = "My corrected transcription from the printed page."
+        let paper = temp.appendingPathComponent("optics.pdf")
+        var cover = RepairCorpus.cases[0]
+        cover.pages[0].append((printed, 12))
+        try RepairCorpus.write(cover, to: paper)
+        let catalog = mockCatalog { _ in XCTFail("An unauthorized import reached the network"); return (403, "") }
+        let authors = ["Ruiz, Ana", "Soto, Mary"]
+
+        for (review, expected, origin) in [("untouched", deposited, Origin.inspireCatalog),
+                                           ("confirmed", printed, .abstractSection),
+                                           ("edited", edited, .manual),
+                                           ("cleared", "", nil as Origin?),
+                                           ("offline", printed, .abstractSection)] {
+            let root = temp.appendingPathComponent(review)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            let store = try LibraryStore(root: root)
+            let draft = try await store.prepare(paper)
+            var metadata = EditorSession(draft: draft).metadata
+            XCTAssertEqual(metadata[.abstract], printed, review)
+            XCTAssertEqual(metadata.pendingFields, ["abstract"], review)
+            metadata.publicLookupAllowed = review != "offline"
+            metadata.authors = authors
+            switch review {
+            case "confirmed": metadata.pendingFields?.remove("abstract")
+            case "edited": metadata.editAbstract(edited)
+            case "cleared": metadata.editAbstract("")
+            default: break
+            }
+            let id = try await store.insert(metadata, reading: .reading, draft: draft)
+            let saved = try await store.records()
+            let record = try XCTUnwrap(saved.first { $0.id == id })
+            let decision: AutoMatchDecision
+            if review == "offline" {
+                decision = try await AutoMatchEngine.match(item: record, pdfURL: store.pdfURL(for: record), catalog: catalog)
+                guard case .notAuthorized = decision else { return XCTFail("Expected a local-only import") }
+            } else {
+                var provider = Metadata()
+                provider[.abstract] = deposited
+                provider.authors = Array(authors.reversed())
+                decision = .autoAccept(proposal: CatalogProposal(origin: .inspireCatalog, metadata: provider), reason: "Synthetic verified provider")
+            }
+            try await store.applyAutoMatch(decision, to: record)
+            let reopened = try LibraryStore(root: root, allowCreate: false)
+            let records = try await reopened.records()
+            let after = try XCTUnwrap(records.first { $0.id == id }).metadata
+            XCTAssertEqual(after[.abstract], expected, review)
+            XCTAssertEqual(after.origins["abstract"], origin, review)
+            XCTAssertEqual(after.pendingFields?.contains("abstract"), review == "offline", review)
+            XCTAssertEqual(after.authors, authors, review)
+        }
+        XCTAssertEqual(AutoMatchMockProtocol.requestCount, 0)
+    }
+
     func testAutoMatchOnImportAuthorizedVsUnauthorizedVsAnalysis() async throws {
         let inspirePaperJSON = #"""
         {

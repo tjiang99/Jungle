@@ -7,6 +7,15 @@ final class ImportDraft {
     let hash: String
     let extraction: Extraction
 
+    var metadataForReview: Metadata {
+        var metadata = extraction.metadata
+        if metadata.workflow == .reference && !metadata[.abstract].isEmpty {
+            // Saving the import does not certify a PDF's flattened mathematical abstract.
+            metadata.pendingFields = (metadata.pendingFields ?? []).union([Field.abstract.rawValue])
+        }
+        return metadata
+    }
+
     init(snapshot: StagedPDF, originalName: String, hash: String, extraction: Extraction) {
         self.snapshot = snapshot
         self.originalName = originalName

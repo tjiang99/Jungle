@@ -5,7 +5,10 @@ struct MetadataEditor: View {
     let session: EditorSession
     @State private var metadata: Metadata
     @State private var reading: ReadingState
-    @State private var keepPending: Set<String>
+    private var keepPending: Set<String> {
+        get { metadata.pendingFields ?? [] }
+        nonmutating set { metadata.pendingFields = newValue }
+    }
     @State private var authors: String
     @State private var collections: String
     @State private var tags: String
@@ -19,7 +22,6 @@ struct MetadataEditor: View {
         self.session = session
         _section = State(initialValue: model.editorSection)
         _metadata = State(initialValue: session.metadata)
-        _keepPending = State(initialValue: session.record?.metadata.pendingFields ?? [])
         _reading = State(initialValue: session.record?.reading ?? .unread)
         _authors = State(initialValue: session.metadata.authors.joined(separator: "\n"))
         _collections = State(initialValue: session.metadata.collections.joined(separator: "\n"))
@@ -63,12 +65,13 @@ struct MetadataEditor: View {
                     Spacer()
                     Button("Confirm All and Save") {
                         keepPending = []
-                        let absent = ["title", "type", "authors", "year", "noteID"].filter { key in
+                        let required = ["title", "type", "authors", "year", "noteID"]
+                        let absent = required.filter { key in
                             if key == "type" { return metadata.kind == .unclassified }
                             if key == "authors" { return authors.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && metadata[.collaboration].isEmpty }
                             return metadata.fields[key, default: ""].isEmpty
                         }
-                        metadata.acknowledgedMissing = Set(absent)
+                        metadata.acknowledgedMissing = (metadata.acknowledgedMissing ?? []).subtracting(required).union(absent)
                         save()
                     }.help("Accept the current metadata, including required fields left unknown.")
                 }.font(.callout).padding(.horizontal, 14)
@@ -171,7 +174,7 @@ struct MetadataEditor: View {
                             field(.arxiv)
                         }
                     case "Abstract":
-                        MarkdownField(label: "Abstract", source: binding(.abstract))
+                        MarkdownField(label: "Abstract", source: Binding(get: { metadata[.abstract] }, set: { metadata.editAbstract($0) }))
                     case "Publication":
                         field(.publicationDate)
                         field(.publicationReference)

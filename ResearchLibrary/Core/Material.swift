@@ -109,6 +109,17 @@ struct Metadata: Codable, Equatable {
         set { fields[field.rawValue] = newValue.isEmpty ? nil : newValue }
     }
 
+    mutating func editAbstract(_ value: String) {
+        guard value != self[.abstract] else { return }
+        self[.abstract] = value
+        pendingFields?.remove(Field.abstract.rawValue)
+        if value.isEmpty {
+            acknowledgedMissing = (acknowledgedMissing ?? []).union([Field.abstract.rawValue])
+        } else {
+            acknowledgedMissing?.remove(Field.abstract.rawValue)
+        }
+    }
+
     mutating func review(changesFrom before: Metadata) {
         for field in Field.allCases where self[field] != before[field] {
             unrecognizedProvenance.removeValue(forKey: field.rawValue)

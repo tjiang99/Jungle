@@ -17,13 +17,15 @@ import Foundation
 
         let store = try LibraryStore(root: root)
         let draft = try await store.prepare(source)
-        var metadata = draft.extraction.metadata
+        var metadata = draft.metadataForReview
         let expected = #"First observation of the decay $\Lambda_b^0 \to \eta_c(1S)pK^-$"#
         let localTitle = "First observation of the decay Λ_{b}⁰ → η_{c}(1S)pK⁻"
         try require(metadata[.title] == localTitle, "Incorrect title from local PDF: " + metadata[.title])
         try require(metadata.kind == .journal, "Local article classification failed.")
+        try require(metadata[.abstract].hasSuffix("95% confidence level."), "Printed abstract included material beyond its last sentence.")
+        try require(metadata.pendingFields == [Field.abstract.rawValue], "The editor's initial review selection did not identify the extracted abstract.")
         metadata.publicLookupAllowed = true
-        let id = try await store.insert(metadata, reading: .reading, draft: draft, confirmed: false)
+        let id = try await store.insert(metadata, reading: .reading, draft: draft)
         guard let item = try await store.records().first(where:{ $0.id == id }) else { throw LibraryError.message("Missing imported record.") }
         let decision = try await AutoMatchEngine.match(item:item, pdfURL:store.pdfURL(for:item))
         guard case .autoAccept = decision else { throw LibraryError.message("Expected automatic match, received " + decision.label) }
@@ -38,7 +40,9 @@ import Foundation
         let entry = try BibTeX.parseEntry(saved.metadata[.bibtex])
         try require(entry.fields["doi"]?.lowercased() == saved.metadata.identifier(.doi), "BibTeX DOI mismatch.")
         try require((entry.fields["title"] ?? "").contains(#"\eta"#) && (entry.fields["title"] ?? "").contains(#"\Lambda"#), "The entry lost the decay notation.")
-        try require(saved.metadata[.abstract].contains(#"\Lambda"#), "The deposited mathematical abstract was lost.")
+        let abstract = saved.metadata[.abstract]
+        try require(abstract.contains(#"\Lambda"#) && abstract.contains(#"\begin{equation*}"#), "The deposited mathematical abstract was lost.")
+        try require(saved.metadata.origins["abstract"] == .inspireCatalog && saved.metadata.pendingFields?.contains("abstract") == false, "The matched abstract has incorrect confirmation or provenance.")
         let cache = root.appendingPathComponent("Index")
         let index = FullTextIndex(catalog:id.uuidString, root:root, cache:cache)
         _ = try index.update([saved],store:store)

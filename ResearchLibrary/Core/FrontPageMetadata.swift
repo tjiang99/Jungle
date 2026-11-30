@@ -188,6 +188,12 @@ enum FrontPageMetadata {
                 }
                 if let rest = Range(match.range(at: 2), in: line), !line[rest].isEmpty { body.append(String(line[rest])) }
             } else if origin != nil {
+                if origin == .abstractSection {
+                    let isPublication = line.lowercased().hasPrefix("published in ") && parseJournalBanner(line) != nil
+                    let isFooter = line.range(of: #"^(?:©\s*\d{4}\b|copyright\s*(?:©|\(c\))?\s*\d{4}\b|[†‡*]\s*full author list\b|pacs(?:\s+(?:numbers?|codes?))?\s*:)"#,
+                                              options: [.regularExpression, .caseInsensitive]) != nil
+                    if isPublication || isFooter { break }
+                }
                 let sectionNumber = line.range(of: #"^\d{1,2}(?:\.\d{1,2})*[.)]?\s+\p{Lu}"#, options: .regularExpression) != nil
                 if sectionNumber || line.range(of: #"^(?:key\s?words?\b|contents$|methods?$|results?$|acknowledg|conclusions?$)"#, options: [.regularExpression, .caseInsensitive]) != nil { break }
                 body.append(line)

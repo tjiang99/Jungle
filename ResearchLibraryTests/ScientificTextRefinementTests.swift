@@ -85,6 +85,14 @@ final class ScientificTextRefinementTests: XCTestCase {
         XCTAssertTrue(note[.journal].isEmpty)
         XCTAssertFalse(note.kind == .journal)
 
+        let prose = "Published in two volumes, the data support this result."
+        for footer in ["Published in Phys. Rev. D102 (2020) 112012", "© 2020 CERN", "†Full author list given at the end of the paper."] {
+            var material = Metadata()
+            let front = ["Abstract", prose, "The limit is 0.24.", footer].joined(separator: "\n")
+            FrontPageMetadata.apply(to: &material, lines: [], pages: [front, "Unheaded introduction text."])
+            XCTAssertEqual(material[.abstract], prose + "\nThe limit is 0.24.")
+        }
+
         let parsedPRD = try XCTUnwrap(FrontPageMetadata.parseJournalBanner("PHYSICAL REVIEW D 102, 112012 (2020)"))
         XCTAssertEqual(parsedPRD.journal, "Physical Review D")
         XCTAssertEqual(parsedPRD.volume, "102")
