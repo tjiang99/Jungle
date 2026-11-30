@@ -130,6 +130,13 @@ import Foundation
         defer { if !first.isTerminated { first.terminate() } }
         let pid = first.processIdentifier
         try expect(first.bundleURL?.resolvingSymlinksInPath().path == app.path,"A different app bundle launched.")
+        #if arch(arm64)
+        let expectedArchitecture = NSBundleExecutableArchitectureARM64
+        #else
+        let expectedArchitecture = NSBundleExecutableArchitectureX86_64
+        #endif
+        let targetArchitecture = first.executableArchitecture
+        try expect(targetArchitecture == expectedArchitecture, "The packaged process opened a different architecture than the acceptance runner.")
         try await wait("temporary-library Save button") { element(pid,text:"Save as Permanent Library",role:"AXButton") != nil }
         let launchSeconds = Date().timeIntervalSince(start)
         guard let save = element(pid,text:"Save as Permanent Library",role:"AXButton") else { throw Failure.check("Save button missing.") }
@@ -181,7 +188,7 @@ import Foundation
         try await wait("scale release exit") { large.isTerminated }
         try expect(defaultHandler() == originalHandler, "The registered production URL handler changed during smoke verification.")
         try expect(catalogPreferences() == originalPreferences, "The production library preferences changed during smoke verification.")
-        let report: [String:Any] = ["version":"1.0","architecture":ProcessInfo.processInfo.machineHardwareNameForReport,
+        let report: [String:Any] = ["version":"1.0","architecture": targetArchitecture == NSBundleExecutableArchitectureARM64 ? "arm64" : "x86_64",
             "coldWindowSeconds":launchSeconds,"relaunchWindowSeconds":reopenSeconds,"largeCatalogWindowSeconds":scaleSeconds,"verifiedRecords":rows.count,
             "temporaryPromotion":true,"abruptExitAndReopen":true,"backupAndRestore":true,
             "legacyProductionLink":true,"catalogQualifiedProductionLink":true,
@@ -191,15 +198,5 @@ import Foundation
     }
     static func main() async {
         do { try await run() } catch { FileHandle.standardError.write(Data((error.localizedDescription+"\n").utf8)); exit(1) }
-    }
-}
-
-private extension ProcessInfo {
-    var machineHardwareNameForReport: String {
-        #if arch(arm64)
-        return "arm64"
-        #else
-        return "x86_64"
-        #endif
     }
 }

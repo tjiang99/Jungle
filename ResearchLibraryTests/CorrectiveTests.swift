@@ -76,8 +76,16 @@ extension LibraryTests {
         XCTAssertEqual(m[.reportNumber], "SLAC-PUB-11380")
         let catalog = PublicCatalog()
         var expected = m; expected[.inspire] = "688948"; expected[.doi] = "10.1016/j.physletb.2005.09.014"
-        for id in PublicIdentifier.options(expected, includePending: false) {
-            let proposal = try await catalog.fetch(id)
+        let routes = PublicIdentifier.options(expected, includePending: false)
+        XCTAssertEqual(Set(routes.map(\.field)), [.arxiv, .doi, .inspire, .reportNumber, .title])
+        for id in routes {
+            let proposal: CatalogProposal
+            do {
+                proposal = try await catalog.fetch(id)
+            } catch {
+                XCTFail("Gronau lookup via \(id.field.label) failed: \(error)")
+                continue
+            }
             XCTAssertEqual(proposal.metadata.kind, .journal)
             XCTAssertEqual(proposal.metadata[.year], "2005")
             XCTAssertEqual(proposal.metadata[.journal], "Phys.Lett.B")

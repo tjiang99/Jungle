@@ -32,7 +32,11 @@ app="$stage/product/ResearchLibrary.app"
 ditto "$stage/derived/Build/Products/Release/ResearchLibrary.app" "$app"
 plist="$app/Contents/Info.plist"
 plutil -replace CFBundleIdentifier -string org.researchlibrary.ResearchLibrary "$plist"
-plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes.0 -string researchlibrary "$plist"
+plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes -json '["researchlibrary"]' "$plist"
+[[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == "org.researchlibrary.ResearchLibrary" ]]
+[[ "$(plutil -extract CFBundleURLTypes raw -expect array "$plist")" == "1" ]]
+[[ "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes raw -expect array "$plist")" == "1" ]]
+[[ "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$plist")" == "researchlibrary" ]]
 [[ "$(plutil -extract ResearchLibrarySourceRevision raw "$plist")" == "$revision" ]]
 [[ "$(plutil -extract CFBundleShortVersionString raw "$plist")" == "1.0" ]]
 [[ "$(plutil -extract CFBundleVersion raw "$plist")" == "14" ]]
@@ -44,9 +48,14 @@ renderer="$app/Contents/Resources/Render.bundle"
 fonts=(${(f)"$(grep -oE 'fonts/[A-Za-z0-9_-]+\.woff2' "$renderer/katex.min.css" | sort -u)"})
 (( ${#fonts} > 0 ))
 for font in "${fonts[@]}"; do [[ -s "$renderer/$font" ]]; done
-lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/ResearchLibrary"
+for architecture in arm64 x86_64; do
+    lipo "$app/Contents/MacOS/ResearchLibrary" -verify_arch "$architecture"
+done
 codesign --force --sign - --options runtime "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
+signature=$(codesign --display --verbose=2 "$app" 2>&1)
+print -r -- "$signature" | grep -Fxq 'Identifier=org.researchlibrary.ResearchLibrary'
+print -r -- "$signature" | grep -Fxq 'Signature=adhoc'
 archive=ResearchLibrary-1.0-macOS.zip
 ditto -c -k --keepParent "$app" "$stage/product/$archive"
 unzip -tq "$stage/product/$archive"

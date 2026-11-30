@@ -189,7 +189,9 @@ struct LibraryWindow: View {
                 }.padding(12).contentShape(Rectangle())
             }.buttonStyle(.plain).foregroundStyle(.secondary).help("Choose library folder")
             if LibraryLocation.requiresExplicitSelection(store.root) {
-                Button("Save as Permanent Library") { model.permanentLibrary() }.font(.caption).padding(.bottom,7)
+                Button("Save as Permanent Library") { model.permanentLibrary() }
+                    .controlSize(.small)
+                    .padding(.bottom, 7)
             }
         }
     }
