@@ -227,8 +227,18 @@ struct PublicCatalog {
                 let query = id.field == .reportNumber
                     ? "report_numbers.value:\"" + id.value + "\""
                     : "t \"" + PublicIdentifier.words(id.value).joined(separator: " ") + "\" and a \"" + id.searchAuthor + "\""
-                let url = base.appendingPathComponent("literature").appending(queryItems: [.init(name: "q", value: query), .init(name: "size", value: "5")])
-                let hits = try object(try await get(url), key: "hits")
+                func search(_ expression: String) async throws -> Object {
+                    let url = base.appendingPathComponent("literature").appending(queryItems: [.init(name:"q",value:expression), .init(name:"size",value:"5")])
+                    return try object(try await get(url),key:"hits")
+                }
+                var hits = try await search(query)
+                let terms = PublicIdentifier.words(id.value)
+                if id.field == .title, hits["total"] as? Int == 0, terms.count > 5 {
+                    // Broaden retrieval when a printed formula has several index spellings.
+                    // inspire(_:id:) still verifies the entire title and the creator before accepting.
+                    let phrase = terms.prefix(5).joined(separator:" ")
+                    hits = try await search("t \"" + phrase + "\" and a \"" + id.searchAuthor + "\"")
+                }
                 guard let total = hits["total"] as? Int, let rows = hits["hits"] as? [Object] else { throw malformed }
                 guard total > 0, !rows.isEmpty else { throw CatalogFailure.missing }
                 if id.field == .reportNumber {

@@ -256,6 +256,36 @@ enum BibTeX {
             }
         }
 
+        // Classic BibTeX reads school for a thesis and omits eprint for an article without a journal.
+        // Complete only the normalized copy, using the provider metadata already associated with this entry.
+        var normalized = Parser(String(chars))
+        _ = try normalized.parse()
+        var addition: (String,String)?
+        if ["phdthesis","mastersthesis"].contains(normalized.entryType), normalized.valueRanges["school"] == nil, !metadata[.institution].isEmpty {
+            addition = ("school", try texValue(metadata[.institution]))
+        } else if normalized.entryType == "article", normalized.valueRanges["journal"] == nil,
+                  let id = metadata.identifier(.arxiv), normalized.valueRanges["eprint"] != nil {
+            if normalized.valueRanges["howpublished"] == nil { addition = ("howpublished","arXiv:" + id) }
+            if let type = normalized.input.firstIndex(of: "@") {
+                let start = type + 1
+                // Apply the header replacement after inserting fields at the original closing delimiter.
+                if let (key,value) = addition {
+                    let comma = chars[..<normalized.close].last(where: { !$0.isWhitespace }) == "," ? "" : ","
+                    chars.insert(contentsOf:comma + " " + key + "={" + value + "}", at:normalized.close)
+                    addition = nil
+                }
+                if let end = chars[start...].firstIndex(where: { !$0.isLetter }) {
+                    chars.replaceSubrange(start..<end,with:"misc")
+                    changes.append("Use a preprint entry for this provider record without a journal")
+                }
+            }
+        }
+        if let (key,value) = addition {
+            let comma = chars[..<normalized.close].last(where: { !$0.isWhitespace }) == "," ? "" : ","
+            chars.insert(contentsOf:comma + " " + key + "={" + value + "}", at:normalized.close)
+            changes.append("Added " + key + " from the deposited metadata")
+        }
+
         let result = String(chars)
         let verifiedKey = try self.key(in: result)
         guard verifiedKey == parsedKey else { throw LibraryError.message("The provider citation could not be verified.") }

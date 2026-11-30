@@ -31,7 +31,7 @@ enum Scope: Hashable {
         case .all: return true
         case .unreviewed:
             if matchingIDs.contains(record.id) { return false }
-            return !record.reviewReasons.isEmpty
+            return record.needsCitationDecision
         case .type(let name): return record.metadata.typeName == name
         case .category(let category): return record.metadata.category == category
         case .state(let state): return record.reading == state
@@ -65,6 +65,7 @@ struct MatchingProgress: Equatable {
 
 @MainActor
 final class Workspace: ObservableObject {
+    @Published var identificationRequest: IdentificationRequest?
     @Published var store: LibraryStore?
     @Published var records: [Material] = [] { didSet { rebuildCounts() } }
     @Published var matchingIDs: Set<UUID> = [] { didSet { rebuildCounts() } }
@@ -77,7 +78,7 @@ final class Workspace: ObservableObject {
         for item in records {
             if item.deleted { counts[.deleted, default: 0] += 1; continue }
             var scopes: Set<Scope> = [.all, .workflow(item.metadata.workflow), .type(item.metadata.typeName), .category(item.metadata.category), .state(item.reading)]
-            if !matchingIDs.contains(item.id) && !item.reviewReasons.isEmpty { scopes.insert(.unreviewed) }
+            if !matchingIDs.contains(item.id) && item.needsCitationDecision { scopes.insert(.unreviewed) }
             if let location = item.location {
                 scopes.insert(.physical(location.rootID, ""))
                 var folder = ""
@@ -169,11 +170,6 @@ final class Workspace: ObservableObject {
            let isolated = UserDefaults(suiteName: suite) { return isolated }
         if NSClassFromString("XCTestCase") != nil,
            let isolated = UserDefaults(suiteName: windowPreferenceName) { return isolated }
-        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-           version.contains("-"),
-           let experimental = UserDefaults(suiteName: "org.researchlibrary.ResearchLibrary.experimental") {
-            return experimental
-        }
         return .standard
     }
 
@@ -355,7 +351,7 @@ final class Workspace: ObservableObject {
                 records = try await store.records()
                 if review {
                     filters = CatalogFilters()
-                    scope = .unreviewed
+                    scope = .all
                     search = ""
                     selectedID = batch.outcomes.first { $0.status == .imported }?.record
                 }
@@ -577,6 +573,7 @@ final class Workspace: ObservableObject {
         Task {
             defer { busy = false }
             do {
+                _ = try await store.lookupEvidence(for: item)
                 let completed = try await PublicCatalog().complete(candidate.toProposalStub())
                 let latest = try await store.records().first(where: { $0.id == item.id }) ?? item
                 var selected = completed.defaults(for: latest.metadata)

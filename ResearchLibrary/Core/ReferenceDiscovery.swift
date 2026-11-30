@@ -50,6 +50,7 @@ enum DiscoveryQuery {
 extension PublicCatalog {
     /// Unified entry point for interactive and batch discovery across INSPIRE-HEP, Crossref, DataCite, arXiv, and Open Library.
     func discover(query: String, authors: String, localMetadata: Metadata? = nil) async throws -> DiscoveryResult {
+        if let localMetadata, PublicIdentifier.isInternalMetadata(localMetadata) { throw DisclosureError.restricted }
         let parsed = try DiscoveryQuery.parse(query, authors: authors)
         let cacheKey = query.lowercased() + "|" + authors.lowercased() + "|" + (localMetadata?.normalizedISBNs.joined(separator: ",") ?? "") + "|" + (localMetadata?.kind.rawValue ?? "")
         if let hit = await cache?.cachedSearch(cacheKey) { return hit }

@@ -27,7 +27,7 @@ struct TitleEvidence {
     var ocrText: [Int: String] = [:]
     var winner: TitleCandidate? { candidates.first.flatMap { $0.score >= 49 ? $0 : nil } }
 
-    static let reportPattern = #"[A-Z][A-Za-z0-9]{1,11}(?:[- /][A-Z][A-Za-z0-9]{0,8})*[- /](?:[0-9]{2,5}[-/])*[0-9]{2,7}"#
+    static let reportPattern = #"(?=[A-Za-z0-9]*[A-Z][A-Za-z0-9]*[A-Z])[A-Z][A-Za-z0-9]{1,11}(?:[- /][A-Z][A-Za-z0-9]{0,8})*[- /](?:[0-9]{2,5}[-/])*[0-9]{2,7}"#
     static let month = #"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"#
     static func headerDate(_ text: String) -> String? {
         let value = text.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -35,7 +35,25 @@ struct TitleEvidence {
         return PDFExtraction.uniqueCapture(pattern, in: [value])?.replacingOccurrences(of: #"(?i)(\d)(?:st|nd|rd|th)\b"#, with: "$1", options: .regularExpression)
     }
     static func internalID(_ line: String) -> String? {
-        PDFExtraction.uniqueCapture(#"^\s*(LHCb(?:[- ](?:ANA|INT))?[- ](?:19|20)\d{2}[-–]\d{2,5})\s*$"#, in: [line]).map { "LHCb" + $0.dropFirst(4) }
+        let normalized = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"[\s‐‑‒–—−_/:\-]+"#, with: "-", options: .regularExpression)
+            .uppercased()
+        let pattern = #"^(?:NOTE-ID-|DOCUMENT-ID-)?LHC[B8]-(?:(ANA|INT)-)?((?:[12][9O0][0-9OX]{2})|(?:[789][0-9]))-([0-9OXY]{2,5})(?:-V[0-9.]+)?$"#
+        guard let expression = try? NSRegularExpression(pattern: pattern),
+              let hit = expression.firstMatch(in: normalized, range: NSRange(normalized.startIndex..., in: normalized)) else { return nil }
+        func part(_ index: Int) -> String? {
+            Range(hit.range(at: index), in: normalized).map { String(normalized[$0]).replacingOccurrences(of: "O", with: "0") }
+        }
+        let kind = part(1)
+        guard let year = part(2), let number = part(3),
+              kind != nil || (Int(year) != nil && Int(number) != nil) else { return nil }
+        return "LHCb" + (kind.map { "-" + $0 + "-" } ?? " ") + year + "-" + number
+    }
+    static func formulaLine(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (2...110).contains(t.count) && t.contains(where: \.isLetter)
+            && matches(t, #"[→↔±∓⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻₀-₉]|[α-ωΑ-Ω].*[+−-]"#)
+            && !matches(t, #"(?i)^(?:fig|table|eq|doi|arxiv|reference)\b"#)
     }
     static func rejected(_ value: String) -> Bool {
         let s = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -44,7 +62,7 @@ struct TitleEvidence {
         let folded = s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
         if matches(folded, #"(?i)^(?:universit(?:y|e|a|at)\b|ecole (?:doctorale|superieure)|doctoral school|docteur\b|doctorat\b|th[èe]se$|present[ée]e? (?:par|pour)|pour obtenir|specialit[ée]\b|institut(?:e)? (?:de|des|of)\b|facult[ée] (?:de|des)\b|soutenue?\b)"#) { return true }
         if headerDate(s) != nil || internalID(s) != nil || FrontPageMetadata.isHeader(s) || matches(s, #"^(?:"# + reportPattern + #")$"#) { return true }
-        return matches(s, #"(?i)^(?:untitled(?: document)?|title(?: of (?:the )?(?:paper|document))?|document(?: title)?|untitled presentation|slides|microsoft (?:word|powerpoint).{0,20}|contents|table of contents|front matter|copyright.*|(?:first|second|third|fourth|\d+(?:st|nd|rd|th)) edition|(?:19|20)\d{2}|[a-z]+ \d{4}|[a-z]+ \d+, \d{4})$|(?:\.(?:dvi|tex|pdf|docx?|pptx?|ps)$)|^(?:template\b|.*\b(?:paper|thesis|article|manuscript) template\b|10\.\d{4,9}/|[a-z.-]+/\d{7}|\d{4}\.\d{4,5}|ISBN\b|accepted by\b|submitted (?:to|for|in)\b|a (?:doctoral |master.s )?(?:thesis|dissertation) (?:submitted|presented)|in partial fulfi[l]+ment|(?:doctor|master|bachelor) of\b|research (?:note|report)$|(?:abstract|summary|keywords|figure|table|chapter \d+|introduction|edition)\s*[:.]|(?:prepared|written|edited|presented) by\b)|\b(?:university press|universit[yéà] (?:of|press)|department of|faculty of|institute of|laboratory for|organisation for nuclear research|accelerator cent(?:er|re)|collaboration:\s|degree of|all rights reserved)\b"#)
+        return matches(s, #"(?i)^(?:untitled(?: document)?|title(?: of (?:the )?(?:paper|document))?|document(?: title)?|untitled presentation|slides|microsoft (?:word|powerpoint).{0,20}|contents|table of contents|front matter|copyright.*|(?:first|second|third|fourth|\d+(?:st|nd|rd|th)) edition|(?:19|20)\d{2}|[a-z]+ \d{4}|[a-z]+ \d+, \d{4})$|(?:\.(?:dvi|tex|pdf|docx?|pptx?|ps)$)|^(?:template\b|.*\b(?:paper|thesis|article|manuscript) template\b|10\.\d{4,9}/|[a-z.-]+/\d{7}|\d{4}\.\d{4,5}|ISBN\b|accepted by\b|submitted (?:to|for|in)\b|a (?:doctoral |master.s )?(?:thesis|dissertation) (?:submitted|presented)|in partial fulfi[l]+ment|(?:doctor|master|bachelor) of\b|research (?:note|report)$|(?:abstract|summary|overview|references|bibliography|keywords|figure|table|chapter \d+|introduction|edition)\s*(?:[:.]|$)|(?:prepared|written|edited|presented) by\b)|\b(?:university press|universit[yéà] (?:of|press)|department of|faculty of|institute of|laboratory for|organisation for nuclear research|accelerator cent(?:er|re)|collaboration:\s|degree of|all rights reserved)\b"#)
     }
 
     static func matches(_ text: String, _ pattern: String) -> Bool {
@@ -194,6 +212,17 @@ struct TitleEvidence {
             guard !text.isEmpty else { continue }
             result.append(Line(text: text, box: rect, size: size, bold: boldCount > attr.length / 2, ocr: false))
         }
+        // A PDF content stream may paint later lines first. Order baselines geometrically
+        // before attaching scripts and grouping the title. Keep fragments on a baseline left-to-right.
+        result.sort { $0.box.midY > $1.box.midY }
+        var start = 0
+        while start < result.count {
+            let top = result[start]
+            var end = start + 1
+            while end < result.count, top.box.midY - result[end].box.midY < min(top.size,result[end].size) * 0.26 { end += 1 }
+            result[start..<end].sort { $0.box.minX < $1.box.minX }
+            start = end
+        }
         // PDFKit may return a subscript as a separate line after the following prose.
         // Attach only a small glyph sharing the end position of a larger fragment.
         var detached: Set<Int> = []
@@ -248,12 +277,12 @@ struct TitleEvidence {
             let prominent = ratio >= 1.12 || line.bold || (line.ocr && ratio >= 1.07)
             if prominent || label != nil {
                 var previous = line
-                for next in lines.dropFirst(i + 1).prefix(3) {
+                for next in lines.dropFirst(i + 1).prefix(6) {
                     let gap = previous.box.midY - next.box.midY
-                    guard gap > 0, gap < max(1, previous.size) * 1.85,
-                          abs(next.size - line.size) < max(0.6, line.size * 0.11), next.bold == line.bold,
+                    guard gap > 0, gap < max(1, previous.size) * (formulaLine(next.text) ? 2.35 : 1.95),
+                          abs(next.size - line.size) < max(0.6, line.size * (formulaLine(next.text) ? 0.32 : 0.13)), next.bold == line.bold || formulaLine(next.text),
                           abs(next.box.midX - line.box.midX) < bounds.width * 0.18 || abs(next.box.minX - line.box.minX) < 12,
-                          !rejected(next.text), !person(next.text) || next.bold,
+                          (!rejected(next.text) || formulaLine(next.text)), !person(next.text) || next.bold || formulaLine(next.text),
                           !next.text.lowercased().contains(" and ") || !next.text.components(separatedBy: " and ").allSatisfy(person)
                     else { break }
                     text += " " + next.text

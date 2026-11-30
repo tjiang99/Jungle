@@ -139,6 +139,8 @@ struct RepairActions: View {
     let items: [Material]
     var body: some View {
         Menu("Repair Selected Records") {
+            Button("Identify and Repair Locally…") { model.identificationRequest = IdentificationRequest(items:items) }
+            Divider()
             ForEach([RepairMode.title, .metadata, .classification], id: \.self) { mode in
                 Button(mode.rawValue + "…") { model.repair = RepairRequest(items: items, mode: mode) }
             }

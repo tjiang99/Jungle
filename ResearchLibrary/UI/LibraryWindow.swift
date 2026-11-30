@@ -89,6 +89,7 @@ struct LibraryWindow: View {
             Button("Cancel", role: .cancel) {}
         } message: { items in Text("Future searches may send the query you see to public bibliography providers for these " + String(items.count) + " records. PDFs and summaries stay on this Mac.") }
         .sheet(isPresented: $model.showHealth) { LibraryHealth(model:model) }
+        .sheet(item: $model.identificationRequest) { IdentificationSheet(model:model, request:$0) }
         .sheet(item: $model.repair) { RepairSheet(model: model, request: $0) }
         .sheet(item: $model.batchCitation) { BatchCitationSheet(model: model, request: $0) }
         .sheet(item: $model.lookupItem) { item in
@@ -266,7 +267,7 @@ struct LibraryWindow: View {
                                         .help("Citation: " + cite.summary)
                                 }
                             }
-                            if !model.matchingIDs.contains(item.id) && !item.reviewReasons.isEmpty {
+                            if !model.matchingIDs.contains(item.id) && item.needsCitationDecision {
                                 Image(systemName: "checklist").help(item.reviewReasons.joined(separator: " · "))
                             }
                             if item.pdfPath != nil || item.location != nil { Image(systemName: "paperclip") }

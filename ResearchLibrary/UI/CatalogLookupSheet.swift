@@ -51,7 +51,7 @@ struct CatalogLookupSheet: View {
             }
 
             if item.metadata.workflow == .analysis {
-                Label("This document is an Analysis note. Internal titles and note IDs are not prefilled automatically. Search only with public bibliographic information.", systemImage: "lock.shield")
+                Label("This document is an Analysis note. Its identification and citation tools are local.", systemImage: "lock.shield")
                     .font(.caption).foregroundStyle(.orange)
             }
 
@@ -74,7 +74,7 @@ struct CatalogLookupSheet: View {
                 Button(exactInput ? "Look Up Identifier" : "Search Public Sources", action: search)
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("searchPublic")
-                    .disabled(loading || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(PublicIdentifier.isInternalMetadata(item.metadata) || loading || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if loading {
                     ProgressView().controlSize(.small)
                     Button("Cancel") { job?.cancel(); loading = false; status = "Cancelled" }
@@ -291,7 +291,9 @@ struct CatalogLookupSheet: View {
                 defer { loading = false }
                 do {
                     let catalog = PublicCatalog()
-                    let discovery = try await catalog.discover(query: query, authors: authors, localMetadata: item.metadata)
+                    guard let store = model.store else { throw DisclosureError.unavailable }
+                    let evidence = try await store.lookupEvidence(for: item)
+                    let discovery = try await catalog.discover(query: query, authors: authors, localMetadata: evidence)
                     try Task.checkCancellation()
                     results = discovery.candidates
                     switch discovery.outcome {

@@ -340,7 +340,8 @@ struct LibraryHealth: View {
                     }
                     Button("Review Pending Metadata") {
                         model.showHealth = false
-                        model.scope = .unreviewed
+                        model.scope = .all
+                        model.filters.attention = .title
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }

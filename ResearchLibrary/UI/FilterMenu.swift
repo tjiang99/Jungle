@@ -1,12 +1,29 @@
 import SwiftUI
 
+enum LibraryAttention: String, CaseIterable {
+    case unclassified = "Unclassified", authorization = "Awaiting public lookup permission"
+    case failed = "Lookup failed", title = "Check local title", missing = "Missing PDF", note = "No linked note", restricted = "Potentially private"
+    func includes(_ item: Material) -> Bool {
+        switch self {
+        case .unclassified: return item.metadata.kind == .unclassified
+        case .authorization: return !PublicIdentifier.isInternalMetadata(item.metadata) && BibTeX.assess(item).status == .notAuthorized
+        case .failed: return BibTeX.assess(item).status == .lookupFailed
+        case .title: return item.usesFilename || item.metadata.pendingFields?.contains("title") == true
+        case .missing: return item.location?.state == .missing || (item.pdfPath == nil && item.location == nil)
+        case .note: return item.metadata[.notePath].isEmpty
+        case .restricted: return item.metadata.identification?.disposition == .potentiallyPrivate
+        }
+    }
+}
+
 struct CatalogFilters: Equatable {
+    var attention: LibraryAttention?
     var type: String?
     var reading: String?
     var collection: String?
     var tag: String?
     func includes(_ item: Material) -> Bool {
-        (type == nil || type == item.metadata.typeName)
+        (attention?.includes(item) ?? true) && (type == nil || type == item.metadata.typeName)
             && (reading == nil || reading == item.reading.rawValue)
             && (collection.map { Scope.collection($0).includes(item) } ?? true)
             && (tag.map(item.metadata.tags.contains) ?? true)
@@ -21,6 +38,12 @@ struct FilterMenu: View {
             picker("Reading status", choices: ReadingState.allCases.map(\.rawValue), selection: $model.filters.reading)
             picker("Collection", choices: model.scopeCounts.keys.compactMap { if case .collection(let name) = $0 { return name }; return nil }, selection: $model.filters.collection)
             picker("Tag", choices: model.scopeCounts.keys.compactMap { if case .tag(let name) = $0 { return name }; return nil }, selection: $model.filters.tag)
+            Menu("Library checks") {
+                Picker("Library checks", selection: $model.filters.attention) {
+                    Text("Any").tag(LibraryAttention?.none)
+                    ForEach(LibraryAttention.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
+                }.pickerStyle(.inline).labelsHidden()
+            }
             Divider()
             Button("Clear Filters") { model.filters = CatalogFilters() }
         } label: {

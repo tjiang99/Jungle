@@ -4,7 +4,14 @@ import XCTest
 
 final class AnalysisFlowTests: XCTestCase {
     @MainActor func testAnalysisNoteReviewAndExplicitVaultCreation() throws {
+        try exerciseCover(draft:false)
+    }
+    @MainActor func testPlaceholderDraftTitleAndReviewQueue() throws {
+        try exerciseCover(draft:true)
+    }
+    @MainActor private func exerciseCover(draft: Bool) throws {
         continueAfterFailure = false
+        let expectedTitle = draft ? "Measurement of the calibration K⁰ → π⁰ in a synthetic sample" : "Synthetic detector note"
         let fm = FileManager.default
         let parent = fm.temporaryDirectory.appendingPathComponent("RLNoteUI-\(UUID())")
         let library = parent.appendingPathComponent("Library", isDirectory: true)
@@ -16,8 +23,9 @@ final class AnalysisFlowTests: XCTestCase {
         let source = parent.appendingPathComponent("Note.pdf")
         let pdf = try XCTUnwrap(CGContext(source as CFURL, mediaBox: &bounds, nil))
         pdf.beginPDFPage(nil)
-        for (i, line) in ["LHCb-ANA-2026-012 v3", "Title: Synthetic detector note", "Summary", "A fictional overview."].enumerated() {
-            let text = NSAttributedString(string: line, attributes: [.font: NSFont.systemFont(ofSize: 15)])
+        let lines = draft ? ["LHCb-ANA-20XX-YYY","Measurement of the calibration","K⁰ → π⁰","in a synthetic sample","Abstract","A fictional overview."] : ["LHCb-ANA-2026-012 v3", "Title: Synthetic detector note", "Summary", "A fictional overview."]
+        for (i, line) in lines.enumerated() {
+            let text = NSAttributedString(string: line, attributes: [.font: draft && (1...3).contains(i) ? NSFont.boldSystemFont(ofSize:22) : NSFont.systemFont(ofSize:15)])
             pdf.textPosition = CGPoint(x: 24, y: 560 - i * 28)
             CTLineDraw(CTLineCreateWithAttributedString(text), pdf)
         }
@@ -43,10 +51,10 @@ final class AnalysisFlowTests: XCTestCase {
         choose(["Note.pdf", "Note"], "Review PDF")
         let identifier = app.textFields["field-noteID"]
         XCTAssertTrue(identifier.waitForExistence(timeout: 8))
-        XCTAssertEqual(identifier.value as? String, "LHCb-ANA-2026-012")
-        XCTAssertEqual(app.textFields["field-revisionLabel"].value as? String, "v3")
+        XCTAssertEqual(identifier.value as? String, draft ? "LHCb-ANA-20XX-YYY" : "LHCb-ANA-2026-012")
+        if !draft { XCTAssertEqual(app.textFields["field-revisionLabel"].value as? String, "v3") }
         XCTAssertFalse(app.textFields["field-doi"].exists)
-        capture("analysis-review", app.windows["library"])
+        capture(draft ? "045-placeholder-title" : "analysis-review", app.windows["library"])
         app.buttons["saveMetadata"].click()
         XCTAssertTrue(app.staticTexts["pageCounter"].waitForExistence(timeout: 8))
         app.menuButtons["noteActions"].click()
@@ -55,10 +63,15 @@ final class AnalysisFlowTests: XCTestCase {
         let create = app.buttons["Create Note"]
         XCTAssertTrue(create.waitForExistence(timeout: 8))
         create.click()
-        XCTAssertTrue(app.links["Synthetic detector note.md"].waitForExistence(timeout: 8))
-        let note = try String(contentsOf: vault.appendingPathComponent("Synthetic detector note.md"), encoding: .utf8)
-        XCTAssertTrue(note.contains("Synthetic detector note"))
+        XCTAssertTrue(app.links[expectedTitle + ".md"].waitForExistence(timeout: 8))
+        let note = try String(contentsOf: vault.appendingPathComponent(expectedTitle + ".md"), encoding: .utf8)
+        XCTAssertTrue(note.contains(expectedTitle))
         XCTAssertTrue(note.contains("Managed PDF"))
         XCTAssertEqual(try Data(contentsOf: existing), Data("Keep this note.".utf8))
+        if draft {
+            let queue = app.staticTexts["Needs review"].firstMatch
+            XCTAssertTrue(queue.exists); queue.click()
+            XCTAssertFalse(app.staticTexts[expectedTitle].firstMatch.exists)
+        }
     }
 }

@@ -342,6 +342,7 @@ struct BatchCitationSheet: View {
         task = Task {
             defer { running = false }
             do {
+                _ = try await store.lookupEvidence(for: rows[idx].item)
                 let completed = try await PublicCatalog().complete(cand)
                 let latest = try await store.records().first(where: { $0.id == rows[idx].item.id }) ?? rows[idx].item
                 var toApply = completed.defaults(for: latest.metadata)

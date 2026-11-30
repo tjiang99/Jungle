@@ -38,7 +38,10 @@ struct MaterialDetail: View {
                     .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Reading status, \(item.reading.rawValue)").accessibilityIdentifier("readingMenu")
                 }
                 ScientificTitle(value: item.displayTitle, size: 20).help(item.displayTitle).font(.title2.weight(.semibold)).lineLimit(3).textSelection(.enabled)
-                if item.usesFilename { Text("Unverified filename · review the title").font(.caption).foregroundStyle(.secondary) }
+                if item.usesFilename { Text("Filename fallback · check the printed title").font(.caption).foregroundStyle(.secondary) }
+                else if item.metadata.workflow == .analysis && item.metadata.pendingFields?.contains("title") == true {
+                    Label("Printed title awaiting confirmation", systemImage:"text.magnifyingglass").font(.caption).foregroundStyle(.secondary)
+                }
                 let byline = (item.metadata.authors + [item.metadata[.year]]).filter { !$0.isEmpty }.joined(separator: " · ")
                 if !byline.isEmpty { Text(byline).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
 
@@ -77,9 +80,11 @@ struct MaterialDetail: View {
                         .accessibilityIdentifier("citationStatusBadge")
                     }
                     Spacer(minLength: 4)
+                    if !PublicIdentifier.isInternalMetadata(item.metadata) {
                     Button { model.lookupItem = item } label: { Label("Find Online…", systemImage: "magnifyingglass") }
                         .fixedSize()
                         .help("Find Reference Online…").accessibilityIdentifier("findReferenceOnline")
+                    }
                     Menu {
                         if !item.metadata[.notePath].isEmpty { Button("Open Linked Note") { model.openNote(item) } }
                         if model.connection != nil {
@@ -195,8 +200,9 @@ struct MaterialDetail: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 13) {
                         RepairActions(model: model, items: [item])
-                        Group {
-                            Button("Find Reference Online…") { model.lookupItem = item }.accessibilityIdentifier("fetchMetadata")
+                        if !PublicIdentifier.isInternalMetadata(item.metadata) {
+                            Button("Find Reference Online…") { model.lookupItem = item }
+                                .accessibilityIdentifier("fetchMetadata")
                         }
                         information(.title)
                         if !item.metadata[.sourceTitle].isEmpty { information(.sourceTitle) }
@@ -344,7 +350,7 @@ struct MaterialDetail: View {
             .buttonStyle(.borderedProminent)
             .accessibilityIdentifier("retryAutoMatch")
         }
-        Button("Find Reference Online…") { model.lookupItem = item }
+        if !PublicIdentifier.isInternalMetadata(item.metadata) { Button("Find Reference Online…") { model.lookupItem = item } }
         if item.metadata[.bibtex].isEmpty {
             Button("Generate BibTeX…") { model.repair = RepairRequest(items: [item], mode: .generate) }
                 .help("Generate a local BibTeX entry from confirmed metadata fields.")

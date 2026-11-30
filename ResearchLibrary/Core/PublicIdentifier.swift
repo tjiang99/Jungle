@@ -18,7 +18,7 @@ struct PublicIdentifier: Hashable {
     }
 
     static func isInternalMetadata(_ m: Metadata) -> Bool {
-        if m.category == .analysis || m.kind == .analysis || !m[.noteID].isEmpty { return true }
+        if m.identification?.restrictsLookup == true || m.workflow == .analysis || m.category == .analysis || m.kind == .analysis || !m[.noteID].isEmpty { return true }
         if TitleEvidence.internalID(m[.reportNumber]) != nil { return true }
         return TitleEvidence.matches([m[.title], m[.reportNumber], m[.type]].joined(separator: " "),
                                      #"(?i)\b(?:internal (?:analysis |research )?note|analysis note|LHCb-(?:ANA|INT)-)"#)
@@ -64,6 +64,7 @@ struct PublicIdentifier: Hashable {
     }
 
     static func forBatch(_ m: Metadata) -> Self? {
+        guard !isInternalMetadata(m) else { return nil }
         if m.publicLookupAllowed == true {
             for field in [Field.arxiv, .doi, .inspire, .isbn, .reportNumber] where !m[field].isEmpty {
                 if field == .isbn, let isbn = m.normalizedISBNs.first {

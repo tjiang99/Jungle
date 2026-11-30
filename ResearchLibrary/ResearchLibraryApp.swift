@@ -38,6 +38,9 @@ struct ResearchLibraryApp: App {
             CommandMenu("References") {
                 ManagementActions(model: workspace, items: workspace.visible.filter { workspace.selectionIDs.contains($0.id) }, shortcuts: true).disabled(unavailable)
                 Divider()
+                Button("Identify and Repair Current View…") {
+                    workspace.identificationRequest = IdentificationRequest(items:workspace.visible)
+                }.disabled(unavailable || workspace.visible.isEmpty)
                 Button("Authorize & Auto-Match Current View…") {
                     workspace.batchCitation = BatchCitationRequest(items: workspace.visible)
                 }.disabled(unavailable || workspace.scope == .deleted || workspace.visible.isEmpty)

@@ -124,22 +124,13 @@ enum AutoMatchEngine {
             return .notAuthorized
         }
 
-        // Local-only PDF evidence refresh for records imported under older versions (never uploads PDF contents)
-        if let pdfURL {
-            let needsID = PublicIdentifier.options(m, includePending: true).allSatisfy { $0.field == .title }
-            let needsCreator = m.authors.isEmpty && m[.collaboration].isEmpty
-            if needsID || needsCreator {
-                if let ext = try? PDFExtraction.inspect(pdfURL, originalName: item.originalName).metadata,
-                   !PublicIdentifier.isInternalMetadata(ext) {
-                    for f in [Field.doi, .arxiv, .isbn, .reportNumber, .edition, .collaboration] where m[f].isEmpty && !ext[f].isEmpty {
-                        m[f] = ext[f]
-                    }
-                    if m.authors.isEmpty && !ext.authors.isEmpty { m.authors = ext.authors }
-                    if (m[.title].isEmpty || TitleEvidence.rejected(m[.title])) && !ext[.title].isEmpty && !TitleEvidence.rejected(ext[.title]) {
-                        m[.title] = ext[.title]
-                    }
-                }
-            }
+        do {
+            m = try DocumentIdentity.lookupEvidence(for: item, pdf: pdfURL)
+        } catch DisclosureError.restricted {
+            return .notRequired
+        } catch {
+            try Task.checkCancellation()
+            return .lookupFailed(reason: "Local PDF unavailable", detail: error.localizedDescription, isNetworkError: false)
         }
 
         let route = preferredRoute(for: m)

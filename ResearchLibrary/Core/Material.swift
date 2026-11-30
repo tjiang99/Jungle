@@ -76,11 +76,12 @@ enum Workflow: String, Codable, CaseIterable {
 }
 
 struct Metadata: Codable, Equatable {
+    var identification: DocumentIdentity?
     var workflowOverride: Workflow?
     var publicLookupAllowed: Bool?
     var providerEvidence: [String: String]?
     var workflow: Workflow {
-        workflowOverride ?? (category == .analysis || kind == .analysis || !self[.noteID].isEmpty ||
+        workflowOverride ?? (identification?.disposition == .internalNote || category == .analysis || kind == .analysis || !self[.noteID].isEmpty ||
             TitleEvidence.internalID(self[.reportNumber]) != nil ? .analysis : .reference)
     }
     var acknowledgedMissing: Set<String>?
@@ -132,6 +133,13 @@ struct Material: Identifiable, Equatable {
     var usesFilename: Bool {
         let title = metadata[.title].trimmingCharacters(in: .whitespacesAndNewlines)
         return title.isEmpty || (metadata.pendingFields?.contains("title") == true && TitleEvidence.rejected(title))
+    }
+
+    var needsCitationDecision: Bool {
+        guard metadata.workflow == .reference, !PublicIdentifier.isInternalMetadata(metadata) else { return false }
+        let assessment = BibTeX.assess(self)
+        guard metadata.publicLookupAllowed == true || !metadata[.bibtex].isEmpty else { return false }
+        return assessment.status == .needsReview && assessment.needsUserDecision && assessment.reason != "Awaiting bibliographic match"
     }
 
     var reviewReasons: [String] {
@@ -189,11 +197,12 @@ protocol SummaryProvider {
 // the more precise v0.4.1 provenance alongside it so a repaired catalog can reopen in v0.4.
 extension Metadata {
     private enum Keys: String, CodingKey {
-        case workflowOverride, publicLookupAllowed, providerEvidence
+        case identification, workflowOverride, publicLookupAllowed, providerEvidence
         case fields, authors, collections, tags, origins, preciseOrigins, titleCandidates, pendingFields, acknowledgedMissing
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
+        identification = try c.decodeIfPresent(DocumentIdentity.self, forKey: .identification)
         workflowOverride = try c.decodeIfPresent(Workflow.self, forKey: .workflowOverride)
         publicLookupAllowed = try c.decodeIfPresent(Bool.self, forKey: .publicLookupAllowed)
         providerEvidence = try c.decodeIfPresent([String: String].self, forKey: .providerEvidence)
@@ -210,6 +219,7 @@ extension Metadata {
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
+        try c.encodeIfPresent(identification, forKey: .identification)
         try c.encodeIfPresent(workflowOverride, forKey: .workflowOverride)
         try c.encodeIfPresent(publicLookupAllowed, forKey: .publicLookupAllowed)
         try c.encodeIfPresent(providerEvidence, forKey: .providerEvidence)

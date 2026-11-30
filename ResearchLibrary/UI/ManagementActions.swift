@@ -60,7 +60,7 @@ struct ManagementActions: View {
                             Button("Authorize & Auto-Match") { model.authorizeAndAutoMatch([item]) }
                         }
                     }
-                    Button("Find Reference Online…") { model.lookupItem = item }
+                    if !PublicIdentifier.isInternalMetadata(item.metadata) { Button("Find Reference Online…") { model.lookupItem = item } }
                     if item.metadata[.bibtex].isEmpty {
                         Button("Generate BibTeX…") { model.repair = RepairRequest(items: [item], mode: .generate) }
                     }

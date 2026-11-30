@@ -23,7 +23,10 @@ enum DocumentClassification {
         }
         put(.edition, capture(edition, in: text))
         put(.isbn, capture(#"(?i)\bISBN(?:-1[03])?\s*:?\s*([\dX](?:[- ]?[\dX]){9,12})(?!\d)"#, in: text))
-        let headerLines = Array((openings.first ?? []).prefix(14))
+        let opening = openings.first ?? []
+        let headerLines = Array(PDFExtraction.frontMatter(opening.joined(separator: "\n")).prefix(22))
+        let identity = DocumentIdentity.classify(opening)
+        m.identification = identity
         let ids = Set(headerLines.compactMap(TitleEvidence.internalID))
         if ids.count == 1, let id = ids.first {
             put(.noteID, id)
@@ -38,7 +41,7 @@ enum DocumentClassification {
         let journal = !m[.journal].isEmpty || !m[.publicationReference].isEmpty
         if journal { put(.publicationStatus, text.localizedCaseInsensitiveContains("accepted by") ? "Accepted" : "Published") }
         var type: MaterialType?
-        if !m[.noteID].isEmpty || TitleEvidence.matches(text, #"(?im)^(?:(?:internal|collaboration) (?:analysis )?note|(?:LHCb )?analysis note)\b"#) { type = .analysis }
+        if identity.disposition == .internalNote { type = .analysis }
         else if TitleEvidence.matches(text, thesis) {
             type = .thesis
             put(.degree, capture(#"(?i)\b(doctor of philosophy|master of (?:science|arts|engineering)|ph\.?d\.?|doctoral thesis|master.s thesis|docteur|doctorat|dottorato|doctorado)\b"#, in: text))

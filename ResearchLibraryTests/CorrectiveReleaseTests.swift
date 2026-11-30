@@ -86,6 +86,8 @@ final class CorrectiveReleaseTests: XCTestCase {
         var m = Metadata(); m[.type] = MaterialType.analysis.rawValue; m[.arxiv] = "hep-ph/0508047"; m.pendingFields = ["arxiv"]
         XCTAssertNil(PublicIdentifier.forBatch(m))
         m.publicLookupAllowed = true
+        XCTAssertNil(PublicIdentifier.forBatch(m))
+        m[.type] = MaterialType.preprint.rawValue
         XCTAssertEqual(PublicIdentifier.forBatch(m)?.value,"hep-ph/0508047")
         XCTAssertThrowsError(try DiscoveryQuery.parse("9781009401490",authors:""))
         guard case .search(let url,_,false) = try DiscoveryQuery.parse("https://publisher.example/book?q=secret",authors:"") else { return XCTFail() }
