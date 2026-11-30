@@ -51,66 +51,25 @@ struct MaterialDetail: View {
                 if !item.metadata[.notePath].isEmpty {
                     Button { model.openNote(item) } label: { Label(item.metadata[.notePath], systemImage: "doc.text") }.buttonStyle(.link)
                 }
-                HStack(spacing: 8) {
-                    Picker("View", selection: $tab) {
-                        ForEach(item.metadata.workflow == .analysis && item.metadata[.bibtex].isEmpty ? ["PDF", "Overview", "Metadata"] : ["PDF", "Overview", "Metadata", "Citation"], id: \.self) { Text($0) }
-                    }.pickerStyle(.menu).labelsHidden().fixedSize().accessibilityIdentifier("detailTab")
-                    let isMatching = model.matchingIDs.contains(item.id)
-                    let assessment = BibTeX.assess(item, isMatching: isMatching)
-                    if item.metadata.workflow == .reference {
-                        Button {
-                            tab = "Citation"
-                        } label: {
-                            HStack(spacing: 4) {
-                                if isMatching {
-                                    ProgressView().controlSize(.mini)
-                                } else {
-                                    Image(systemName: assessment.status.symbol)
-                                }
-                                Text(assessment.status.rawValue).lineLimit(1)
-                            }
-                            .font(.caption.weight(.medium))
-                            .fixedSize()
-                            .padding(.horizontal, 7).padding(.vertical, 2)
-                            .background(citationColor(assessment.status).opacity(0.14), in: Capsule())
-                            .foregroundStyle(citationColor(assessment.status))
-                        }
-                        .buttonStyle(.plain)
-                        .help(assessment.summary + " — " + assessment.nextAction)
-                        .accessibilityIdentifier("citationStatusBadge")
-                    }
-                    Spacer(minLength: 4)
-                    if !PublicIdentifier.isInternalMetadata(item.metadata) {
-                    Button { model.lookupItem = item } label: { Label("Find Online…", systemImage: "magnifyingglass") }
-                        .fixedSize()
-                        .help("Find Reference Online…").accessibilityIdentifier("findReferenceOnline")
-                    }
-                    Menu {
-                        if !item.metadata[.notePath].isEmpty { Button("Open Linked Note") { model.openNote(item) } }
-                        if model.connection != nil {
-                            Button("Create Note") { model.createConnectedNote(item) }
-                            Button("Link Existing Note…") { model.linkConnectedNote(item) }
-                            if !item.metadata[.notePath].isEmpty { Button("Reveal Note in Finder") { model.revealConnectedNote(item) } }
-                        } else if item.location != nil {
-                            Button("Create Mirrored Note") { model.noteAction(item, .create) }
-                            Button("Link Existing Note…") { model.chooseNote(item) }
-                            Button("Update Managed Properties") { model.noteAction(item, .refresh) }
-                        } else {
-                        Button("Link Existing Note…") { model.linkNote(item, create: false) }
-                        Button("Create Note from Template…") { model.linkNote(item, create: true) }
-                        }
-                        Divider()
-                        Button("Connect Obsidian…") { model.showConnection = true }
-                    } label: { Label("Note", systemImage: "link") }.fixedSize().accessibilityIdentifier("noteActions")
-                    Button { model.edit(item) } label: { Label("Edit", systemImage: "pencil") }
-                        .fixedSize()
-                        .help("Edit metadata").accessibilityIdentifier("editMetadata")
+                ViewThatFits(in:.horizontal) {
+                    detailActions.labelStyle(.titleAndIcon)
+                    detailActions.labelStyle(.iconOnly)
                 }.padding(.top, 5)
             }.padding(16)
             Divider()
             switch tab {
             case "PDF":
-                if let url { PDFReader(url: url, preferences: model.preferences, recordID: item.id) { title in model.performIndexWork { try await $0.confirmTitle(title, for: item) } } }
+                if let url { PDFReader(url: url, preferences: model.preferences, recordID: item.id, target:model.readerTarget, didJump: { token in
+                    if model.readerTarget?.token == token { model.readerTarget = nil }
+                }, find: { model.searchRequest = SearchRequest(document:item.id) }, recognize: { page in
+                    guard let index = model.textIndex, let store = model.store else { return }
+                    Task {
+                        do {
+                            try await Task.detached(priority:.utility) { try index.recognizePage(page,item:item,store:store) }.value
+                            model.refreshTextIndex()
+                        } catch { model.message = error.localizedDescription }
+                    }
+                }) { title in model.performIndexWork { try await $0.confirmTitle(title, for: item) } } }
                 else { ContentUnavailableView("No PDF attached", systemImage: "doc") }
             case "Overview":
                 VStack(alignment:.leading,spacing:8) {
@@ -231,8 +190,70 @@ struct MaterialDetail: View {
                 }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onChange(of: model.readerTarget, initial:true) { _, target in
+            guard let target, target.document == item.id else { return }
+            tab = target.page > 0 ? "PDF" : "Metadata"
+        }
         .onChange(of: item.metadata.workflow) { _, workflow in
             if workflow == .analysis && item.metadata[.bibtex].isEmpty && tab == "Citation" { tab = "Metadata" }
+        }
+    }
+
+    private var detailActions: some View {
+        HStack(spacing: 8) {
+            Picker("View", selection: $tab) {
+                ForEach(item.metadata.workflow == .analysis && item.metadata[.bibtex].isEmpty ? ["PDF", "Overview", "Metadata"] : ["PDF", "Overview", "Metadata", "Citation"], id: \.self) { Text($0) }
+            }.pickerStyle(.menu).labelsHidden().fixedSize().accessibilityIdentifier("detailTab")
+            let isMatching = model.matchingIDs.contains(item.id)
+            let assessment = BibTeX.assess(item, isMatching: isMatching)
+            if item.metadata.workflow == .reference {
+                Button {
+                    tab = "Citation"
+                } label: {
+                    HStack(spacing: 4) {
+                        if isMatching {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: assessment.status.symbol)
+                        }
+                        Text(assessment.status.rawValue).lineLimit(1)
+                    }
+                    .font(.caption.weight(.medium))
+                    .fixedSize()
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(citationColor(assessment.status).opacity(0.14), in: Capsule())
+                    .foregroundStyle(citationColor(assessment.status))
+                }
+                .buttonStyle(.plain)
+                .help(assessment.summary + " — " + assessment.nextAction)
+                .accessibilityIdentifier("citationStatusBadge")
+            }
+            Spacer(minLength: 4)
+            if !PublicIdentifier.isInternalMetadata(item.metadata) {
+            Button { model.lookupItem = item } label: { Label("Find Online…", systemImage: "magnifyingglass") }
+                .fixedSize()
+                .help("Find Reference Online…").accessibilityIdentifier("findReferenceOnline")
+            }
+            Menu {
+                if !item.metadata[.notePath].isEmpty { Button("Open Linked Note") { model.openNote(item) } }
+                if model.connection != nil {
+                    Button("Create Note") { model.createConnectedNote(item) }
+                    Button("Link Existing Note…") { model.linkConnectedNote(item) }
+                    if !item.metadata[.notePath].isEmpty { Button("Reveal Note in Finder") { model.revealConnectedNote(item) } }
+                } else if item.location != nil {
+                    Button("Create Mirrored Note") { model.noteAction(item, .create) }
+                    Button("Link Existing Note…") { model.chooseNote(item) }
+                    Button("Update Managed Properties") { model.noteAction(item, .refresh) }
+                } else {
+                Button("Link Existing Note…") { model.linkNote(item, create: false) }
+                Button("Create Note from Template…") { model.linkNote(item, create: true) }
+                }
+                Divider()
+                Button("Connect Obsidian…") { model.showConnection = true }
+            } label: { Label("Note", systemImage: "link") }.fixedSize().accessibilityIdentifier("noteActions")
+            Button { model.edit(item) } label: { Label("Edit", systemImage: "pencil") }
+                .fixedSize()
+                .help("Edit metadata").accessibilityIdentifier("editMetadata")
         }
     }
 
@@ -391,7 +412,39 @@ private struct PDFReader: View {
     let url: URL
     let preferences: UserDefaults
     let recordID: UUID
+    let target: ReaderTarget?
+    let didJump: (UUID) -> Void
+    let find: () -> Void
+    let recognize: (Int) -> Void
     var confirm: (String) -> Void
+    @State private var navigate = false
+    @State private var typedPage = ""
+    @State private var outlines: [OutlineRow] = []
+    private struct OutlineRow: Identifiable { let id: Int; let title: String; let page: Int; let level: Int }
+    private func showNavigation(_ pdf: PDFDocument) {
+        typedPage = String(page)
+        var rows: [OutlineRow] = []
+        func append(_ node: PDFOutline, level: Int) {
+            guard level < 20, rows.count < 2000 else { return }
+            for i in 0..<node.numberOfChildren {
+                guard let child = node.child(at:i) else { continue }
+                if let p = (child.destination ?? (child.action as? PDFActionGoTo)?.destination)?.page {
+                    rows.append(OutlineRow(id:rows.count,title:child.label ?? "Section",page:pdf.index(for:p),level:level))
+                }
+                append(child,level:level+1)
+            }
+        }
+        if let root = pdf.outlineRoot { append(root,level:0) }
+        outlines = rows
+        navigate = true
+    }
+
+    private func savePosition() {
+        guard let pdf = reader.document, let dst = reader.currentDestination, let p = dst.page else { return }
+        let index = pdf.index(for:p)
+        guard (0..<pdf.pageCount).contains(index), dst.point.x.isFinite, dst.point.y.isFinite else { return }
+        preferences.set([Double(index),dst.point.x,dst.point.y],forKey:pageKey+".position")
+    }
     @State private var selecting = false
     @State private var selection: CGRect?
     @State private var titleDraft = ""
@@ -406,7 +459,9 @@ private struct PDFReader: View {
         Group {
             if let document {
                 VStack(spacing: 0) {
-                    NativePDF(reader: reader, document: document, initialPage: preferences.integer(forKey: pageKey))
+                    NativePDF(reader: reader, document: document, initialPage: preferences.integer(forKey:pageKey),
+                              position:preferences.array(forKey:pageKey+".position") as? [Double],
+                              target:target?.document == recordID ? target : nil, didJump:didJump)
                         .overlay {
                             if selecting {
                                 GeometryReader { geometry in
@@ -435,9 +490,36 @@ private struct PDFReader: View {
                         Button { reader.goToPreviousPage(nil) } label: { Image(systemName: "chevron.left") }
                             .disabled(page <= 1).accessibilityLabel("Previous page")
                         Text("Page \(page) of \(document.pageCount)").monospacedDigit().accessibilityIdentifier("pageCounter")
+                            .onTapGesture { showNavigation(document) }.help("Go to page or table of contents").popover(isPresented:$navigate) {
+                            VStack(alignment:.leading,spacing:10) {
+                                HStack {
+                                    TextField("Page",text:$typedPage).frame(width:65).textFieldStyle(.roundedBorder)
+                                    Button("Go") {
+                                        if let n = Int(typedPage), let p = document.page(at:n-1) { reader.go(to:p); navigate = false }
+                                    }.disabled(!(1...document.pageCount).contains(Int(typedPage) ?? 0)).keyboardShortcut(.defaultAction)
+                                }
+                                if !outlines.isEmpty {
+                                    Text("Contents").font(.headline)
+                                    List(outlines) { entry in
+                                        Button(entry.title) {
+                                            if let p = document.page(at:entry.page) { reader.go(to:p); navigate = false }
+                                        }.buttonStyle(.plain).padding(.leading,CGFloat(min(6,entry.level))*8)
+                                    }.frame(width:270,height:200)
+                                }
+                            }.padding()
+                        }
                         Button { reader.goToNextPage(nil) } label: { Image(systemName: "chevron.right") }
                             .disabled(page >= document.pageCount).accessibilityLabel("Next page")
-                        Spacer()
+                        Spacer(minLength:2)
+                        Menu {
+                            Button("Find in PDF…", action:find)
+                            Button("Recognize This Page for Search") { recognize(page) }
+                                .disabled(!(reader.currentPage?.string ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                            Button("Go to Page or Contents…") { showNavigation(document) }
+                            Button("Copy Selected Text") { reader.copy(nil) }.disabled(reader.currentSelection == nil)
+                            Button("Open in Default PDF App") { NSWorkspace.shared.open(url) }
+                            Button("Reveal PDF in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                        } label: { Image(systemName:"ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("PDF actions")
                         Menu(selecting ? "Cancel region" : "Use as Title") {
                             Button("Use Selected Text as Title…") {
                                 titleDraft = reader.currentSelection?.string?.split(whereSeparator: \.isWhitespace).joined(separator:" ") ?? ""
@@ -472,6 +554,11 @@ private struct PDFReader: View {
             if let result, !result.isLocked, result.pageCount > 0 { document = result }
             else { failed = true }
         }
+        .onDisappear { savePosition() }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.willResignActiveNotification)) { _ in savePosition() }
+        .onReceive(NotificationCenter.default.publisher(for:NSView.boundsDidChangeNotification)) { note in
+            if let clip = note.object as? NSClipView, clip === reader.documentView?.enclosingScrollView?.contentView { savePosition() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: reader)) { _ in
             if let doc = reader.document, let current = reader.currentPage {
                 let index = doc.index(for: current)
@@ -487,13 +574,28 @@ private struct NativePDF: NSViewRepresentable {
     let reader: PDFView
     let document: PDFDocument
     let initialPage: Int
+    let position: [Double]?
+    let target: ReaderTarget?
+    let didJump: (UUID) -> Void
+    final class Coordinator { var lastTarget: UUID? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> PDFView {
         reader.displayMode = .singlePageContinuous
         reader.displaysPageBreaks = true
         reader.document = document
         reader.autoScales = true
-        if let target = document.page(at: max(0, min(initialPage, document.pageCount - 1))) { reader.go(to: target) }
+        reader.documentView?.enclosingScrollView?.contentView.postsBoundsChangedNotifications = true
+        if let position, position.count == 3, position[0] == Double(initialPage), let page = document.page(at:initialPage) {
+            reader.go(to:PDFDestination(page:page,at:NSPoint(x:position[1],y:position[2])))
+        } else if let page = document.page(at:max(0,min(initialPage,document.pageCount-1))) { reader.go(to:page) }
+        jump(context.coordinator)
         return reader
     }
-    func updateNSView(_ nsView: PDFView, context: Context) {}
+    private func jump(_ coordinator: Coordinator) {
+        guard let target, target.page > 0, target.token != coordinator.lastTarget, let page = document.page(at:target.page-1) else { return }
+        coordinator.lastTarget = target.token
+        reader.go(to:page)
+        DispatchQueue.main.async { didJump(target.token) }
+    }
+    func updateNSView(_ nsView: PDFView, context: Context) { jump(context.coordinator) }
 }

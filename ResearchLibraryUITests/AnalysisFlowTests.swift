@@ -30,6 +30,12 @@ final class AnalysisFlowTests: XCTestCase {
             CTLineDraw(CTLineCreateWithAttributedString(text), pdf)
         }
         pdf.endPDFPage()
+        if draft {
+            pdf.beginPDFPage(nil)
+            pdf.textPosition = CGPoint(x:30,y:490)
+            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string:"Solenoid calibration at cryogenic temperature",attributes:[.font:NSFont.systemFont(ofSize:18)])),pdf)
+            pdf.endPDFPage()
+        }
         pdf.closePDF()
         let app = XCUIApplication()
         let suite = "org.researchlibrary.tests." + UUID().uuidString
@@ -69,6 +75,19 @@ final class AnalysisFlowTests: XCTestCase {
         XCTAssertTrue(note.contains("Managed PDF"))
         XCTAssertEqual(try Data(contentsOf: existing), Data("Keep this note.".utf8))
         if draft {
+            app.buttons["fullTextSearch"].click()
+            let query = app.textFields["fullTextQuery"]
+            XCTAssertTrue(query.waitForExistence(timeout:6))
+            query.typeText("solenoid calibration")
+            let result = app.buttons["textHit-2"]
+            XCTAssertTrue(result.waitForExistence(timeout:10))
+            capture("050-page-search",app.windows["library"])
+            result.click()
+            let counter = app.staticTexts["pageCounter"]
+            XCTAssertTrue(counter.waitForExistence(timeout:6))
+            let onSecondPage = NSPredicate(format:"value == %@ OR label == %@","Page 2 of 2","Page 2 of 2")
+            XCTAssertTrue(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:onSecondPage,object:counter)],timeout:8) == .completed)
+            capture("050-page-reader",app.windows["library"])
             let queue = app.staticTexts["Needs review"].firstMatch
             XCTAssertTrue(queue.exists); queue.click()
             XCTAssertFalse(app.staticTexts[expectedTitle].firstMatch.exists)

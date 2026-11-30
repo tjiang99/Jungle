@@ -36,6 +36,11 @@ struct ResearchLibraryApp: App {
                     .disabled(workspace.busy || workspace.editor != nil || workspace.batch != nil || workspace.lookupItem != nil || workspace.repair != nil || workspace.batchCitation != nil || workspace.showTemplate)
             }
             CommandMenu("References") {
+                Button("Search Library Text…") { workspace.searchRequest = SearchRequest() }
+                    .keyboardShortcut("f", modifiers:[.command,.shift]).disabled(unavailable)
+                Button("Find in PDF…") { workspace.searchRequest = SearchRequest(document:workspace.selectedID) }
+                    .keyboardShortcut("f").disabled(unavailable || workspace.selected.flatMap { workspace.store?.pdfURL(for:$0) } == nil)
+                Divider()
                 ManagementActions(model: workspace, items: workspace.visible.filter { workspace.selectionIDs.contains($0.id) }, shortcuts: true).disabled(unavailable)
                 Divider()
                 Button("Identify and Repair Current View…") {

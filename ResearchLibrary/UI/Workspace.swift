@@ -67,7 +67,15 @@ struct MatchingProgress: Equatable {
 final class Workspace: ObservableObject {
     @Published var identificationRequest: IdentificationRequest?
     @Published var store: LibraryStore?
-    @Published var records: [Material] = [] { didSet { rebuildCounts() } }
+    @Published var records: [Material] = [] { didSet { rebuildCounts(); refreshTextIndex() } }
+    @Published var textIndex: FullTextIndex?
+    @Published var indexCoverage: IndexCoverage?
+    @Published var indexRevision = 0
+    @Published var indexing = false
+    @Published var indexError: String?
+    @Published var searchRequest: SearchRequest?
+    @Published var readerTarget: ReaderTarget?
+    var indexTask: Task<Void, Never>?
     @Published var matchingIDs: Set<UUID> = [] { didSet { rebuildCounts() } }
     @Published var matchingProgress: MatchingProgress?
     private var matchingTask: Task<Void, Never>?
@@ -121,6 +129,7 @@ final class Workspace: ObservableObject {
     var selectionIDs: Set<UUID> { selection.ids }
     func select(_ ids: Set<UUID>) {
         guard ids != selection.ids else { return }
+        if let target = readerTarget, !ids.contains(target.document) { readerTarget = nil }
         let primary = ids.subtracting(selection.ids).first ?? selection.primary.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
         selection = Selection(primary: primary, ids: ids)
     }
@@ -253,6 +262,7 @@ final class Workspace: ObservableObject {
                 catalogID = openedCatalogID
                 connection = try await library.obsidianConnection()
                 lastBatch = nil
+                readerTarget = nil
                 store = library
                 records = contents
                 search = ""

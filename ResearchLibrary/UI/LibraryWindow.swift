@@ -12,7 +12,7 @@ struct LibraryWindow: View {
             if let store = model.store {
                 NavigationSplitView(columnVisibility: $visibility) {
                     sidebar(store: store)
-                        .navigationSplitViewColumnWidth(min: 150, ideal: 185, max: 260)
+                        .navigationSplitViewColumnWidth(min: 165, ideal: 190, max: 260)
                 } content: {
                     catalog.navigationSplitViewColumnWidth(min: 230, ideal: 310, max: 560)
                 } detail: {
@@ -88,6 +88,7 @@ struct LibraryWindow: View {
             Button("Allow for Selection") { model.setLookupPermission(items, true) }
             Button("Cancel", role: .cancel) {}
         } message: { items in Text("Future searches may send the query you see to public bibliography providers for these " + String(items.count) + " records. PDFs and summaries stay on this Mac.") }
+        .sheet(item:$model.searchRequest) { TextSearchSheet(model:model,request:$0) }
         .sheet(isPresented: $model.showHealth) { LibraryHealth(model:model) }
         .sheet(item: $model.identificationRequest) { IdentificationSheet(model:model, request:$0) }
         .sheet(item: $model.repair) { RepairSheet(model: model, request: $0) }
@@ -208,7 +209,8 @@ struct LibraryWindow: View {
                     .menuStyle(.borderlessButton).fixedSize().help("Sort materials")
                 }
                 HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Button { model.searchRequest = SearchRequest() } label: { Image(systemName:"text.magnifyingglass") }
+                        .buttonStyle(.plain).help("Search full text (⇧⌘F)").accessibilityLabel("Search full text").accessibilityIdentifier("fullTextSearch")
                     TextField("Search materials", text: $model.search).textFieldStyle(.plain)
                         .focused($searching).accessibilityIdentifier("catalogSearch")
                     if !model.search.isEmpty {
@@ -308,11 +310,13 @@ struct LibraryWindow: View {
                         .controlSize(.small)
                         .accessibilityIdentifier("batchFindReferences")
                     } else {
-                        let unverified = model.visible.filter { !$0.deleted && $0.metadata.workflow == .reference && BibTeX.assess($0).status != .ready }
-                        if !unverified.isEmpty {
-                            Button("Auto-Match…") {
-                                model.batchCitation = BatchCitationRequest(items: model.visible)
-                            }
+                        if model.visible.contains(where: { !$0.deleted && $0.metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata($0.metadata) && BibTeX.assess($0).status != .ready }) {
+                            Button { model.batchCitation = BatchCitationRequest(items:model.visible) } label: {
+                                ViewThatFits(in:.horizontal) {
+                                    Text("Auto-Match…").fixedSize()
+                                    Image(systemName:"text.magnifyingglass")
+                                }
+                            }.accessibilityLabel("Auto-Match…")
                             .controlSize(.small)
                             .help("Authorize public references and automatically resolve citations in this view")
                             .accessibilityIdentifier("scopeAutoMatch")
@@ -331,7 +335,7 @@ struct LibraryWindow: View {
         }
         .onChange(of: model.selectionIDs, initial: true) { _, ids in listSelection = ids }
         .onChange(of: listSelection) { _, ids in model.select(ids) }
-        .background { Button("Find") { searching = true }.keyboardShortcut("f").hidden() }
+        .background { Button("Filter Catalog") { searching = true }.keyboardShortcut("l").hidden() }
     }
 
     private func citationRowColor(_ status: CitationStatus) -> Color {
