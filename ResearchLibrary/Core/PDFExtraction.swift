@@ -79,7 +79,7 @@ enum PDFExtraction {
             result[.title] = title.text
             result.origins["title"] = title.origin
         }
-        let effectiveFrontLines = lines.isEmpty ? (evidence.openings.first ?? []) : lines
+        let effectiveFrontLines = lines.isEmpty ? frontMatter((evidence.openings.first ?? []).joined(separator: "\n")) : lines
         let effectivePages = pages.enumerated().map { idx, pageText in
             pageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (evidence.ocrText[idx] ?? "") : pageText
         }
@@ -130,7 +130,7 @@ enum PDFExtraction {
         return values.count == 1 ? values.first : nil
     }
 
-    private static func linesBeforeReferences(_ pages: [String]) -> [String] {
+    static func linesBeforeReferences(_ pages: [String]) -> [String] {
         let bibStop = #"^(?:(?:\d+(?:\.\d+)*[.)]?|[ivx]+\.)\s+)?(?:references|bibliography|works cited|literature cited)\b"#
         let refEntry = #"^\[\d+\]\s|^\d+\.\s+\p{Lu}\."#
         var result: [String] = []

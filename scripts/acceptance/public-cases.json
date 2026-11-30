@@ -236,6 +236,7 @@
   },
   {
     "id": "no-doi-kobayashi-maskawa",
+    "expectedReview": true,
     "category": "No embedded DOI / Classic",
     "route": "title+authors",
     "initialTitle": "CP-Violation in the Renormalizable Theory of Weak Interaction",

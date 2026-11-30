@@ -173,7 +173,8 @@ actor LibraryStore {
         let json = String(decoding: try JSONEncoder().encode(reviewed), as: UTF8.self)
         func write() throws {
             try db.execute("""
-            UPDATE materials SET metadata_json=?, reading=?, modified=?, revision=revision+1, verified=?, doi_key=?, arxiv_key=?
+            UPDATE materials SET metadata_json=json_patch(json_remove(metadata_json, \(Metadata.knownJSONPathsSQL)), ?),
+                                 reading=?, modified=?, revision=revision+1, verified=?, doi_key=?, arxiv_key=?
             WHERE id=? AND revision=? AND deleted=0
             """, [json, reading.rawValue, String(Date().timeIntervalSince1970), (confirmReview ? reviewed.pendingFields?.isEmpty != false : material.verified) ? "1" : "0", reviewed.identifier(.doi), reviewed.identifier(.arxiv), material.id.uuidString, String(material.revision)])
             guard db.changed == 1 else { throw LibraryError.message("The record changed in another window or process. Reopen the editor to use the latest version.") }

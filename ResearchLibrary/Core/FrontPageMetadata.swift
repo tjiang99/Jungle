@@ -42,10 +42,7 @@ enum FrontPageMetadata {
         propose(.journal, capture(#"^(?:accepted by|journal)\s*:\s*(.+)$"#))
         propose(.publicationReference, capture(#"^(?:journal ref(?:erence)?|publication ref(?:erence)?)\s*:\s*(.+)$"#))
         if data[.journal].isEmpty {
-            let pageOneFooter = (pages.first ?? "").components(separatedBy: .newlines)
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-                .suffix(10)
+            let pageOneFooter = PDFExtraction.linesBeforeReferences(Array(pages.prefix(1))).suffix(10)
             let bannerPool = Array(lines.prefix(14)) + Array(pageOneFooter)
             if let banner = bannerPool.compactMap(parseJournalBanner).first {
                 propose(.journal, banner.journal, .header)

@@ -11,7 +11,7 @@ struct ObsidianConnection: Codable, Equatable {
     var template: String {
         if templateName == "Custom" { return customTemplate }
         let sections = templateName == NoteFiles.analysis ? "\n## Analysis questions\n" : "\n## Research notes\n"
-        return "# {{title}}\n\n{{pdf}}\n\n## Abstract\n\n{{abstract}}\n\n## My summary\n\n{{summary}}\n" + sections
+        return "# {{title}}\n\n{{pdf}}\n\n## Abstract\n\n{{abstract}}\n" + sections
     }
     func folder() throws -> URL {
         if destination.isEmpty { return vault }

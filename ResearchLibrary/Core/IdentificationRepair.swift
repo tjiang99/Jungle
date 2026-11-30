@@ -33,10 +33,10 @@ extension LibraryStore {
                 let preview = try previewRepair(item, mode: .metadata)
                 let m = preview.proposed
                 after.identification = m.identification
-                let best = m.titleCandidates?.first
                 proposed = m[.title]
+                let best = m.titleCandidates?.first(where: { $0.text == proposed && $0.page != nil })
                 let reliable = best.map { $0.score >= 70 && $0.page != nil } ?? false
-                let protected = before.origins["title"] == .manual || (!before[.title].isEmpty && before.pendingFields?.contains("title") != true && !TitleEvidence.rejected(before[.title]) && !ScientificText.hasCorruptedGlyphs(before[.title]) && !ScientificText.isDegradedASCIIFormula(before[.title]))
+                let protected = !RepairProposal.isRepairableField("title", old: before[.title], in: before)
                 quality = proposed.isEmpty ? "Filename fallback; no reliable title" : reliable ? "Prominent opening-page title block" : "Candidate needs local confirmation"
                 if !reliable && !protected { actions.append("Inspect the title block or use the PDF reader’s Use as Title action.") }
                 var eligible: [Field] = [.noteID, .documentDate, .revisionLabel, .pdfVersion, .journal, .volume, .pages, .year, .publicationReference, .publicationStatus, .doi, .arxiv]

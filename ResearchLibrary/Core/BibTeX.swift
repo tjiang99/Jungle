@@ -228,10 +228,12 @@ enum BibTeX {
                 if rawVal.contains("&gt;") || rawVal.contains("&lt;") || rawVal.contains("&amp;") || rawVal.range(of: #"</?(?:mml:math|math|i|b|em|strong|sub|sup|scp|mi|mo|mn|mrow)\b[^>]*>"#, options: [.regularExpression, .caseInsensitive]) != nil {
                     var cleaned = rawVal
                     if cleaned.localizedCaseInsensitiveContains("<mml:math") || cleaned.localizedCaseInsensitiveContains("<math") {
-                        let hadOuterBraces = cleaned.hasPrefix("{") && cleaned.hasSuffix("}")
-                        let inner = hadOuterBraces ? String(cleaned.dropFirst().dropLast()) : cleaned
-                        let converted = ScientificText.markupToTeX(inner)
-                        cleaned = hadOuterBraces ? "{" + converted + "}" : converted
+                        // Read the field content without its BibTeX delimiter. XML decoding can
+                        // introduce TeX-special characters in prose, including an ampersand.
+                        let inner = parser.parsedFields[fieldName] ?? rawVal
+                        let converted = try texValue(ScientificText.markupToTeX(inner))
+                        let value = fieldName == "title" ? "{" + converted + "}" : converted
+                        cleaned = "{" + value + "}"
                     } else {
                         cleaned = cleaned.replacingOccurrences(of: "&amp;", with: "\\&")
                         cleaned = cleaned.replacingOccurrences(of: "&gt;", with: "$>$")
@@ -669,7 +671,7 @@ enum BibTeX {
             "Π":"Pi","Σ":"Sigma","Φ":"Phi","Ψ":"Psi","Ω":"Omega",
             "→":"to","↔":"leftrightarrow","±":"pm","∓":"mp","×":"times","≤":"leq","≥":"geq",
             "≈":"approx","∼":"sim","≠":"neq","∞":"infty","·":"cdot","ℓ":"ell",
-            "ℬ":"mathcal{B}","ℒ":"mathcal{L}","ℋ":"mathcal{H}","ℳ":"mathcal{M}","√":"sqrt{}"
+            "ℬ":"mathcal{B}","ℒ":"mathcal{L}","ℋ":"mathcal{H}","ℳ":"mathcal{M}","√":"surd"
         ]
         let textSymbols: [Character: String] = [
             "−":"-", "–":"--", "—":"---", "′":"'", "‘":"`", "’":"'", "“":"``", "”":"''"
@@ -686,12 +688,36 @@ enum BibTeX {
             }
         }
         var escaped = false, math = false, depth = 0, result = ""
+        var mathCloser: Character?
         var index = normalizedInput.startIndex
         func formula(_ text: String) -> String { math ? text : "\\ensuremath{" + text + "}" }
         while index < normalizedInput.endIndex {
             let c = normalizedInput[index]
             index = normalizedInput.index(after: index)
             if !escaped {
+                if c == "\\", let delimiter = normalizedInput[index...].first, "()[]".contains(delimiter) {
+                    if delimiter == "(" || delimiter == "[" {
+                        guard !math else { throw LibraryError.message("Nested math delimiters in a bibliographic field.") }
+                        math = true
+                        mathCloser = delimiter == "(" ? ")" : "]"
+                    } else {
+                        guard delimiter == mathCloser else { throw LibraryError.message("Unbalanced math delimiters in a bibliographic field.") }
+                        math = false
+                        mathCloser = nil
+                    }
+                    result += "\\" + String(delimiter)
+                    index = normalizedInput.index(after:index)
+                    continue
+                }
+                if c == "√", let atom = normalizedInput[index...].first, atom.isLetter {
+                    let end = normalizedInput.index(after:index)
+                    if normalizedInput[end...].first?.isLetter != true {
+                        let radicand = greek[atom].map { "\\" + $0 } ?? String(atom)
+                        result += formula("\\sqrt{" + radicand + "}")
+                        index = end
+                        continue
+                    }
+                }
                 if (c == "^" || c == "_"), !math, normalizedInput[index...].first == "{",
                    let close = normalizedInput[index...].firstIndex(of: "}") {
                     let content = normalizedInput[normalizedInput.index(after: index)..<close]
@@ -701,14 +727,21 @@ enum BibTeX {
                         continue
                     }
                 }
-                if let symbol = greek[c] { result += formula("\\" + symbol); continue }
+                if let symbol = greek[c] {
+                    let needsSeparator = math && normalizedInput[index...].first.map { $0.isASCII && $0.isLetter } == true && symbol.last?.isLetter == true
+                    result += formula("\\" + symbol + (needsSeparator ? "{}" : ""))
+                    continue
+                }
                 if let mapped = up[c] { result += formula("^{" + String(mapped) + "}"); continue }
                 if let mapped = down[c] { result += formula("_{" + String(mapped) + "}"); continue }
                 if let textRep = textSymbols[c] { result += math && c == "−" ? "-" : textRep; continue }
                 if c == "{" { depth += 1 }
                 if c == "}" { depth -= 1 }
                 guard depth >= 0 else { throw LibraryError.message("Unbalanced braces in a bibliographic field.") }
-                if c == "$" { math.toggle() }
+                if c == "$" {
+                    guard mathCloser == nil else { throw LibraryError.message("Mixed math delimiters in a bibliographic field.") }
+                    math.toggle()
+                }
                 if !math && c == "^" { result += "\\textasciicircum{}"; continue }
                 if !math && "&%#_".contains(c) { result.append("\\") }
             }

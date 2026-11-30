@@ -23,6 +23,7 @@ struct BenchmarkCase: Codable {
     let expectedTitleContains: String?
     let expectedAuthorMustContain: String?
     let expectResolvable: Bool
+    let expectedReview: Bool?
     let expectedNegativeKind: String?
 }
 
@@ -52,9 +53,10 @@ struct PublicCitationBenchmark {
     static func matchesExpected(_ pm: Metadata, _ c: BenchmarkCase) -> (Bool, [String]) {
         var ok = true
         var notes: [String] = []
+        let fields = (try? BibTeX.parseEntry(pm[.bibtex]))?.fields ?? [:]
         if let expDOI = c.expectedDOI?.lowercased() {
             if pm.identifier(.doi) != expDOI {
-                if !pm[.bibtex].lowercased().contains(expDOI) {
+                if !pm[.doi].isEmpty || fields["doi"]?.lowercased() != expDOI {
                     ok = false; notes.append("doi_mismatch(got=\(pm[.doi]))")
                 } else { notes.append("doi_only_in_bib") }
             }
@@ -76,18 +78,18 @@ struct PublicCitationBenchmark {
         if let expYear = c.expectedYear {
             let acceptable = c.id == "chapter-fruhwith-track" ? ["2020", "2021"] : [expYear]
             if !acceptable.contains(pm[.year]) {
-                if !acceptable.contains(where: { pm[.bibtex].contains($0) }) {
+                if !pm[.year].isEmpty || !acceptable.contains(fields["year"] ?? "") {
                     ok = false; notes.append("year_mismatch(got=\(pm[.year]))")
                 } else { notes.append("year_only_in_bib") }
             }
         }
         if let expTitle = c.expectedTitleContains {
-            if !pm[.title].localizedCaseInsensitiveContains(expTitle) && !pm[.bibtex].localizedCaseInsensitiveContains(expTitle) {
+            if !pm[.title].localizedCaseInsensitiveContains(expTitle) && fields["title"]?.localizedCaseInsensitiveContains(expTitle) != true {
                 ok = false; notes.append("title_mismatch")
             }
         }
         if let expAuth = c.expectedAuthorMustContain {
-            let allAuth = (pm.authors.joined(separator: " ") + " " + pm[.bibtex])
+            let allAuth = pm.authors.joined(separator: " ") + " " + (fields["author"] ?? "")
             if !allAuth.localizedCaseInsensitiveContains(expAuth) {
                 ok = false; notes.append("author_mismatch")
             }
@@ -236,7 +238,9 @@ struct PublicCitationBenchmark {
         }
 
         // Verify combined library BibTeX export from the persisted disposable catalog
-        let allRecords = try await store.records()
+        let reopened = try LibraryStore(root:tempLib,allowCreate:false)
+        let allRecords = try await reopened.records()
+        guard allRecords.count == cases.count else { throw LibraryError.message("Reopened catalog record count differs from the case manifest.") }
         let exported = try BibTeX.exportBatch(allRecords, explicitSelection: false, resolveCollisions: true)
         let bibOut = output.appendingPathComponent("references.bib")
         try exported.bibtex.write(to: bibOut, atomically: true, encoding: .utf8)
@@ -265,7 +269,7 @@ struct PublicCitationBenchmark {
         let discovered = pos.filter(\.discoveryFoundExpected).count
         let negPass = neg.filter { $0.autoMatchOutcome == "negative_pass" }.count
 
-        print("\n=== ResearchLibrary v1.0-rc2 AUTOMATIC MATCHING BENCHMARK SUMMARY (\(cases.count) cases) ===")
+        print("\n=== ResearchLibrary public citation benchmark (\(cases.count) cases) ===")
         print("Positive cases (\(pos.count)):")
         print("  Candidate discovery found expected: \(discovered)/\(pos.count)")
         print("  Automatically accepted (usable & verified): \(autoOK)/\(pos.count)")
@@ -276,7 +280,10 @@ struct PublicCitationBenchmark {
         print("Persisted & exported combined .bib: exportedCount=\(exported.exportedCount), skipped=\(exported.skipped.count), renamedKeys=\(exported.renamedKeys.count)")
         print("Saved JSON: \(outURL.path)")
         print("Saved BibTeX: \(bibOut.path)")
-        guard discovered == pos.count, autoOK >= 36, wrongAuto == 0, negPass == neg.count,
+        let expectedReview = Set(cases.filter { $0.expectedReview == true }.map(\.id))
+        let actualReview = Set(pos.filter { $0.autoMatchOutcome == "needs_review" }.map(\.id))
+        guard results.count == cases.count, discovered == pos.count, actualReview == expectedReview,
+              autoOK == pos.count - expectedReview.count, wrongAuto == 0, negPass == neg.count,
               pos.filter(\.persistedAndExported).count == autoOK, exported.exportedCount == autoOK, reviewHit == reviewTotal else {
             throw LibraryError.message("Public benchmark missed an acceptance threshold. Inspect results.json.")
         }

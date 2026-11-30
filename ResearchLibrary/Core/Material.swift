@@ -93,6 +93,17 @@ struct Metadata: Codable, Equatable {
     var tags: [String] = []
     var origins: [String: Origin] = [:]
 
+    private struct StoredProvenance: Equatable {
+        let base: String?
+        let detail: String?
+
+        var interpreted: Origin? {
+            detail.flatMap(Origin.init(rawValue:)) ?? base.flatMap(Origin.init(rawValue:))
+        }
+    }
+
+    private var unrecognizedProvenance: [String: StoredProvenance] = [:]
+
     subscript(_ field: Field) -> String {
         get { fields[field.rawValue] ?? "" }
         set { fields[field.rawValue] = newValue.isEmpty ? nil : newValue }
@@ -100,11 +111,13 @@ struct Metadata: Codable, Equatable {
 
     mutating func review(changesFrom before: Metadata) {
         for field in Field.allCases where self[field] != before[field] {
+            unrecognizedProvenance.removeValue(forKey: field.rawValue)
             origins[field.rawValue] = self[field].isEmpty ? nil : .manual
         }
         for (key, value, old) in [("authors", authors, before.authors),
                                    ("collections", collections, before.collections),
                                    ("tags", tags, before.tags)] where value != old {
+            unrecognizedProvenance.removeValue(forKey: key)
             origins[key] = value.isEmpty ? nil : .manual
         }
     }
@@ -199,10 +212,13 @@ enum LibraryError: LocalizedError {
 // v4 readers decode Origin as a closed enum. Store a compatible base origin and
 // the more precise v0.4.1 provenance alongside it so a repaired catalog can reopen in v0.4.
 extension Metadata {
-    private enum Keys: String, CodingKey {
+    private enum Keys: String, CodingKey, CaseIterable {
         case identification, workflowOverride, publicLookupAllowed, providerEvidence
         case fields, authors, collections, tags, origins, preciseOrigins, titleCandidates, pendingFields, acknowledgedMissing
     }
+    // Only keys represented by this app are replaced on a catalog update.
+    static let knownJSONPathsSQL = Keys.allCases.map { "'$.\($0.rawValue)'" }.joined(separator: ", ")
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         identification = try c.decodeIfPresent(DocumentIdentity.self, forKey: .identification)
@@ -213,9 +229,15 @@ extension Metadata {
         authors = try c.decode([String].self, forKey: .authors)
         collections = try c.decode([String].self, forKey: .collections)
         tags = try c.decode([String].self, forKey: .tags)
-        origins = try c.decode([String: Origin].self, forKey: .origins)
+        let base = try c.decode([String: String].self, forKey: .origins)
+        origins = base.compactMapValues(Origin.init(rawValue:))
         let precise = try c.decodeIfPresent([String: String].self, forKey: .preciseOrigins) ?? [:]
         origins.merge(precise.compactMapValues(Origin.init(rawValue:))) { _, new in new }
+        let unknownKeys = base.filter { Origin(rawValue: $0.value) == nil }.keys
+        let unknownDetails = precise.filter { Origin(rawValue: $0.value) == nil }.keys
+        for key in Set(unknownKeys).union(unknownDetails) {
+            unrecognizedProvenance[key] = StoredProvenance(base: base[key], detail: precise[key])
+        }
         pendingFields = try c.decodeIfPresent(Set<String>.self, forKey: .pendingFields)
         acknowledgedMissing = try c.decodeIfPresent(Set<String>.self, forKey: .acknowledgedMissing)
         titleCandidates = try c.decodeIfPresent([TitleCandidate].self, forKey: .titleCandidates)
@@ -238,8 +260,13 @@ extension Metadata {
             default: return value
             }
         }
-        try c.encode(compatible, forKey: .origins)
-        let precise = origins.filter { compatible[$0.key] != $0.value }
+        var base = compatible.mapValues(\.rawValue)
+        var precise = origins.filter { compatible[$0.key] != $0.value }.mapValues(\.rawValue)
+        for (key, saved) in unrecognizedProvenance where origins[key] == saved.interpreted {
+            base[key] = saved.base
+            precise[key] = saved.detail
+        }
+        try c.encode(base, forKey: .origins)
         if !precise.isEmpty { try c.encode(precise, forKey: .preciseOrigins) }
         try c.encodeIfPresent(pendingFields, forKey: .pendingFields)
         try c.encodeIfPresent(acknowledgedMissing, forKey: .acknowledgedMissing)

@@ -309,6 +309,12 @@ enum AutoMatchEngine {
         let titleF1 = titleSimilarity(localTitle, cm[.title])
         let sharedWords = PublicIdentifier.contentWords(localTitle).intersection(PublicIdentifier.contentWords(cm[.title])).count
 
+        if hasValidLocalTitle && scientificTitleConflict(localTitle,cm[.title]) {
+            return .needsReview(reason: "Scientific notation differs",
+                detail: "Compare the printed decay, charges and indices with the provider title before selecting this reference.",
+                candidates: allCandidates, bestProposal: candidate)
+        }
+
         switch route {
         case .exactIdentifier, .isbn:
             if hasValidLocalTitle && !cm[.title].isEmpty && titleF1 < 0.25 && sharedWords < 2 {
@@ -397,6 +403,10 @@ enum AutoMatchEngine {
                 bestProposal: candidate
             )
         }
+        if let conflict = BibTeX.identityConflict(parsed, metadata: cm) {
+            return .needsReview(reason: "Provider citation identifiers disagree", detail: conflict,
+                candidates: allCandidates, bestProposal: candidate)
+        }
         let hasTitle = !(parsed.fields["title"] ?? "").isEmpty || !cm[.title].isEmpty
         let hasCreator = !(parsed.fields["author"] ?? "").isEmpty || !(parsed.fields["editor"] ?? "").isEmpty || !(parsed.fields["collaboration"] ?? "").isEmpty
         let hasYear = !(parsed.fields["year"] ?? "").isEmpty || !cm[.year].isEmpty
@@ -424,6 +434,55 @@ enum AutoMatchEngine {
             reason = "Verified via \(candidate.origin.rawValue)."
         }
         return .autoAccept(proposal: candidate, reason: reason)
+    }
+
+    /// Fuzzy search deliberately drops punctuation. Before accepting its winner, check whether
+    /// the two printed titles differ only in scientifically meaningful signs, bars or script positions.
+    private static func scientificTitleConflict(_ local: String, _ candidate: String) -> Bool {
+        typealias Glyph = (base: String, script: ScientificText.InlineMathRun.ScriptStyle, barred: Bool)
+        func glyphs(_ title: String) -> [Glyph] {
+            ScientificText.parseInlineMath(title).flatMap { run in
+                run.text.filter { !$0.isWhitespace }.map { character -> Glyph in
+                    let scalars = String(character).decomposedStringWithCanonicalMapping.unicodeScalars
+                    let base = scalars.filter { $0 != "\u{0304}" && $0 != "\u{0305}" }
+                    let bare = String(base).replacingOccurrences(of:"−",with:"-")
+                    return (bare,run.script,base.count != scalars.count)
+                }
+            }
+        }
+        let left = glyphs(local), right = glyphs(candidate)
+        if left.count == right.count {
+            var conflict = false, aligned = true
+            for (a,b) in zip(left,right) {
+                if a.base != b.base {
+                    let charges = ["+", "-", "0", "±", "∓"]
+                    guard a.script == .superscript, b.script == .superscript,
+                          charges.contains(a.base), charges.contains(b.base) else { aligned = false; break }
+                    conflict = true
+                }
+                if a.barred != b.barred || (a.script != .normal && b.script != .normal && a.script != b.script) {
+                    conflict = true
+                }
+            }
+            if aligned && conflict { return true }
+        }
+        // Equivalent notation can reorder scripts or final-state particles. Compare base symbols
+        // (including multiplicity) only for an unambiguous single inline decay on each side.
+        func explicitDecay(_ title: String) -> (parent: [Character], products: [Character])? {
+            guard let regex = try? NSRegularExpression(pattern:#"\$[^$]+\$|\\\([^\n]+?\\\)"#) else { return nil }
+            let decays = regex.matches(in:title,range:NSRange(title.startIndex...,in:title)).compactMap { match -> ([Character],[Character])? in
+                guard let range = Range(match.range,in:title) else { return nil }
+                let base = ScientificText.parseInlineMath(String(title[range])).filter { $0.script == .normal }.map(\.text).joined()
+                let sides = base.components(separatedBy:"→")
+                guard sides.count == 2 else { return nil }
+                let parent = sides[0].filter(\.isLetter).sorted()
+                let products = sides[1].filter(\.isLetter).sorted()
+                return parent.isEmpty || products.isEmpty ? nil : (parent,products)
+            }
+            return decays.count == 1 ? decays[0] : nil
+        }
+        guard let a = explicitDecay(local), let b = explicitDecay(candidate) else { return false }
+        return a.parent == b.parent && a.products != b.products
     }
 
     static func titleSimilarity(_ a: String, _ b: String) -> Double {

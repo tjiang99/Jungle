@@ -22,9 +22,6 @@ struct RepairProposal: Identifiable {
         guard original.origins[key] != .manual else { return false }
         if old.isEmpty { return true }
         if original.pendingFields?.contains(key) == true { return true }
-        if key == "title" {
-            return TitleEvidence.rejected(old) || ScientificText.hasCorruptedGlyphs(old) || ScientificText.isDegradedASCIIFormula(old)
-        }
         if key == "type" && original.kind == .unclassified { return true }
         return false
     }

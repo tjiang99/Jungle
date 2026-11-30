@@ -149,6 +149,62 @@ extension CorrectiveReleaseTests {
         try FileManager.default.removeItem(at:finder); try await s.rescan()
         rows = try await s.records(); XCTAssertEqual(rows.map(\.id),[before.id]); XCTAssertEqual(rows[0].displayTitle,"Independently reviewed title")
     }
+    @MainActor func testConnectionDraftUsesOnlySelectedCatalogLocations() {
+        let model = Workspace()
+        XCTAssertTrue(model.connectionDraft.vaultPath.isEmpty)
+        XCTAssertTrue(model.connectionDraft.pdfRootPath.isEmpty)
+        XCTAssertTrue(model.connectionDraft.destination.isEmpty)
+        let first = ResearchRoot(id: "first", url: temp.appendingPathComponent("First"),
+            fileID: "one", bookmark: nil, directories: [], problem: nil)
+        let second = ResearchRoot(id: "second", url: temp.appendingPathComponent("Second"),
+            fileID: "two", bookmark: nil, directories: [], problem: nil)
+        let vault = temp.appendingPathComponent("Vault")
+        model.roots = [first, second]
+        XCTAssertTrue(model.connectionDraft.pdfRootPath.isEmpty)
+        model.noteMappings = [second.id: NoteMapping(vault: vault, directory: "Selected", automatic: false)]
+        model.scope = .physical(second.id, "")
+        let mapped = model.connectionDraft
+        XCTAssertEqual(mapped.vaultPath, vault.path)
+        XCTAssertEqual(mapped.pdfRootPath, second.url.path)
+        XCTAssertEqual(mapped.destination, "Selected")
+        var saved = mapped
+        saved.destination = "Custom"
+        model.connection = saved
+        model.scope = .physical(first.id, "")
+        XCTAssertEqual(model.connectionDraft, saved)
+    }
+
+    func testBuiltInConnectedNoteTemplatesKeepArchivedSummaryInCatalog() async throws {
+        let catalog = temp.appendingPathComponent("Catalog")
+        let vault = temp.appendingPathComponent("Vault")
+        let finder = temp.appendingPathComponent("Finder")
+        for directory in [catalog, vault.appendingPathComponent(".obsidian"), finder] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        let store = try LibraryStore(root: catalog)
+        for template in [NoteFiles.analysis, NoteFiles.research] {
+            var metadata = Metadata()
+            metadata[.title] = template + " fixture"
+            metadata[.abstract] = "Printed abstract."
+            metadata[.summary] = "Archived personal annotation."
+            let id = try await store.insert(metadata, reading: .reading)
+            let config = ObsidianConnection(vaultPath: vault.path, pdfRootPath: finder.path,
+                destination: "", templateName: template, customTemplate: "")
+            try await store.configure(config)
+            let inserted = try await store.records()
+            let record = try XCTUnwrap(inserted.first { $0.id == id })
+            try await store.connectedNote(record)
+            let records = try await store.records()
+            let linked = try XCTUnwrap(records.first { $0.id == id })
+            let text = try String(contentsOf: config.target(linked), encoding: .utf8)
+            XCTAssertTrue(text.contains(metadata[.abstract]))
+            XCTAssertTrue(text.contains(id.uuidString))
+            XCTAssertFalse(text.contains(metadata[.summary]))
+            XCTAssertFalse(text.contains("## My summary"))
+            XCTAssertEqual(linked.metadata[.summary], metadata[.summary])
+        }
+    }
+
     func testConfiguredVaultSingleNoteWithLiteralMathAndStableIdentity() async throws {
         let library = temp.appendingPathComponent("Catalog"), vault = temp.appendingPathComponent("Vault"), finder = temp.appendingPathComponent("Finder")
         for dir in [library,vault.appendingPathComponent(".obsidian"),finder] { try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true) }

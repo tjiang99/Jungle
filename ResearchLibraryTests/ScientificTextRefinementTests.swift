@@ -79,6 +79,12 @@ final class ScientificTextRefinementTests: XCTestCase {
             XCTAssertNotNil(FrontPageMetadata.parseJournalBanner(banner), "Journal banner should parse: \(banner)")
         }
 
+        let noteLines = ["Calibration log", "Abstract", "A brief observation.", "References", "PHYSICAL REVIEW D 102, 112012 (2020)"]
+        var note = Metadata()
+        FrontPageMetadata.apply(to: &note, lines: PDFExtraction.frontMatter(noteLines.joined(separator: "\n")), pages: [noteLines.joined(separator: "\n")])
+        XCTAssertTrue(note[.journal].isEmpty)
+        XCTAssertFalse(note.kind == .journal)
+
         let parsedPRD = try XCTUnwrap(FrontPageMetadata.parseJournalBanner("PHYSICAL REVIEW D 102, 112012 (2020)"))
         XCTAssertEqual(parsedPRD.journal, "Physical Review D")
         XCTAssertEqual(parsedPRD.volume, "102")
@@ -212,7 +218,7 @@ final class ScientificTextRefinementTests: XCTestCase {
 
         // INSPIRE abstract preference: arXiv structured TeX with < 0.24 inequality beats flattened APS
         let insJSON = #"""
-        {"metadata":{"control_number":1808312,"titles":[{"title":"First observation of the decay $\\Lambda_b^0 \\to \\eta_c(1S) p K^-$","source":"arXiv"}],"dois":[{"value":"10.1103/PhysRevD.102.112012","material":"publication"}],"abstracts":[{"source":"APS","value":"Flattened APS abstract B(Lb)/B(Jpsi)<0.24 10-4 -0.19+0.22"},{"source":"arXiv","value":"A study of $\\Lambda_b^0 \\to \\eta_c(1S) p K^-$ yields $(1.06\\pm0.16^{+0.22}_{-0.19})\\times 10^{-4}$ and \\begin{equation*}\\frac{\\mathcal{B}(A)}{\\mathcal{B}(B)} < 0.24\\end{equation*} at 90% CL."}],"document_type":["article"],"publication_info":[{"journal_title":"Phys.Rev.D","journal_volume":"102","artid":"112012","year":2020}]}}
+        {"metadata":{"control_number":1808401,"titles":[{"title":"First observation of the decay $\\Lambda_b^0 \\to \\eta_c(1S) p K^-$","source":"arXiv"}],"dois":[{"value":"10.1103/PhysRevD.102.112012","material":"publication"}],"abstracts":[{"source":"APS","value":"Flattened APS abstract B(Lb)/B(Jpsi)<0.24 10-4 -0.19+0.22"},{"source":"arXiv","value":"A study of $\\Lambda_b^0 \\to \\eta_c(1S) p K^-$ yields $(1.06\\pm0.16^{+0.22}_{-0.19})\\times 10^{-4}$ and \\begin{equation*}\\frac{\\mathcal{B}(A)}{\\mathcal{B}(B)} < 0.24\\end{equation*} at 90% CL."}],"document_type":["article"],"publication_info":[{"journal_title":"Phys.Rev.D","journal_volume":"102","artid":"112012","year":2020}]}}
         """#
         let ins = try PublicCatalog().inspire(Data(insJSON.utf8), id: nil)
         XCTAssertTrue(ins.metadata[.abstract].contains(#"\begin{equation*}\frac{\mathcal{B}(A)}{\mathcal{B}(B)} < 0.24\end{equation*}"#))
@@ -306,6 +312,7 @@ final class ScientificTextRefinementTests: XCTestCase {
         var broken = Metadata()
         broken[.title] = "PHYSICAL REVIEW D 102, 112012 (2020)"
         broken.origins["title"] = .layout
+        broken.pendingFields = ["title"]
         broken[.doi] = "10.1103/PhysRevD.102.112012"
         broken[.summary] = "Preserved legacy user notes written in v0.4.2"
         broken.publicLookupAllowed = true
@@ -333,8 +340,8 @@ final class ScientificTextRefinementTests: XCTestCase {
         cand[.year] = "2020"
         cand[.journal] = "Phys. Rev. D"
         cand[.type] = MaterialType.journal.rawValue
-        cand[.citationKey] = "LHCb:2020iux"
-        cand[.bibtex] = #"@article{LHCb:2020iux, collaboration={LHCb}, title={First observation of the decay $\Lambda_b^0 \to \eta_c(1S) p K^-$}, journal={Phys. Rev. D}, volume={102}, pages={112012}, year={2020}, doi={10.1103/PhysRevD.102.112012}}"#
+        cand[.citationKey] = "LHCb:2020kkc"
+        cand[.bibtex] = #"@article{LHCb:2020kkc, collaboration={LHCb}, title={First observation of the decay $\Lambda_b^0 \to \eta_c(1S) p K^-$}, journal={Phys. Rev. D}, volume={102}, pages={112012}, year={2020}, doi={10.1103/PhysRevD.102.112012}}"#
         let prop = CatalogProposal(origin: .inspireCatalog, metadata: cand, bibliographyOrigin: .inspireCatalog, matchConfidence: .exact, matchScore: 1.0)
         let decision = AutoMatchEngine.evaluate(
             local: savedBroken.metadata,
@@ -350,6 +357,16 @@ final class ScientificTextRefinementTests: XCTestCase {
         let merged = accepted.apply(defaults, to: savedBroken.metadata)
         XCTAssertEqual(merged[.title], cand[.title])
         XCTAssertEqual(merged[.summary], "Preserved legacy user notes written in v0.4.2")
+
+        // A researcher may confirm a field without retyping the PDF-extracted characters.
+        // Confirming clears the pending field while retaining its extraction provenance.
+        var confirmed = savedBroken
+        confirmed.metadata.pendingFields = []
+        XCTAssertFalse(accepted.defaults(for: confirmed.metadata).contains("title"))
+        XCTAssertFalse(RepairProposal(item: confirmed, mode: .title, proposed: cand).selected.contains("title"))
+        confirmed.metadata.pendingFields = nil
+        XCTAssertFalse(accepted.defaults(for: confirmed.metadata).contains("title"))
+        XCTAssertFalse(RepairProposal(item: confirmed, mode: .title, proposed: cand).selected.contains("title"))
 
         // Manual title MUST NEVER be overwritten by repair or catalog defaults
         try await store.confirmTitle("My Custom Manual Title", for: repaired)
@@ -378,6 +395,26 @@ final class ScientificTextRefinementTests: XCTestCase {
         _ = try VaultNotes.create(noteURL, in: vault, template: VaultNotes.defaultTemplate, item: repaired, pdf: nil)
         let noteBody = try String(contentsOf: noteURL, encoding: .utf8)
         XCTAssertFalse(noteBody.contains("Preserved legacy user notes"))
+    }
+
+    func testNativeFormulaScopeAndUnsupportedSourceSurviveRendering() {
+        XCTAssertEqual(ScientificText.plainUnicode(#"$\frac{a+b}{c+d}$"#), "(a + b)/(c + d)")
+        XCTAssertEqual(ScientificText.plainUnicode(#"$\sqrt{x+y}$"#), "√(x + y)")
+        for source in [#"$K^$"#, #"$\unknown{B^+}$"#, #"$\bar{\unknown}$"#, #"$\frac{a}$"#, #"$B_{s_{2}}$"#] {
+            let runs = ScientificText.parseInlineMath(source)
+            XCTAssertTrue(runs.contains(where: \.isError))
+            XCTAssertEqual(runs.map(\.text).joined(), source)
+        }
+        let vector = ScientificText.parseInlineMath(#"$\mathbf{\bar{B}}$"#)
+        XCTAssertTrue(vector.contains { $0.bold && $0.text == "B\u{0304}" })
+        let roman = ScientificText.parseInlineMath(#"$\mathrm{B_s^0}$"#)
+        XCTAssertTrue(roman.contains { $0.text == "s" && $0.script == .subscriptScript })
+        XCTAssertTrue(roman.contains { $0.text == "0" && $0.script == .superscript })
+        let product = ScientificText.markupToTeX("<math><mi>η</mi><mi>p</mi></math>")
+        XCTAssertEqual(product, #"$\eta p$"#)
+        XCTAssertEqual(ScientificText.plainUnicode(product), "ηp")
+        let isotope = "<math><mmultiscripts><mi>B</mi><mi>s</mi><mn>0</mn><mprescripts/><none/><mn>14</mn></mmultiscripts></math>"
+        XCTAssertEqual(ScientificText.markupToTeX(isotope), "${}^{14}B_s^0$")
     }
 
     // MARK: - 7. Offline KaTeX Abstract Rendering with \begin{equation*} & Asymmetric Uncertainties

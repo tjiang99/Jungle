@@ -536,7 +536,7 @@ enum ScientificText {
 
         switch tag {
         case "root", "math", "mrow", "mstyle", "mpadded", "mphantom", "semantics":
-            let inner = children.map(mathMLNodeToTeX).joined()
+            let inner = joinedTeX(children.map(mathMLNodeToTeX))
             if tag == "mstyle", let variant = el.attribute(forName: "mathvariant")?.stringValue?.lowercased() {
                 if variant.contains("script") || variant == "cal" { return "\\mathcal{" + inner + "}" }
                 if variant == "bold" { return "\\mathbf{" + inner + "}" }
@@ -591,7 +591,7 @@ enum ScientificText {
         case "mfrac":
             return "\\frac{" + childTeX(0) + "}{" + childTeX(1) + "}"
         case "msqrt":
-            let inner = children.map(mathMLNodeToTeX).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+            let inner = joinedTeX(children.map(mathMLNodeToTeX)).trimmingCharacters(in: .whitespacesAndNewlines)
             return "\\sqrt{" + inner + "}"
         case "mroot":
             return "\\sqrt[" + childTeX(1) + "]{" + childTeX(0) + "}"
@@ -601,11 +601,43 @@ enum ScientificText {
             let sep = el.attribute(forName: "separators")?.stringValue ?? ","
             return open + children.map(mathMLNodeToTeX).joined(separator: sep) + close
         case "mmultiscripts":
-            // Fallback: emit base then any non-empty sub/sup pairs
-            return children.map(mathMLNodeToTeX).joined()
+            var before = "", after = ""
+            var prescripts = false
+            var scripts: [String] = []
+            for child in children.dropFirst() {
+                if (child as? XMLElement)?.localName == "mprescripts" {
+                    prescripts = true
+                    continue
+                }
+                scripts.append(mathMLNodeToTeX(child))
+                if scripts.count == 2 {
+                    let sub = scripts[0].isEmpty ? "" : "_" + formatScriptArg(scripts[0])
+                    let sup = scripts[1].isEmpty ? "" : "^" + formatScriptArg(scripts[1])
+                    if prescripts { before += "{}" + sub + sup }
+                    else { after += (after.isEmpty ? "" : "{}") + sub + sup }
+                    scripts.removeAll(keepingCapacity: true)
+                }
+            }
+            return before + childTeX(0) + after
         default:
-            return children.map(mathMLNodeToTeX).joined()
+            return joinedTeX(children.map(mathMLNodeToTeX))
         }
+    }
+
+    /// TeX control words end at a nonletter. A subsequent identifier must remain a new token.
+    private static func joinedTeX(_ fragments: [String]) -> String {
+        var result = ""
+        var previous = ""
+        for fragment in fragments where !fragment.isEmpty {
+            if let first = fragment.first, first.isASCII && first.isLetter,
+               let last = previous.last, last.isASCII && last.isLetter,
+               previous.reversed().drop(while: { $0.isASCII && $0.isLetter }).first == "\\" {
+                result += " "
+            }
+            result += fragment
+            previous = fragment
+        }
+        return result
     }
 
     private static func mapMathMLToken(_ token: String, isOperator: Bool) -> String {
@@ -618,12 +650,7 @@ enum ScientificText {
         if isOperator && ["=", "+", "<", ">"].contains(token) {
             return " " + token + " "
         }
-        var out = ""
-        for ch in token {
-            if let cmd = unicodeToTexCommand[ch] { out += cmd }
-            else { out.append(ch) }
-        }
-        return out
+        return joinedTeX(token.map { unicodeToTexCommand[$0] ?? String($0) })
     }
 
     private static func convertHTMLScriptsToTeX(_ input: String) -> String {
@@ -638,7 +665,7 @@ enum ScientificText {
                   let baseRange = Range(m.range(at: 1), in: s),
                   let scriptsRange = Range(m.range(at: 2), in: s) else { continue }
             var base = String(s[baseRange])
-            base = base.map { unicodeToTexCommand[$0] ?? String($0) }.joined()
+            base = joinedTeX(base.map { unicodeToTexCommand[$0] ?? String($0) })
             let scriptsHTML = String(s[scriptsRange])
             var subPart = "", supPart = ""
             if let tagRe = try? NSRegularExpression(pattern: #"(?i)<(?:jats:)?(sub|sup)>(.*?)</(?:jats:)?\1>"#) {
@@ -649,7 +676,7 @@ enum ScientificText {
                     var val = String(scriptsHTML[valR])
                     val = val.replacingOccurrences(of: #"(?i)</?(?:i|em|italic|jats:italic|roman|b|strong)>"#, with: "", options: .regularExpression)
                     val = decodeEntities(val).trimmingCharacters(in: .whitespacesAndNewlines)
-                    val = val.map { unicodeToTexCommand[$0] ?? String($0) }.joined()
+                    val = joinedTeX(val.map { unicodeToTexCommand[$0] ?? String($0) })
                     let arg = (val.count == 1 && !val.hasPrefix("\\")) ? val : "{" + val + "}"
                     if kind == "sub" { subPart += "_" + arg }
                     else { supPart += "^" + arg }
@@ -717,6 +744,7 @@ enum ScientificText {
         enum ScriptStyle: Equatable { case normal, superscript, subscriptScript }
         let text: String
         var italic: Bool = false
+        var bold: Bool = false
         var script: ScriptStyle = .normal
         var isError: Bool = false
     }
@@ -729,6 +757,14 @@ enum ScientificText {
         let chars = Array(input)
         var i = 0
         var proseBuffer = ""
+
+        func appendMath(_ body: String, source: ArraySlice<Character>) {
+            let start = runs.count
+            parseTeXMathBody(body, into: &runs)
+            if runs[start...].contains(where: \.isError) {
+                runs.replaceSubrange(start..., with: [InlineMathRun(text: String(source), isError: true)])
+            }
+        }
 
         func flushProse() {
             guard !proseBuffer.isEmpty else { return }
@@ -749,7 +785,7 @@ enum ScientificText {
                 if let endIdx = findClosingParenMath(chars, from: i + 2) {
                     flushProse()
                     let mathStr = String(chars[(i + 2)..<endIdx])
-                    parseTeXMathBody(mathStr, into: &runs)
+                    appendMath(mathStr, source: chars[i..<(endIdx + 2)])
                     i = endIdx + 2
                     continue
                 } else {
@@ -767,7 +803,7 @@ enum ScientificText {
                     let mathStr = String(chars[start..<endIdx])
                     if !mathStr.trimmingCharacters(in: .whitespaces).isEmpty {
                         flushProse()
-                        parseTeXMathBody(mathStr, into: &runs)
+                        appendMath(mathStr, source: chars[i..<(endIdx + openerLen)])
                         i = endIdx + openerLen
                         continue
                     }
@@ -868,20 +904,28 @@ enum ScientificText {
         return nil
     }
 
-    private static func parseTeXMathBody(_ body: String, defaultScript: InlineMathRun.ScriptStyle = .normal, forceRoman: Bool = false, into runs: inout [InlineMathRun]) {
+    private static func parseTeXMathBody(_ body: String, defaultScript: InlineMathRun.ScriptStyle = .normal, forceRoman: Bool = false, depth: Int = 0, into runs: inout [InlineMathRun]) {
+        guard depth < 64 else {
+            runs.append(InlineMathRun(text: body, isError: true))
+            return
+        }
         let chars = Array(body)
         var i = 0
 
         func readGroupOrToken() -> String {
             while i < chars.count && chars[i].isWhitespace { i += 1 }
-            guard i < chars.count else { return "" }
+            guard i < chars.count else {
+                runs.append(InlineMathRun(text: body, isError: true))
+                return ""
+            }
             if chars[i] == "{" {
                 if let close = findMatchingBrace(chars, openIndex: i) {
                     let content = String(chars[(i + 1)..<close])
                     i = close + 1
                     return content
                 }
-                i += 1
+                runs.append(InlineMathRun(text: String(chars[i...]), isError: true))
+                i = chars.count
                 return ""
             }
             if chars[i] == "\\" {
@@ -899,6 +943,14 @@ enum ScientificText {
             return ch
         }
 
+        // An inline radical or slash has no bar to show its scope. Delimit compound operands.
+        func appendOperand(_ operand: String) {
+            let oneSymbol = operand.count == 1 || (operand.hasPrefix("\\") && operand.dropFirst().allSatisfy(\.isLetter))
+            if !oneSymbol { runs.append(InlineMathRun(text: "(", script: defaultScript)) }
+            parseTeXMathBody(operand, defaultScript: defaultScript, forceRoman: forceRoman, depth: depth + 1, into: &runs)
+            if !oneSymbol { runs.append(InlineMathRun(text: ")", script: defaultScript)) }
+        }
+
         while i < chars.count {
             let c = chars[i]
             if c.isWhitespace {
@@ -914,7 +966,7 @@ enum ScientificText {
             if c == "{" {
                 if let close = findMatchingBrace(chars, openIndex: i) {
                     let inner = String(chars[(i + 1)..<close])
-                    parseTeXMathBody(inner, defaultScript: defaultScript, forceRoman: forceRoman, into: &runs)
+                    parseTeXMathBody(inner, defaultScript: defaultScript, forceRoman: forceRoman, depth: depth + 1, into: &runs)
                     i = close + 1
                 } else {
                     runs.append(InlineMathRun(text: "{", italic: false, script: defaultScript, isError: true))
@@ -931,8 +983,12 @@ enum ScientificText {
                 i += 1
                 let arg = readGroupOrToken()
                 let style: InlineMathRun.ScriptStyle = c == "^" ? .superscript : .subscriptScript
-                // If an earlier superscript immediately precedes a subscript, swap them visually for cleaner HEP order (optional: keep natural order)
-                parseTeXMathBody(arg, defaultScript: style, forceRoman: false, into: &runs)
+                guard defaultScript == .normal else {
+                    // A second script level cannot be represented by a single baseline offset.
+                    runs.append(InlineMathRun(text: body, isError: true))
+                    return
+                }
+                parseTeXMathBody(arg, defaultScript: style, forceRoman: false, depth: depth + 1, into: &runs)
                 continue
             }
             if c == "'" {
@@ -942,7 +998,10 @@ enum ScientificText {
             }
             if c == "\\" {
                 i += 1
-                guard i < chars.count else { break }
+                guard i < chars.count else {
+                    runs.append(InlineMathRun(text: body, isError: true))
+                    break
+                }
                 var cmd = ""
                 if chars[i].isLetter {
                     while i < chars.count && chars[i].isLetter { cmd.append(chars[i]); i += 1 }
@@ -950,18 +1009,22 @@ enum ScientificText {
                     cmd = String(chars[i]); i += 1
                 }
                 switch cmd {
-                case "mathrm", "text", "textrm", "operatorname", "mbox", "rm":
+                case "mathrm", "operatorname":
+                    parseTeXMathBody(readGroupOrToken(), defaultScript: defaultScript, forceRoman: true, depth: depth + 1, into: &runs)
+                case "text", "textrm", "mbox", "rm":
                     if cmd == "rm" { continue }
                     let arg = readGroupOrToken()
                     runs.append(InlineMathRun(text: arg, italic: false, script: defaultScript))
                 case "mathbf", "bf", "boldsymbol":
                     if cmd == "bf" { continue }
                     let arg = readGroupOrToken()
-                    runs.append(InlineMathRun(text: arg, italic: false, script: defaultScript))
+                    let start = runs.count
+                    parseTeXMathBody(arg, defaultScript: defaultScript, forceRoman: cmd == "mathbf", depth: depth + 1, into: &runs)
+                    for index in start..<runs.count { runs[index].bold = true }
                 case "mathit", "it":
                     if cmd == "it" { continue }
                     let arg = readGroupOrToken()
-                    runs.append(InlineMathRun(text: arg, italic: true, script: defaultScript))
+                    parseTeXMathBody(arg, defaultScript: defaultScript, forceRoman: false, depth: depth + 1, into: &runs)
                 case "mathcal", "mathscr":
                     let arg = readGroupOrToken()
                     let mapped = String(arg.map { calligraphicMap[$0] ?? $0 })
@@ -969,26 +1032,26 @@ enum ScientificText {
                 case "bar", "overline":
                     let arg = readGroupOrToken()
                     var innerRuns: [InlineMathRun] = []
-                    parseTeXMathBody(arg, defaultScript: defaultScript, forceRoman: forceRoman, into: &innerRuns)
+                    parseTeXMathBody(arg, defaultScript: defaultScript, forceRoman: forceRoman, depth: depth + 1, into: &innerRuns)
                     for r in innerRuns {
                         let barred = r.text.map { String($0) + "\u{0304}" }.joined()
-                        runs.append(InlineMathRun(text: barred, italic: r.italic, script: r.script))
+                        runs.append(InlineMathRun(text: barred, italic: r.italic, bold: r.bold, script: r.script, isError: r.isError))
                     }
                 case "tilde", "widetilde":
                     let arg = readGroupOrToken()
                     var innerRuns: [InlineMathRun] = []
-                    parseTeXMathBody(arg, defaultScript: defaultScript, forceRoman: forceRoman, into: &innerRuns)
+                    parseTeXMathBody(arg, defaultScript: defaultScript, forceRoman: forceRoman, depth: depth + 1, into: &innerRuns)
                     for r in innerRuns {
                         let tilded = r.text.map { String($0) + "\u{0303}" }.joined()
-                        runs.append(InlineMathRun(text: tilded, italic: r.italic, script: r.script))
+                        runs.append(InlineMathRun(text: tilded, italic: r.italic, bold: r.bold, script: r.script, isError: r.isError))
                     }
                 case "hat", "widehat":
                     let arg = readGroupOrToken()
                     var innerRuns: [InlineMathRun] = []
-                    parseTeXMathBody(arg, defaultScript: defaultScript, forceRoman: forceRoman, into: &innerRuns)
+                    parseTeXMathBody(arg, defaultScript: defaultScript, forceRoman: forceRoman, depth: depth + 1, into: &innerRuns)
                     for r in innerRuns {
                         let hatted = r.text.map { String($0) + "\u{0302}" }.joined()
-                        runs.append(InlineMathRun(text: hatted, italic: r.italic, script: r.script))
+                        runs.append(InlineMathRun(text: hatted, italic: r.italic, bold: r.bold, script: r.script, isError: r.isError))
                     }
                 case "vec":
                     let arg = readGroupOrToken()
@@ -1004,16 +1067,16 @@ enum ScientificText {
                     }
                     runs.append(InlineMathRun(text: "√", italic: false, script: defaultScript))
                     let arg = readGroupOrToken()
-                    parseTeXMathBody(arg, defaultScript: defaultScript, forceRoman: forceRoman, into: &runs)
+                    appendOperand(arg)
                 case "frac", "tfrac", "dfrac":
                     let num = readGroupOrToken()
                     let den = readGroupOrToken()
-                    parseTeXMathBody(num, defaultScript: defaultScript, forceRoman: forceRoman, into: &runs)
+                    appendOperand(num)
                     runs.append(InlineMathRun(text: "/", italic: false, script: defaultScript))
-                    parseTeXMathBody(den, defaultScript: defaultScript, forceRoman: forceRoman, into: &runs)
+                    appendOperand(den)
                 case "ensuremath":
                     let arg = readGroupOrToken()
-                    parseTeXMathBody(arg, defaultScript: defaultScript, forceRoman: forceRoman, into: &runs)
+                    parseTeXMathBody(arg, defaultScript: defaultScript, forceRoman: forceRoman, depth: depth + 1, into: &runs)
                 case "left", "right", "big", "Big", "bigg", "Bigg", "displaystyle", "textstyle", "scriptstyle":
                     continue
                 case "{", "}", "%", "&", "_", "#", "$":
@@ -1056,8 +1119,8 @@ enum ScientificText {
     private static func coalesceRuns(_ runs: [InlineMathRun]) -> [InlineMathRun] {
         var result: [InlineMathRun] = []
         for run in runs where !run.text.isEmpty {
-            if let last = result.last, last.italic == run.italic && last.script == run.script && last.isError == run.isError {
-                result[result.count - 1] = InlineMathRun(text: last.text + run.text, italic: last.italic, script: last.script, isError: last.isError)
+            if let last = result.last, last.italic == run.italic && last.bold == run.bold && last.script == run.script && last.isError == run.isError {
+                result[result.count - 1] = InlineMathRun(text: last.text + run.text, italic: last.italic, bold: last.bold, script: last.script, isError: last.isError)
             } else {
                 result.append(run)
             }

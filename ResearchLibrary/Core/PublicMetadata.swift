@@ -101,10 +101,11 @@ struct CatalogProposal: Identifiable {
             if key == "title" {
                 let candidateTitle = metadata[.title]
                 guard !candidateTitle.isEmpty, !TitleEvidence.rejected(candidateTitle) else { return false }
+                // Confirming an unchanged extracted title preserves its original provenance.
+                guard original.pendingFields?.contains(key) == true else { return false }
                 if TitleEvidence.rejected(existing) || ScientificText.hasCorruptedGlyphs(existing) || ScientificText.isDegradedASCIIFormula(existing) {
                     return true
                 }
-                guard original.pendingFields?.contains(key) == true else { return false }
                 // Upgrade an unconfirmed local title to a canonical TeX provider title when the provider has richer math markup
                 if ScientificText.hasMathMarkup(candidateTitle) && !existing.contains("$") {
                     return true

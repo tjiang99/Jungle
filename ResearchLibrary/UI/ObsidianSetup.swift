@@ -7,12 +7,7 @@ struct ObsidianSetup: View {
     @State private var status = ""
     init(model: Workspace) {
         self.model = model
-        let docs = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
-        let vault = docs.appendingPathComponent("Obsidian")
-        let root = docs.appendingPathComponent("LHCb/CharmlessBdecay")
-        let suggested = (try? PhysicalPath.info(root,directory:true)) != nil
-        _draft = State(initialValue: model.connection ?? ObsidianConnection(vaultPath:model.vaultURL?.path ?? ((try? PhysicalPath.info(vault,directory:true)) == nil ? "" : vault.path),
-            pdfRootPath:model.roots.first?.url.path ?? (suggested ? root.path : ""),destination:suggested ? "LHCb/CharmlessBdecay" : "",templateName:NoteFiles.research,customTemplate:VaultNotes.defaultTemplate))
+        _draft = State(initialValue: model.connectionDraft)
     }
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
@@ -28,7 +23,7 @@ struct ObsidianSetup: View {
                 TextEditor(text:$draft.customTemplate).frame(height:75)
             }
             Text("Resolved note path").font(.headline)
-            Text((try? draft.target(model.selected).path) ?? "Review the relative destination.").textSelection(.enabled)
+            Text(draft.vaultPath.isEmpty ? "Choose an existing vault to preview the note path." : ((try? draft.target(model.selected).path) ?? "Review the relative destination.")).textSelection(.enabled)
             Text(status).foregroundStyle(.secondary).textSelection(.enabled)
             Spacer()
             HStack {
@@ -47,7 +42,7 @@ struct ObsidianSetup: View {
             TextField(label,text:path).textFieldStyle(.roundedBorder)
             Button("Choose…") {
                 let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true
-                panel.directoryURL = URL(fileURLWithPath:path.wrappedValue)
+                if !path.wrappedValue.isEmpty { panel.directoryURL = URL(fileURLWithPath: path.wrappedValue) }
                 if panel.runModal() == .OK, let url = panel.url { path.wrappedValue = url.resolvingSymlinksInPath().path }
             }.accessibilityLabel("Choose " + label)
         }
@@ -62,6 +57,18 @@ struct ObsidianSetup: View {
     }
 }
 extension Workspace {
+    var connectionDraft: ObsidianConnection {
+        if let connection { return connection }
+        let rootID: String?
+        if case .physical(let id, _) = scope { rootID = id }
+        else { rootID = selected?.location?.rootID }
+        let root = roots.first { $0.id == rootID } ?? (roots.count == 1 ? roots.first : nil)
+        let mapping = root.flatMap { noteMappings[$0.id] }
+        return ObsidianConnection(vaultPath: (mapping?.vault ?? vaultURL)?.path ?? "",
+            pdfRootPath: root?.url.path ?? "", destination: mapping?.directory ?? "",
+            templateName: NoteFiles.research, customTemplate: VaultNotes.defaultTemplate)
+    }
+
     func createConnectedNote(_ item: Material) { performIndexWork { try await $0.connectedNote(item) } }
     func linkConnectedNote(_ item: Material) {
         guard let connection else { return }

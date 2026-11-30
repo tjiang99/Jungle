@@ -12,6 +12,9 @@ struct ScientificTitle: View {
         var result = Text("")
         for run in runs {
             var segment = Text(verbatim: run.text)
+            if run.bold {
+                segment = segment.bold()
+            }
             if run.italic {
                 segment = segment.italic()
             }
