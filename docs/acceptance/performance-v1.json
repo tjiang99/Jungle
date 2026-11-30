@@ -1,0 +1,38 @@
+[
+  {
+    "catalogRecords" : 18,
+    "incrementalIndexSeconds" : 0.0089970827102661133,
+    "insertAdditionalSeconds" : 0.010139942169189453,
+    "listSeconds" : 0.00040102005004882812,
+    "searchMedianMS" : 0.36990642547607422,
+    "searchP95MS" : 0.50711631774902344,
+    "unchangedIndexSeconds" : 0.0022339820861816406
+  },
+  {
+    "catalogRecords" : 250,
+    "incrementalIndexSeconds" : 0.053018093109130859,
+    "insertAdditionalSeconds" : 0.13111400604248047,
+    "listSeconds" : 0.004467010498046875,
+    "searchMedianMS" : 0.45192241668701172,
+    "searchP95MS" : 0.69308280944824219,
+    "unchangedIndexSeconds" : 0.021440982818603516
+  },
+  {
+    "catalogRecords" : 2000,
+    "incrementalIndexSeconds" : 0.36931204795837402,
+    "insertAdditionalSeconds" : 1.1311880350112915,
+    "listSeconds" : 0.034478902816772461,
+    "searchMedianMS" : 0.61798095703125,
+    "searchP95MS" : 0.98204612731933594,
+    "unchangedIndexSeconds" : 0.16659903526306152
+  },
+  {
+    "bookPages" : 320,
+    "bookQueryAndPageRenderSeconds" : 0.0019479990005493164,
+    "finderPDFs" : 21,
+    "firstScanAndExtractionSeconds" : 0.16148102283477783,
+    "pageIndexSeconds" : 0.2343980073928833,
+    "peakTestHostMiB" : 402.96875,
+    "unchangedScanSeconds" : 0.0048379898071289062
+  }
+]
