@@ -81,6 +81,7 @@ final class Workspace: ObservableObject {
     @Published var matchingIDs: Set<UUID> = [] { didSet { rebuildCounts() } }
     @Published var matchingProgress: MatchingProgress?
     private var matchingTask: Task<Void, Never>?
+    private var matchingRun: UUID?
     private(set) var scopeCounts: [Scope: Int] = [:]
 
     private func rebuildCounts() {
@@ -186,6 +187,9 @@ final class Workspace: ObservableObject {
 
     var selected: Material? { visible.first { $0.id == selectedID } }
     var visible: [Material] {
+        if (scope ?? .all) == .all, filters == CatalogFilters(), search.isEmpty, ordering == .recent {
+            return records.filter { !$0.deleted }
+        }
         let missing = indexCoverage?.unavailableIDs ?? []
         let notes = filters.attention == .note ? Set(noteProblems.map(\.id)) : []
         let filtered = records.filter { (scope ?? .all).includes($0, matchingIDs: matchingIDs) && (scope == .deleted || filters.includes($0,missingPDFs:missing,noteIssues:notes)) && $0.matches(search) }
@@ -539,6 +543,8 @@ final class Workspace: ObservableObject {
             return
         }
         cancelAutoMatch()
+        let run = UUID()
+        matchingRun = run
         matchingIDs = Set(eligible.map(\.id))
         matchingProgress = MatchingProgress(completed: 0, total: eligible.count, autoAccepted: 0, needsReview: 0, failed: 0)
         matchingTask = Task {
@@ -546,8 +552,14 @@ final class Workspace: ObservableObject {
             var completed = 0, accepted = 0, review = 0, failed = 0
             for item in eligible {
                 if Task.isCancelled { break }
+                var attemptedRevision = item.revision
                 do {
-                    let latest = try await store.records().first(where: { $0.id == item.id }) ?? item
+                    guard let latest = try await store.records().first(where: { $0.id == item.id && !$0.deleted }) else {
+                        matchingIDs.remove(item.id)
+                        continue
+                    }
+                    try Task.checkCancellation()
+                    attemptedRevision = latest.revision
                     let decision = try await AutoMatchEngine.match(item: latest, pdfURL: store.pdfURL(for: latest), catalog: catalog)
                     try Task.checkCancellation()
                     try await store.applyAutoMatch(decision, to: latest)
@@ -557,20 +569,26 @@ final class Workspace: ObservableObject {
                     case .lookupFailed: failed += 1
                     case .preserved, .notAuthorized, .notRequired: break
                     }
-                    records = try await store.records()
+                    let refreshed = try await store.records()
+                    try Task.checkCancellation()
+                    records = refreshed
                 } catch is CancellationError {
                     break
                 } catch {
+                    guard matchingRun == run, !Task.isCancelled else { break }
                     failed += 1
-                    if let latest = try? await store.records().first(where: { $0.id == item.id }) {
-                        try? await store.recordLookupDiagnostic(.lookupFailed, reason: "Network or provider failure", detail: error.localizedDescription, for: latest)
-                        if let refreshed = try? await store.records() { records = refreshed }
+                    if let latest = try? await store.records().first(where: { $0.id == item.id && !$0.deleted && $0.revision == attemptedRevision }) {
+                        try? await store.recordLookupDiagnostic(.lookupFailed, reason: "Matching interrupted", detail: error.localizedDescription, for: latest)
+                        if let refreshed = try? await store.records(), matchingRun == run { records = refreshed }
                     }
                 }
+                guard matchingRun == run else { return }
                 completed += 1
                 matchingIDs.remove(item.id)
                 matchingProgress = MatchingProgress(completed: completed, total: eligible.count, autoAccepted: accepted, needsReview: review, failed: failed)
             }
+            guard matchingRun == run else { return }
+            matchingRun = nil
             matchingIDs.removeAll()
             matchingProgress = nil
             matchingTask = nil
@@ -578,6 +596,7 @@ final class Workspace: ObservableObject {
     }
 
     func cancelAutoMatch() {
+        matchingRun = nil
         matchingTask?.cancel()
         matchingTask = nil
         matchingIDs.removeAll()

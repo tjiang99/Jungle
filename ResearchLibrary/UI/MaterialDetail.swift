@@ -478,9 +478,18 @@ private struct PDFReader: View {
                                         guard let r = selection else { return }
                                         let viewRect = CGRect(x:r.minX,y:reader.isFlipped ? r.minY : geometry.size.height-r.maxY,width:r.width,height:r.height)
                                         guard let p = reader.page(for:CGPoint(x:viewRect.midX,y:viewRect.midY),nearest:false) else { return }
-                                        do { titleDraft = try SelectedTitle.recognize(p,bounds:reader.convert(viewRect,to:p)); titleMessage = "" }
-                                        catch { titleDraft = ""; titleMessage = error.localizedDescription }
-                                        titleReview = true
+                                        let bounds = reader.convert(viewRect,to:p)
+                                        let number = document.index(for:p)
+                                        Task {
+                                            do {
+                                                titleDraft = try await Task.detached(priority:.userInitiated) {
+                                                    guard let page = PDFDocument(url:url)?.page(at:number) else { throw LibraryError.message("The PDF page is unavailable.") }
+                                                    return try SelectedTitle.recognize(page,bounds:bounds)
+                                                }.value
+                                                titleMessage = ""
+                                            } catch { titleDraft = ""; titleMessage = error.localizedDescription }
+                                            titleReview = true
+                                        }
                                     })
                                 }
                             }

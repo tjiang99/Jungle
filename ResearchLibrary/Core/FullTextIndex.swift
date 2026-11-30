@@ -52,6 +52,7 @@ struct FullTextIndex: Equatable {
         let active = items.filter { !$0.deleted }
         let ids = Set(active.map { $0.id.uuidString })
         try db.transaction {
+            try Task.checkCancellation()
             for id in previous.keys where !ids.contains(id) {
                 try db.execute("DELETE FROM parts WHERE doc=?", [id])
                 try db.execute("DELETE FROM documents WHERE id=?", [id])
@@ -72,6 +73,7 @@ struct FullTextIndex: Equatable {
             var coverage = old?.2 ?? ""
             if old?.0 != meta || old?.1 != stamp || coverage == "unreadable" {
                 try db.transaction {
+                    try Task.checkCancellation()
                     if old?.0 != meta {
                         try db.execute("DELETE FROM parts WHERE doc=? AND page=0",[id])
                         try db.execute("INSERT INTO parts(doc,page,body) VALUES(?,0,?)",[id,body])

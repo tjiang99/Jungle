@@ -25,6 +25,23 @@ final class CorrectiveDesktopTests: XCTestCase {
         app.launch()
         return (app,root,suite)
     }
+    @MainActor func testLocalCitationVerificationAndVersionsMenus() throws {
+        continueAfterFailure = false
+        let (app,root,suite) = try fixture(["title":"Synthetic edition inspection","type":"Book","year":"2003"])
+        defer { app.terminate(); UserDefaults.standard.removePersistentDomain(forName:suite); try? FileManager.default.removeItem(at:root) }
+        XCTAssertTrue(app.buttons["importPDF"].waitForExistence(timeout:8))
+        app.staticTexts["rowReadingState"].firstMatch.rightClick()
+        app.windows["library"].menuItems["Verify Selected Citations…"].firstMatch.click()
+        XCTAssertTrue(app.staticTexts["Verify citations"].waitForExistence(timeout:8))
+        XCTAssertFalse(app.buttons["Check authorized references online"].isEnabled)
+        capture("060-citation-verification",app.windows["library"])
+        app.buttons["Done"].click()
+        app.staticTexts["rowReadingState"].firstMatch.rightClick()
+        app.windows["library"].menuItems["Related Versions…"].firstMatch.click()
+        XCTAssertTrue(app.staticTexts["No related versions found"].waitForExistence(timeout:8))
+        app.buttons["Done"].click()
+    }
+
     @MainActor func testRestoreFromVisibleBackupAndRelaunch() throws {
         continueAfterFailure = false
         let (app,root,suite) = try fixture(["title":"Backup rehearsal"])
@@ -41,6 +58,17 @@ final class CorrectiveDesktopTests: XCTestCase {
         app.windows["library"].menuItems["Back Up or Restore Library…"].click()
         app.buttons["Back Up Now"].click()
         XCTAssertTrue(app.staticTexts["Backup verified."].waitForExistence(timeout:10))
+        let snapshots = recovery.appendingPathComponent("RecoverySnapshots")
+        let saved = try XCTUnwrap(FileManager.default.contentsOfDirectory(at:snapshots,includingPropertiesForKeys:nil,options:.skipsHiddenFiles).first)
+        let imported = recovery.appendingPathComponent("External recovery copy")
+        try FileManager.default.copyItem(at:saved,to:imported)
+        app.buttons["Choose Backup Folder…"].click()
+        let inspect = app.buttons["Inspect Backup"]
+        XCTAssertTrue(inspect.waitForExistence(timeout:8))
+        app.typeKey("g",modifierFlags:[.command,.shift])
+        app.typeText(imported.path + "\n")
+        inspect.click()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"(value BEGINSWITH %@ OR label BEGINSWITH %@) AND (value CONTAINS %@ OR label CONTAINS %@)","Selected ","Selected ",imported.lastPathComponent,imported.lastPathComponent)).firstMatch.waitForExistence(timeout:8))
         let restore = app.buttons["Restore as New Working Library"]
         XCTAssertTrue(restore.isEnabled); restore.click()
         XCTAssertTrue(app.staticTexts["Backup rehearsal"].firstMatch.waitForExistence(timeout:10))

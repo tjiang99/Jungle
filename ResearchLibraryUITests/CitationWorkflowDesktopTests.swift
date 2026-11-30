@@ -200,6 +200,13 @@ final class CitationWorkflowDesktopTests: XCTestCase {
         app.launchArguments = ["-libraryLocation", root.path]
         app.launch()
         let window = app.windows["library"]
+        let internalRow = app.staticTexts["Internal Run 3 Calibration Note"].firstMatch
+        XCTAssertTrue(internalRow.waitForExistence(timeout:12))
+        internalRow.click()
+        XCTAssertFalse(app.buttons["findReferenceOnline"].exists)
+        let referenceRow = app.staticTexts["Particle Detectors"].firstMatch
+        XCTAssertTrue(referenceRow.waitForExistence(timeout:8))
+        referenceRow.click()
         XCTAssertTrue(app.buttons["findReferenceOnline"].waitForExistence(timeout: 12))
 
         // Open Batch Authorize & Auto-Match for current library view

@@ -35,6 +35,7 @@ struct TitleEvidence {
         return PDFExtraction.uniqueCapture(pattern, in: [value])?.replacingOccurrences(of: #"(?i)(\d)(?:st|nd|rd|th)\b"#, with: "$1", options: .regularExpression)
     }
     static func internalID(_ line: String) -> String? {
+        guard line.range(of:"LHC",options:.caseInsensitive) != nil else { return nil }
         let normalized = line.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: #"[\s‐‑‒–—−_/:\-]+"#, with: "-", options: .regularExpression)
             .uppercased()

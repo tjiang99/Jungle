@@ -67,6 +67,9 @@ extension DocumentIdentity {
 
 extension LibraryStore {
     func lookupEvidence(for item: Material) throws -> Metadata {
-        try DocumentIdentity.lookupEvidence(for: item, pdf: pdfURL(for: item))
+        guard let latest = try records().first(where:{ $0.id == item.id }), !latest.deleted, latest.revision == item.revision else {
+            throw LibraryError.message("The record changed. Reopen the lookup to use its current permissions and evidence.")
+        }
+        return try DocumentIdentity.lookupEvidence(for:latest,pdf:pdfURL(for:latest))
     }
 }

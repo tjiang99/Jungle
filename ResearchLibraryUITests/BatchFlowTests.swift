@@ -54,6 +54,8 @@ final class BatchFlowTests: XCTestCase {
         let confirm = app.buttons["Confirm All and Save"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 8))
         confirm.click()
+        XCTAssertTrue(app.staticTexts["pageCounter"].waitForExistence(timeout:8))
+        app.staticTexts["Needs review"].firstMatch.click()
         XCTAssertTrue(app.staticTexts["0 materials"].waitForExistence(timeout: 8))
         app.descendants(matching: .any)["exportMenu"].firstMatch.click()
         app.windows["library"].toolbars.menuItems["Export Library Publications…"].click()

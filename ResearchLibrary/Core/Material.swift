@@ -136,9 +136,9 @@ struct Material: Identifiable, Equatable {
     }
 
     var needsCitationDecision: Bool {
+        guard metadata.publicLookupAllowed == true || !metadata[.bibtex].isEmpty else { return false }
         guard metadata.workflow == .reference, !PublicIdentifier.isInternalMetadata(metadata) else { return false }
         let assessment = BibTeX.assess(self)
-        guard metadata.publicLookupAllowed == true || !metadata[.bibtex].isEmpty else { return false }
         return assessment.status == .needsReview && assessment.needsUserDecision && assessment.reason != "Awaiting bibliographic match"
     }
 
@@ -188,10 +188,6 @@ enum LibraryError: LocalizedError {
     }
 }
 
-// A future provider can return a proposed summary after the user explicitly requests one.
-protocol SummaryProvider {
-    func summarize(document: URL) async throws -> String
-}
 
 // v4 readers decode Origin as a closed enum. Store a compatible base origin and
 // the more precise v0.4.1 provenance alongside it so a repaired catalog can reopen in v0.4.

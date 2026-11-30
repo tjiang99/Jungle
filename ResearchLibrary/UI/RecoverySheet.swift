@@ -7,6 +7,20 @@ struct RecoverySheet: View {
     @State private var status = ""
     @State private var working = false
     private func reload() { do { backups = try LibraryBackup.choices() } catch { status = error.localizedDescription } }
+    private func chooseBackup() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = "Inspect Backup"
+        panel.message = "Choose the saved library folder containing library.sqlite and its managed PDFs."
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        do {
+            let entry = try LibraryBackup.describe(folder)
+            if !backups.contains(where:{ $0.id == entry.id }) { backups.insert(entry,at:0) }
+            chosen = entry.id
+            status = "Selected " + folder.path
+        } catch { status = error.localizedDescription }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Library backup and restore").font(.title2.bold())
@@ -19,6 +33,7 @@ struct RecoverySheet: View {
                     catch { status = error.localizedDescription }
                 }
             }.disabled(model.store == nil)
+            Button("Choose Backup Folder…",action:chooseBackup)
             List(backups, selection: $chosen) { b in
                 VStack(alignment: .leading) {
                     Text(b.url.lastPathComponent + " · " + String(b.count) + " records")
