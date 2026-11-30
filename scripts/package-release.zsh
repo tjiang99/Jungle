@@ -187,12 +187,12 @@ if [[ -n "${DEVELOPER_ID_INSTALLER:-}" ]]; then
 fi
 productbuild "${productbuild_args[@]}" "$stage/product/$pkg_name"
 
-# Verify .pkg structure, payload destination, absence of scripts, zero AppleDouble entries, and embedded app signature.
+# Verify .pkg structure, payload destination, absence of scripts, zero extracted AppleDouble files, and embedded app signature.
 pkgutil --expand-full "$stage/product/$pkg_name" "$stage/extracted-pkg"
 [[ ! -d "$stage/extracted-pkg/Jungle-component.pkg/Scripts" ]]
 grep -q 'install-location="/Applications"' "$stage/extracted-pkg/Jungle-component.pkg/PackageInfo"
-if lsbom "$stage/extracted-pkg/Jungle-component.pkg/Bom" | grep -q '/\._'; then
-    print -u2 "Unexpected AppleDouble entries detected in .pkg BOM"
+if [[ -n "$(find "$stage/extracted-pkg/Jungle-component.pkg/Payload" -name '._*')" ]]; then
+    print -u2 "Unexpected AppleDouble files extracted from .pkg payload"
     exit 1
 fi
 codesign --verify --deep --strict "$stage/extracted-pkg/Jungle-component.pkg/Payload/Jungle.app"
