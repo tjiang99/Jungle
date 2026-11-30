@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import SQLite3
 import XCTest
+import NaturalLanguage
 
 final class RepairFlowTests: XCTestCase {
     @MainActor func testExistingManagedRecordRepairAndConnectionReport() throws {
@@ -52,6 +53,19 @@ final class RepairFlowTests: XCTestCase {
         apply.click()
         XCTAssertTrue(app.staticTexts[expected].firstMatch.waitForExistence(timeout: 10))
         capture("041-repaired-title", app.windows["library"])
+        if NLTagger.availableTagSchemes(for:.word,language:.english).contains(.nameType) {
+            repairMenu.click()
+            app.windows["library"].menuItems["Identify and Repair Locally…"].firstMatch.click()
+            let check = app.buttons["Check Author Lines"]
+            let ready = XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == true AND enabled == true"),object:check)
+            XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:12),.completed)
+            check.click()
+            let evidence = app.staticTexts.matching(NSPredicate(format:"value BEGINSWITH %@ OR label BEGINSWITH %@","Checked author lines on 1 readable cover.","Checked author lines on 1 readable cover.")).firstMatch
+            XCTAssertTrue(evidence.waitForExistence(timeout:10))
+            XCTAssertTrue(app.staticTexts[expected].firstMatch.exists)
+            capture("100-local-name-review",app.windows["library"])
+            app.buttons["Done"].click()
+        }
         let finder = app.menuButtons["finderDirectories"]
         finder.click()
         app.windows["library"].menuItems["Library Health…"].firstMatch.click()

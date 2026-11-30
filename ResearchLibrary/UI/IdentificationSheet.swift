@@ -57,7 +57,8 @@ struct IdentificationSheet: View {
                 let requested = Set(report.map(\.uuid))
                 let checks = try await store.checkBylines(model.records.filter { requested.contains($0.id) })
                 for i in report.indices { report[i].bylineCheck = checks[report[i].uuid] }
-                status = "Checked author lines on " + String(checks.count) + " readable covers. Suggestions are available for local inspection."
+                let covers = checks.count == 1 ? "readable cover" : "readable covers"
+                status = "Checked author lines on " + String(checks.count) + " " + covers + ". Open the evidence to inspect the suggestions."
             } catch { status = error.localizedDescription }
         }
         .task {
