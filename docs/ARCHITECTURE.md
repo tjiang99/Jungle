@@ -107,3 +107,13 @@ Schema v4 remains intact and fully backward-compatible. `AutoMatchEngine` (`Core
   - `LibraryStore` records `last_active_count` and `last_catalog_event` in `catalog_settings` inside transactional writes (`insert`, `trash`, `restore`, `purge`) and updates `modified` during `.trash`/`.restore`.
   - `Workspace.open` refuses to silently overwrite a remembered populated library path with an unexpectedly empty catalog, flags all-trashed catalogs immediately, and `LibraryWindow` shows a recovery view (**Open Recently Deleted**) when all records are soft-deleted. Bulk soft-deletion of 3 or more records (`⌘⌫` / context menu) requires explicit confirmation.
   - `LibraryStore.citationAcceptanceReport()` and **File → Export Citation Acceptance Report…** generate private local Markdown and JSON per-record reports outside Git.
+
+## v1.0 candidate
+
+The candidate uses a separate Release bundle ID and URL scheme. Debug has its own bundle ID and QA scheme. Search storage is disposable and keyed by catalog UUID and canonical folder. The authoritative schema remains v4. Optional identification evidence in the metadata JSON coexists with older rows. The notes, citation source and physical locator remain independent.
+
+`DocumentIdentity` evaluates front matter before disclosure. A saved authorization allows the public retrieval pipeline to run only after local evidence passes. `FullTextIndex` owns no catalog connection. A utility task writes one document at a time into a private SQLite WAL database with FTS5 external-content triggers. Read-only search connections return snippet, UUID and one-based page. Metadata is page zero. File stamps and metadata digests drive incremental indexing. Trashing removes searchable rows. Scanned pages can be recognized individually with Vision.
+
+`RelatedVersion` derives relationships without changing the ownership of bytes or notes. The scanner checks inode identity and source disappearance before treating a cross-root move as the same file. A pending provider result must match the current record revision before it can be committed. Opening a library reconciles existing note identities. Note creation is reserved for an explicit operation or an intentionally configured rescan/import. Permanent promotion uses the verified backup publisher and retains catalog identity in a fresh folder.
+
+LocalBylineCheck runs Apple Natural Language English person-name tagging on at most the first 24 lines of a readable cover only after a user action. The optional result accompanies the exportable local identification report. Its output does not mutate the catalog. Structured provider evidence and the raw BibTeX remain the sources for citation verification.

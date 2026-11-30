@@ -2,9 +2,26 @@
 
 ResearchLibrary is a standalone macOS catalog for research PDFs and references. Index Finder PDFs in place or retain managed copies. Each indexed document has a stable identity and can link to an editable Obsidian note.
 
-## Launch v0.4.2
+## Install the v1.0 release candidate
 
-Open the app in **build/ResearchLibrary-0.4.2** or unzip **build/ResearchLibrary-0.4.2-macOS.zip**. The sidebar shows the active library path. The app remembers a working library selected with **File → Choose Library Folder** or restored with **File → Back Up or Restore Library**.
+Open **build/ResearchLibrary-1.0-rc/ResearchLibrary.app** or extract **build/ResearchLibrary-1.0-rc-macOS.zip** into a separate folder. The universal build targets macOS 14 and later. This locally signed candidate has its own preferences, Application Support directory and `researchlibrary-rc` note links. For local acceptance, keep the existing application installed.
+
+Choose **Open or Create Permanent Library** on the welcome screen for an independent working catalog in `~/Library/Application Support/org.researchlibrary.ResearchLibrary.candidate/Library`. The sidebar always shows the active path. **Save as Permanent Library** copies a temporary session into Application Support with its UUIDs and verified managed PDFs. If that destination already holds a library, the app gives the new copy a distinct name.
+
+## Daily workflow
+
+1. Register a Finder directory to read PDFs in place, or import a PDF as a managed copy. Use **References → Identify and Repair Current View** to check existing records. The optional **Check Author Lines** action compares English cover lines using this Mac’s name recognizer and displays its evidence for local inspection. Analysis notes use the PDF, editable summary and linked note. A local title-quality flag opens a separate task from citation review.
+2. For a public reference, choose **Authorize & Auto-Match**. Check **Needs review** for genuine bibliographic decisions. Right-click a record to compare **Related Versions** or **Verify Selected Citations**. The export menu supports selected entries, collections, Finder directories and the library.
+3. Press **⇧⌘F** to search document text and metadata. Choose a result to open its page or metadata. **⌘F** searches the selected PDF, and **⌘L** focuses the catalog filter. Click the page counter for a page number or outline. The reader's actions menu includes one-page OCR for a scan. Use **Note** to open or explicitly create an Obsidian note.
+4. Back up through **File → Back Up or Restore Library**. Reopen a verified snapshot through **Restore as New Working Library**. Indexed Finder files and user-authored Markdown live in their original folders and need their own backups.
+
+## Production acceptance and migration
+
+Keep the stable and Gemini branches available. In the candidate, use **Restore from Backup → Choose Backup Folder** to select the earlier snapshot, then **Restore as New Working Library**. This reads the snapshot into a separate candidate folder. Compare counts, UUIDs, citations, notes and PDFs there. Open the private pilot report locally, inspect the three flagged titles, and authorize only the references you can disclose. A missing note can be linked to an existing file or deliberately recreated with **Note → Create Note**. Startup checks existing note identities. Explicit rescans can create notes when automatic creation was selected for a mapping.
+
+After you approve the candidate, back up the active catalog and vault separately, review subsequent changes on both branches, and merge the release branch locally. A production build can then adopt the production bundle ID, a permanent working directory such as `~/Library/Application Support/ResearchLibrary/Library`, and the stable return-link scheme. Switch that handler only after testing the new build on a restored copy. Until that cutover, existing production links continue to open the currently registered app. Keep the previous app and a verified snapshot for rollback.
+
+See the [release acceptance report](docs/V1.0-REPORT.md) for results and limits.
 
 ## Working with an existing library
 
@@ -32,27 +49,27 @@ The [Stage A plan](docs/V0.4-PLAN.md) records the pilot inventory, private backu
 1. Choose **Import PDF Files** for a single review or a multiple-file batch. **Import Directory** discovers PDFs recursively. You can also drop files and directories onto the library window.
 2. In the preview, check the count and folder names. Select **Preserve folders as nested collections** to keep the selected directory and its subfolders. **Import for Review** starts the queue. Cancel stops new work after the current cooperative cancellation point.
 3. Results list imports, exact duplicates, possible identifier matches and failures. Expand diagnostic details or save the local aggregate report. To continue an interrupted batch, select its source again. Existing exact copies are recognized before staging.
-4. Open **Needs review**, select a record and click **Edit**. Choose fields from the menu. Wide reviews show the opening text beside the form. Compact reviews have a Fields / Opening pages switcher. Save individual confirmations under **Review**, or use **Confirm All and Save**. The editable short summary and extracted abstract have separate fields.
+4. Choose **Review imported materials**, select a record and click **Edit**. Choose fields from the menu. Wide reviews show the opening text beside the form. Compact reviews have a Fields / Opening pages switcher. Save individual confirmations under **Review**, or use **Confirm All and Save**. The editable short summary and extracted abstract have separate fields.
 
 ## Catalog and reader
 
 - Use Command-click or Shift-click for multiple selection. Right-click a catalog row or use **References**. **Move to Recently Deleted** (⌘⌫) preserves the record and managed PDF. Open **Recently Deleted** to restore (⇧⌘R) or permanently delete a selection after confirmation.
 - In a collection, **Remove from This Collection** removes membership in that path and its descendants. Other memberships remain available. Use the collection outline to navigate nested names.
 - Right-click one active reference to reveal its managed PDF in Finder, open it in the default app, copy BibTeX or copy a saved website link.
-- Use the sidebar, search (⌘F), sort control and filter menu. The filter menu combines material type, reading status, collection and tag. The editor supports the built-in material types and a custom name.
+- Use the sidebar, catalog filter (⌘L), sort control and filter menu. The filter menu combines material type, reading status, collection and tag. The editor supports the built-in material types and a custom name.
 - Read in the PDF inspector and resume at the saved page. Drag the split dividers to adjust the columns. Use Metadata to read complete values and inspect field sources.
 - Search Crossref by title and authors or ISBN to compare editions. Exact HEP identifiers also support INSPIRE. Selecting a match retrieves its metadata and available provider BibTeX. The preview shows the source and any conflicting author names before you apply it.
 - The existing References export and Obsidian actions remain available. Choose a vault explicitly before linking or creating Markdown. Templates apply only to newly created notes.
 
 ## Build and test
 
-Requires Xcode with the macOS SDK. The release targets macOS 14 and later.
+Requires Xcode with the macOS SDK. The release targets macOS 14 and later. Run `scripts/package-rc.zsh` in a fresh release checkout to produce and verify the universal ZIP.
 
 ~~~sh
 xcodebuild -scheme ResearchLibrary -configuration Release -derivedDataPath .build build
 xcodebuild test -scheme ResearchLibrary -destination 'platform=macOS' -derivedDataPath .build -parallel-testing-enabled NO
 ~~~
 
-The normal suite uses synthetic temporary libraries. The public-PDF and live-provider tests are opt-in. Native UI tests require a logged-in desktop with automation access. The [v0.4.2 verification report](docs/V0.4.2-REPORT.md) records the current release. The [v0.4.1 report](docs/V0.4.1-REPORT.md) describes the earlier benchmark and repair corpus. The [v0.3 report](docs/V0.3-REPORT.md) also records the earlier public fixtures and measurements.
+The normal suite uses synthetic temporary libraries. The public-PDF and live-provider tests are opt-in. Native UI tests require a logged-in desktop with automation access. The [v1.0 verification report](docs/V1.0-REPORT.md) records the current candidate. The [v0.4.1 report](docs/V0.4.1-REPORT.md) describes the earlier benchmark and repair corpus. The [v0.3 report](docs/V0.3-REPORT.md) also records the earlier public fixtures and measurements.
 
 [Requirements](docs/REQUIREMENTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [v0.2 report](docs/V0.2-REPORT.md) · [v0.1 report](docs/V0.1-REPORT.md)

@@ -24,3 +24,7 @@ Completed the automatic bibliographic matching workflow and catalog-integrity ha
 ## Integration milestones
 
 0.4.5 covers local document identification, privacy and citation decisions. 0.5 covers on-device retrieval and reading. 0.6 covers bibliography export, document versions and directory reconciliation. 1.0 requires end-to-end acceptance, integrity and performance checks, and a packaged candidate. Abstracts and personal summaries retain their editable Markdown source. See [release checklist](RELEASE-CHECKLIST.md).
+
+## Release candidate
+
+The first release candidate completes local identification, page-level search, the reader, version comparison, citation verification and permanent-library promotion. Production adoption awaits the researcher's review of the private pilot and approval to migrate. Compatibility testing on additional macOS versions, Intel hardware and broader real-world libraries remains open. See [release acceptance](V1.0-REPORT.md).

@@ -1,0 +1,11 @@
+{
+  "abruptExitAndReopen" : true,
+  "architecture" : "arm64",
+  "backupAndRestore" : true,
+  "coldWindowSeconds" : 1.1824450492858887,
+  "largeCatalogWindowSeconds" : 0.98203301429748535,
+  "relaunchWindowSeconds" : 0.79969298839569092,
+  "temporaryPromotion" : true,
+  "verifiedRecords" : 1,
+  "version" : "1.0-rc"
+}

@@ -73,3 +73,9 @@ The user chooses the production directory. Recommend ~/Library/Application Suppo
 - Simplify the citation interface to six clear states (`Verified / Ready`, `Matching`, `Needs review`, `Lookup failed`, `Public lookup not authorized`, `Not required`), excluding in-flight `Matching` documents from **Needs review**, and presenting Local PDF Evidence side-by-side with proposed online candidates for user decisions.
 - Never send Analysis notes externally, never assume Reference materials are public without explicit authorization, allow batch authorization of known public references in one operation, and preserve user-confirmed titles, existing valid citations, citation keys, UUIDs, and Obsidian notes.
 - Isolate test and experimental pre-release preferences from production `v0.4.2`, guard against silent replacement of populated catalogs with empty ones, confirm bulk soft-deletion (`>= 3` items), surface an explicit recovery action when all records are in Recently Deleted, and export private local per-record citation acceptance reports (Markdown + JSON).
+
+## v1.0 candidate acceptance
+
+Recognize formal, draft and placeholder internal-note cover evidence locally, keep formulas in multiline titles and protect confirmed metadata. Isolate potentially private materials from every public matching route. Retain deterministic citation discovery, provider BibTeX and explicit decisions on conflicting records.
+
+Find titles, authors, abstracts, summaries, tags, identifiers and PDF text locally. Return a matching page, support selective page OCR and remember a reading location. Keep separate records for versions and physical copies, and present the evidence for related works. Export eligible items from a directory. A verified permanent copy must preserve UUIDs and managed hashes through relaunch. Release and test builds must use independent storage and link registrations. The milestone reports record acceptance evidence and outstanding researcher decisions.
