@@ -43,7 +43,7 @@ struct AutoMatchBenchResult: Codable {
     let gotInspire: String
     let gotArxiv: String
     let gotYear: String
-    let persistedAndExported: Bool
+    var persistedAndExported: Bool
     let notes: String
 }
 
@@ -111,7 +111,6 @@ struct PublicCitationBenchmark {
         let catalog = PublicCatalog()
 
         var results: [AutoMatchBenchResult] = []
-        var autoAcceptedIDs: Set<UUID> = []
 
         for c in cases {
             var m = Metadata()
@@ -180,7 +179,6 @@ struct PublicCitationBenchmark {
                 let bibValid = !bib.isEmpty && !key.isEmpty && BibTeX.isCleanKey(key)
                 let assess = BibTeX.assess(saved)
                 let bibComplete = bibValid && assess.status == .ready
-                if idOK && bibValid { autoAcceptedIDs.insert(recordID) }
                 let outcome = idOK ? (bibComplete ? "auto_accepted" : "auto_accepted_incomplete") : "wrong_auto_accept"
                 results.append(AutoMatchBenchResult(
                     id: c.id, category: c.category, route: c.route, expectResolvable: true,
@@ -189,7 +187,7 @@ struct PublicCitationBenchmark {
                     bibtexValid: bibValid, bibtexComplete: bibComplete, bibtexKey: key,
                     gotDOI: saved.metadata[.doi], gotInspire: saved.metadata[.inspire],
                     gotArxiv: saved.metadata[.arxiv], gotYear: saved.metadata[.year],
-                    persistedAndExported: idOK && bibValid,
+                    persistedAndExported: false,
                     notes: notes.joined(separator: "; ")
                 ))
                 print("[\(c.id)] \(outcome.uppercased()) (\(prop.origin.rawValue), key=\(key)) \(notes.joined(separator: "; "))")
@@ -243,6 +241,15 @@ struct PublicCitationBenchmark {
         let bibOut = output.appendingPathComponent("references.bib")
         try exported.bibtex.write(to: bibOut, atomically: true, encoding: .utf8)
 
+        let onDisk = try String(contentsOf:bibOut,encoding:.utf8)
+        let pattern = try NSRegularExpression(pattern:#"(?m)^\s*@[a-zA-Z]+\s*[({]\s*([^,\s]+)\s*,"#)
+        let range = NSRange(onDisk.startIndex...,in:onDisk)
+        let keys = Set(pattern.matches(in:onDisk,range:range).compactMap { match in
+            Range(match.range(at:1),in:onDisk).map { String(onDisk[$0]) }
+        })
+        for index in results.indices where results[index].autoMatchOutcome == "auto_accepted" {
+            results[index].persistedAndExported = keys.contains(results[index].bibtexKey)
+        }
         let outURL = output.appendingPathComponent("results.json")
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -269,5 +276,9 @@ struct PublicCitationBenchmark {
         print("Persisted & exported combined .bib: exportedCount=\(exported.exportedCount), skipped=\(exported.skipped.count), renamedKeys=\(exported.renamedKeys.count)")
         print("Saved JSON: \(outURL.path)")
         print("Saved BibTeX: \(bibOut.path)")
+        guard discovered == pos.count, autoOK >= 36, wrongAuto == 0, negPass == neg.count,
+              pos.filter(\.persistedAndExported).count == autoOK, exported.exportedCount == autoOK, reviewHit == reviewTotal else {
+            throw LibraryError.message("Public benchmark missed an acceptance threshold. Inspect results.json.")
+        }
     }
 }

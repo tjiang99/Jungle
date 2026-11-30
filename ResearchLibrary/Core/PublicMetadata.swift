@@ -286,7 +286,7 @@ struct PublicCatalog {
                 throw malformed
             }
             proposal.evidence[origin.rawValue + " BibTeX"] = rawSource
-            let normalized = try BibTeX.normalizeProvider(rawSource, metadata: proposal.metadata, provider: origin)
+            let normalized = try BibTeX.normalizeProvider(rawSource, metadata: proposal.metadata, provider: origin, evidence:proposal.evidence)
             proposal.metadata[.citationKey] = normalized.key
             proposal.metadata[.bibtex] = normalized.source
             proposal.bibliographyOrigin = origin
@@ -431,6 +431,13 @@ struct PublicCatalog {
             }
         }
 
+        // A compound INSPIRE record describes the primary article. Resolve an explicitly requested
+        // supplement DOI against its own publisher deposit before accepting its title or pagination.
+        if let id, id.field == .doi, doiEntries.contains(where: { entry in
+            (entry["value"] as? String)?.lowercased() == id.value &&
+            ["addendum","erratum","corrigendum"].contains((entry["material"] as? String)?.lowercased() ?? "")
+        }) { throw CatalogFailure.missing }
+
         var m = Metadata()
         if let rawTitle = rawTitles.first {
             m[.title] = PublicIdentifier.cleanMarkup(rawTitle)
@@ -524,7 +531,16 @@ struct PublicCatalog {
         else if types.contains("article") && !m[.journal].isEmpty { m[.type] = MaterialType.journal.rawValue }
         else if !arxivList.isEmpty && m[.journal].isEmpty { m[.type] = MaterialType.preprint.rawValue }
 
-        return CatalogProposal(origin: .inspireCatalog, metadata: m)
+        var proposal = CatalogProposal(origin:.inspireCatalog,metadata:m)
+        let publications = Set(doiEntries.filter { ($0["material"] as? String)?.lowercased() == "publication" }
+            .compactMap { ($0["value"] as? String)?.lowercased() })
+        let supplements = Set(doiEntries.filter { ["addendum","erratum","corrigendum"].contains(($0["material"] as? String)?.lowercased() ?? "") }
+            .compactMap { ($0["value"] as? String)?.lowercased() })
+        if publications.count == 1, publications.contains(m[.doi].lowercased()), !supplements.isEmpty {
+            proposal.evidence["Primary publication DOI"] = m[.doi]
+            proposal.evidence["Supplement DOIs"] = supplements.sorted().joined(separator:"\n")
+        }
+        return proposal
     }
 
     /// Parse Crossref work JSON cleanly (date cascade, bookTitle vs journal, HTML cleanup, editors, issue, posted-content).

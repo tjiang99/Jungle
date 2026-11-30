@@ -12,6 +12,7 @@ struct IdentificationRow: Codable {
     let obsidianAssociation: String?
     var associatedNoteExists: Bool?
     let appliedFields, remainingActions: [String]
+    var bylineCheck: LocalBylineCheck? = nil
 }
 
 extension LibraryStore {

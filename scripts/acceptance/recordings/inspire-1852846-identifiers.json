@@ -1,0 +1,81 @@
+{
+  "metadata": {
+    "control_number": 1852846,
+    "dois": [
+      {
+        "value": "10.1038/s41567-023-02095-3",
+        "source": "Springer",
+        "material": "addendum"
+      },
+      {
+        "value": "10.1038/s41567-021-01478-8",
+        "source": "Springer",
+        "material": "publication"
+      },
+      {
+        "value": "10.1038/s41567-021-01478-8",
+        "source": "arXiv",
+        "material": "publication"
+      }
+    ],
+    "publication_info": [
+      {
+        "year": 2022,
+        "material": "publication",
+        "page_end": "282",
+        "page_start": "277",
+        "journal_issue": "3",
+        "journal_title": "Nature Phys.",
+        "journal_record": {
+          "$ref": "https://inspirehep.net/api/journals/1211879"
+        },
+        "journal_volume": "18"
+      },
+      {
+        "year": 2023,
+        "material": "addendum",
+        "page_start": "1517",
+        "journal_issue": "10",
+        "journal_title": "Nature Phys.",
+        "journal_record": {
+          "$ref": "https://inspirehep.net/api/journals/1211879"
+        },
+        "journal_volume": "19",
+        "curated_relation": true
+      }
+    ],
+    "titles": [
+      {
+        "title": "Test of lepton universality in beauty-quark decays",
+        "source": "Springer"
+      },
+      {
+        "title": "Addendum: Test of lepton universality in beauty-quark decays",
+        "source": "Springer"
+      },
+      {
+        "title": "Test of lepton universality in beauty-quark decays",
+        "source": "arXiv"
+      }
+    ],
+    "arxiv_eprints": [
+      {
+        "value": "2103.11769",
+        "categories": [
+          "hep-ex"
+        ]
+      }
+    ],
+    "collaborations": [
+      {
+        "value": "LHCb",
+        "record": {
+          "$ref": "https://inspirehep.net/api/experiments/1110643"
+        }
+      }
+    ],
+    "document_type": [
+      "article"
+    ]
+  }
+}

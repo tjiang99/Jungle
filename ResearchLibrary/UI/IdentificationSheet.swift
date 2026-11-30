@@ -11,15 +11,27 @@ struct IdentificationSheet: View {
     @State private var report: [IdentificationRow] = []
     @State private var status = "Checking the local covers…"
     @State private var running = true
+    @State private var checkNames = false
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Identify and repair").font(.title2.bold())
             Text(status).textSelection(.enabled)
             if running { ProgressView().controlSize(.small) }
-            List(report.filter { !$0.remainingActions.isEmpty }, id: \.uuid) { row in
+            List(report.filter { !$0.remainingActions.isEmpty || $0.bylineCheck != nil }, id: \.uuid) { row in
                 VStack(alignment: .leading) {
                     Text(row.revisedTitle).font(.headline)
                     Text(row.remainingActions.joined(separator: " ")).font(.callout)
+                    if let check = row.bylineCheck {
+                        DisclosureGroup("Local author-line evidence") {
+                            VStack(alignment:.leading,spacing:4) {
+                                Text(check.source).font(.caption)
+                                if !check.supportingEvidence.isEmpty { Text("Both checks suggest an author · " + check.supportingEvidence.joined(separator:" / ")) }
+                                if !check.contradictoryEvidence.isEmpty { Text("Checks disagree · " + check.contradictoryEvidence.joined(separator:" / ")) }
+                                Text(check.unresolvedQuestions.joined(separator:" "))
+                                Text(check.recommendedAction)
+                            }.font(.callout).textSelection(.enabled)
+                        }
+                    }
                     Button("Inspect record") {
                         model.scope = .all; model.filters = CatalogFilters(); model.search = ""; model.selectedID = row.uuid
                         model.identificationRequest = nil
@@ -28,10 +40,26 @@ struct IdentificationSheet: View {
             }
             HStack {
                 Button("Export Local Report…", action: export).disabled(report.isEmpty)
+                if LocalBylineCheck.available {
+                    Button("Check Author Lines") { checkNames = true }
+                        .disabled(report.isEmpty || running || checkNames)
+                        .help("Compare cover lines using English name recognition on this Mac.")
+                }
                 Spacer()
                 Button(running ? "Cancel" : "Done") { model.identificationRequest = nil }.keyboardShortcut(.cancelAction)
             }
-        }.padding().frame(minWidth: 490, minHeight: 340)
+        }.padding().frame(minWidth: 510, minHeight: 340)
+        .task(id:checkNames) {
+            guard checkNames, let store = model.store else { return }
+            running = true
+            defer { running = false }
+            do {
+                let requested = Set(report.map(\.uuid))
+                let checks = try await store.checkBylines(model.records.filter { requested.contains($0.id) })
+                for i in report.indices { report[i].bylineCheck = checks[report[i].uuid] }
+                status = "Checked author lines on " + String(checks.count) + " readable covers. Suggestions are available for local inspection."
+            } catch { status = error.localizedDescription }
+        }
         .task {
             guard let store = model.store else { return }
             do {

@@ -164,7 +164,7 @@ enum BibTeX {
         return (normalized.source, normalized.changes)
     }
 
-    static func normalizeProvider(_ rawSource: String, metadata: Metadata, provider: Origin) throws -> (source: String, key: String, changes: [String]) {
+    static func normalizeProvider(_ rawSource: String, metadata: Metadata, provider: Origin, evidence: [String:String] = [:]) throws -> (source: String, key: String, changes: [String]) {
         var working = rawSource.trimmingCharacters(in: .whitespacesAndNewlines)
         var changes: [String] = []
 
@@ -203,6 +203,13 @@ enum BibTeX {
         // Apply structural edits from right to left so character indices remain valid
         var chars = parser.input
         var edits: [(Range<Int>, String, String)] = []
+
+        if provider == .inspireCatalog, let primary = evidence["Primary publication DOI"],
+           primary.lowercased() == metadata.identifier(.doi), let supplied = parser.parsedFields["doi"]?.lowercased(),
+           let supplements = evidence["Supplement DOIs"]?.components(separatedBy:"\n"),
+           supplied != primary.lowercased(), supplements.contains(supplied), let range = parser.valueRanges["doi"] {
+            edits.append((range,"{" + primary + "}","Used the deposited primary publication DOI instead of the supplement DOI " + supplied))
+        }
 
         // 1. Bare full month name -> standard 3-letter BibTeX macro
         if let range = parser.valueRanges["month"] {
@@ -304,6 +311,21 @@ enum BibTeX {
         return cleaned
     }
 
+    /// Compare exact work identifiers only when the local field has been confirmed.
+    static func identityConflict(_ entry: ParsedEntry, metadata: Metadata) -> String? {
+        for (field,bibField) in [(Field.doi,"doi"),(.arxiv,"eprint")] {
+            guard metadata.pendingFields?.contains(field.rawValue) != true,
+                  let local = metadata.identifier(field), let raw = entry.fields[bibField] else { continue }
+            var candidate = Metadata(); candidate[field] = raw
+            guard let cited = candidate.identifier(field), cited != local else { continue }
+            let syntax = field == .doi ? #"^10\.\d{4,9}/\S+$"# : #"^(?:\d{4}\.\d{4,5}|[a-z][a-z.-]+/\d{7})$"#
+            if TitleEvidence.matches(local,syntax), TitleEvidence.matches(cited,syntax) {
+                return "The saved " + field.label + " (" + local + ") differs from the BibTeX entry (" + cited + ")."
+            }
+        }
+        return nil
+    }
+
     static func entry(for item: Material) throws -> (key: String, source: String) {
         try entry(for: item, allowPending: false)
     }
@@ -319,6 +341,7 @@ enum BibTeX {
                 throw LibraryError.message("Review the supplied BibTeX entry before exporting it.")
             }
             let parsed = try key(in: m[.bibtex])
+            if let conflict = identityConflict(try parseEntry(m[.bibtex]),metadata:m) { throw LibraryError.message(conflict) }
             guard supplied.isEmpty || supplied == parsed else {
                 throw LibraryError.message("The citation key differs from the key in the supplied entry.")
             }
@@ -451,6 +474,12 @@ enum BibTeX {
                     needsUserDecision: true,
                     pendingCandidates: storedCandidates
                 )
+            }
+            if let conflict = identityConflict(parsed,metadata:m) {
+                return CitationAssessment(status:.needsReview,reason:"Conflicting identifier",summary:"Needs review · different bibliographic identifier",
+                                          detail:conflict,nextAction:"Compare the PDF with the saved reference and correct the conflicting field.",
+                                          provenance:m.origins["bibtex"]?.rawValue,warnings:[conflict],isExportable:false,
+                                          needsUserDecision:true,pendingCandidates:storedCandidates)
             }
             if m.pendingFields?.contains("bibtex") == true {
                 return CitationAssessment(
