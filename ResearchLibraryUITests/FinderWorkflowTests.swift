@@ -109,5 +109,19 @@ final class FinderWorkflowTests: XCTestCase {
         XCTAssertTrue(try String(contentsOf: moved, encoding: .utf8).contains("[PDF](<" + relocated.absoluteString + ">)"))
         XCTAssertEqual(
             try fm.contentsOfDirectory(atPath: library.appendingPathComponent("PDFs").path), [])
+
+        let savedNote = try Data(contentsOf: moved)
+        let folderRow = app.descendants(matching: .any)["sidebarScope-Finder Materials"].firstMatch
+        XCTAssertTrue(folderRow.waitForExistence(timeout: 8))
+        folderRow.rightClick()
+        app.menuItems["Remove Folder from Jungle"].firstMatch.click()
+        let disappeared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: folderRow)
+        XCTAssertEqual(XCTWaiter.wait(for: [disappeared], timeout: 8), .completed)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(catalog.staticTexts[title].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertFalse(folderRow.exists)
+        XCTAssertEqual(try Data(contentsOf: relocated), try Data(contentsOf: pdf))
+        XCTAssertEqual(try Data(contentsOf: moved), savedNote)
     }
 }

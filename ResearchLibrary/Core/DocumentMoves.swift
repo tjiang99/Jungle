@@ -34,13 +34,13 @@ extension LibraryStore {
             throw LibraryError.message("Invalid private staging name.")
         }
         let roots = try researchRoots()
-        guard let dest = roots.first(where: { $0.id == m.destinationRoot }) else { throw LibraryError.message("Destination root unavailable.") }
+        guard let dest = roots.first(where: { $0.id == m.destinationRoot && $0.includes(m.destination) }) else { throw LibraryError.message("Destination root unavailable.") }
         let base = try rootLocation(dest)
         let target = try PhysicalPath.child(m.destination, in: base)
         guard try PhysicalPath.info(target.deletingLastPathComponent(), directory: true).id == m.parentID,
               !ImportFiles.isIndexArtifact(target, under: base) else { throw LibraryError.message("The destination folder changed. Reconnect it and sync again.") }
         if let sourceRoot = m.sourceRoot {
-            guard let src = roots.first(where: { $0.id == sourceRoot }) else { throw LibraryError.message("Source root unavailable.") }
+            guard let src = roots.first(where: { $0.id == sourceRoot && $0.includes(m.source) }) else { throw LibraryError.message("Source root unavailable.") }
             return (try PhysicalPath.child(m.source, in: rootLocation(src)), target)
         }
         guard m.source == "PDFs/" + m.hash + ".pdf" else { throw LibraryError.message("Invalid managed PDF path.") }
@@ -64,7 +64,7 @@ extension LibraryStore {
 
     /// Check the entire selection before publishing any intent. Same-folder items are no-ops.
     func planMoves(_ items: [Material], to rootID: String, directory: String) throws -> [PDFMove] {
-        guard let dest = try researchRoots().first(where: { $0.id == rootID }) else { throw LibraryError.message("Unknown research root.") }
+        guard let dest = try researchRoots().first(where: { $0.id == rootID && $0.includes(directory) }) else { throw LibraryError.message("Select a registered destination folder.") }
         let folder = try rootLocation(dest)
         let parent = directory.isEmpty ? folder : try PhysicalPath.child(directory, in: folder)
         let parentID = try PhysicalPath.info(parent, directory: true).id
@@ -78,6 +78,9 @@ extension LibraryStore {
         var names = Set<String>()
         var moves: [PDFMove] = []
         for selected in items {
+            guard current[selected.id]?.location?.inRegisteredFolder != false else {
+                throw LibraryError.message("Register the source folder again before moving its PDF in Jungle.")
+            }
             guard let item = current[selected.id], !item.deleted, item.revision == selected.revision,
                   let source = pdfURL(for: item), let hash = item.location?.hash ?? item.hash,
                   let relative = item.location?.relative ?? item.pdfPath else {

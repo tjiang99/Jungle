@@ -72,18 +72,20 @@ struct FullTextIndex: Equatable {
             ].filter { !$0.isEmpty }
             let body = ([item.displayTitle] + searchableParts + m.authors + m.tags + m.collections + fields.map { m[$0] }).joined(separator: "\n")
             let meta = SHA256.hash(data: Data(body.utf8)).map { String(format:"%02x",$0) }.joined()
-            let url = store.pdfURL(for: item)
+            let detached = item.location?.inRegisteredFolder == false
+            let url = detached ? nil : store.pdfURL(for: item)
             let info = url.flatMap { try? PhysicalPath.info($0) }
-            let stamp = info.map { [$0.id, $0.stamp, item.location?.hash ?? item.hash ?? ""].joined(separator:"/") } ?? ""
-            var coverage = old?.2 ?? ""
-            if old?.0 != meta || old?.1 != stamp || coverage == "unreadable" {
+            let stamp = detached ? (old?.1 ?? "") : (info.map { [$0.id, $0.stamp, item.location?.hash ?? item.hash ?? ""].joined(separator:"/") } ?? "")
+            var coverage = old?.2 ?? "metadata"
+            let refreshPages = !detached && (old?.1 != stamp || coverage == "unreadable")
+            if old?.0 != meta || refreshPages {
                 try db.transaction {
                     try Task.checkCancellation()
                     if old?.0 != meta {
                         try db.execute("DELETE FROM parts WHERE doc=? AND page=0",[id])
                         try db.execute("INSERT INTO parts(doc,page,body) VALUES(?,0,?)",[id,body])
                     }
-                    if old?.1 != stamp || coverage == "unreadable" {
+                    if refreshPages {
                         try db.execute("DELETE FROM parts WHERE doc=? AND page>0",[id])
                         coverage = item.location == nil && item.pdfPath == nil ? "metadata" : "missing"
                         if info != nil, let url {

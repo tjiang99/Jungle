@@ -83,14 +83,18 @@ extension LibraryStore {
     func checkConnectedFiles() throws -> String {
         let items = try records().filter { !$0.deleted }
         var attached = 0
-        for item in items {
+        let included = items.filter { $0.location?.inRegisteredFolder != false }
+        for item in included {
             try Task.checkCancellation()
             if let url = pdfURL(for:item), let hash = item.location?.hash ?? item.hash, (try? PDFExtraction.hash(url)) == hash { attached += 1 }
         }
         var result = "\(items.count) records. \(attached) verified PDF attachments."
         if let config = try obsidianConnection() {
-            let scan = try ImportFiles.discover([config.pdfRoot],library:root)
-            let hashes = Set(items.compactMap { $0.location?.hash ?? $0.hash })
+            let excluded = try researchRoots(includeRemoved: true).flatMap { registered in
+                registered.removedFolders.map { $0.isEmpty ? registered.url : registered.url.appendingPathComponent($0) }
+            }
+            let scan = try ImportFiles.discover([config.pdfRoot],library:root, excluding: Set(excluded))
+            let hashes = Set(included.compactMap { $0.location?.hash ?? $0.hash })
             var matched = Set<String>(), unreadable = scan.unreadable.count
             for file in scan.files {
                 try Task.checkCancellation()
@@ -100,7 +104,7 @@ extension LibraryStore {
             result += " \(matched.count) matching Finder originals. \(unreadable) unreadable paths."
             let inventory = try NoteFiles.inventory(config.vault)
             var linked = 0, unresolved = 0
-            for item in items where item.metadata[.vault] == config.vault.path && !item.metadata[.notePath].isEmpty {
+            for item in included where item.metadata[.vault] == config.vault.path && !item.metadata[.notePath].isEmpty {
                 let owners = inventory.filter { $0.id == item.id }
                 if owners.count == 1 {
                     let relative = owners[0].relative

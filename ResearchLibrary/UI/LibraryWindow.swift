@@ -501,6 +501,9 @@ private struct SidebarScopeLabel: View {
                 Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([path.isEmpty ? root.url : root.url.appendingPathComponent(path)]) }
                 Button("Sync Now") { model.syncNow(root) }
                 Toggle("Auto-sync Directory", isOn: Binding(get: { root.autoSync }, set: { _ in model.toggleSync(root) }))
+                Divider()
+                Button("Remove Folder from Jungle") { model.removeFolder(id, relative: path) }
+                    .disabled(model.busy)
             }
         }
         .help(helpText)

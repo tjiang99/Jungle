@@ -459,7 +459,7 @@ extension LibraryStore {
         var problems: [NoteProblem] = []
         var inventories: [URL: [NoteFiles.Entry]] = [:]
         for item in try records() where !item.deleted && (ids?.contains(item.id) ?? true) {
-            guard let location = item.location else { continue }
+            guard let location = item.location, location.inRegisteredFolder else { continue }
             let saved = item.metadata[.vault]
             let originalVault = !item.metadata[.notePath].isEmpty && saved.hasPrefix("/")
                 ? NoteMapping(vault: URL(fileURLWithPath: saved), directory: "", automatic: false) : nil

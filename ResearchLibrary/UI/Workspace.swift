@@ -25,7 +25,7 @@ enum Scope: Hashable {
         switch self {
         case .workflow(let value): return record.metadata.workflow == value
         case .physical(let root, let path):
-            guard let location = record.location, location.rootID == root else { return false }
+            guard let location = record.location, location.rootID == root, location.inRegisteredFolder else { return false }
             return path.isEmpty || location.relative.hasPrefix(path + "/")
         case .deleted: return false
         case .all: return true
@@ -104,7 +104,7 @@ final class Workspace: ObservableObject {
             if item.deleted { counts[.deleted, default: 0] += 1; continue }
             var scopes: Set<Scope> = [.all, .workflow(item.metadata.workflow), .type(item.metadata.typeName), .category(item.metadata.category), .state(item.reading)]
             if !matchingIDs.contains(item.id) && item.needsCitationDecision { scopes.insert(.unreviewed) }
-            if let location = item.location {
+            if let location = item.location, location.inRegisteredFolder {
                 scopes.insert(.physical(location.rootID, ""))
                 var folder = ""
                 for part in location.relative.split(separator: "/").dropLast() {

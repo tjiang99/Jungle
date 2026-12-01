@@ -6,6 +6,8 @@ Jungle (formerly ResearchLibrary) supports a local daily workflow for a research
 
 Registered research roots support per-root automatic, startup and manual reconciliation. Missing and changed files retain metadata. Stable IDs, verified bytes and explicit conflict decisions are required for filesystem movement. Virtual collection drops change membership. Type drops persist manual classification and preserve lookup consent rules. The application must keep UUID-linked notes and user-authored Markdown through physical reorganization.
 
+A researcher can remove a registered Finder folder or subfolder from Collections and stop synchronizing its contents. Finder files, existing catalog records and linked notes must survive removal and reopening.
+
 ## Documents and metadata
 
 - Support indexed Finder directories, managed PDF imports and references without an attachment. Use a stable UUID per physical record and retain editable bibliographic fields, author order, collections, tags and reading state.

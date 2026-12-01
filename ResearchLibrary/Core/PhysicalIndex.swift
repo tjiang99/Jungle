@@ -11,6 +11,7 @@ struct IndexedLocation: Equatable {
     let fileID: String
     let stamp: String
     let state: FileState
+    var inRegisteredFolder = true
 }
 
 struct ResearchRoot: Identifiable, Hashable {
@@ -22,6 +23,15 @@ struct ResearchRoot: Identifiable, Hashable {
     let problem: String?
     var autoSync = true
     var lastSync: Date?
+    var removedFolders: Set<String> = []
+
+    func includes(_ relative: String) -> Bool {
+        !removedFolders.contains { PhysicalPath.contains(relative, under: $0) }
+    }
+
+    func includes(_ file: URL) -> Bool {
+        ImportFiles.within(file, url) && includes(String(file.standardizedFileURL.path.dropFirst(url.path.count + 1)))
+    }
 }
 
 struct ScanIssue: Identifiable {
@@ -33,6 +43,10 @@ struct ScanIssue: Identifiable {
 }
 
 enum PhysicalPath {
+    static func contains(_ relative: String, under folder: String) -> Bool {
+        folder.isEmpty || relative == folder || relative.hasPrefix(folder + "/")
+    }
+
     static func child(_ relative: String, in root: URL) throws -> URL {
         let parts = relative.components(separatedBy: "/")
         guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." || $0.hasPrefix(".") })
@@ -71,8 +85,21 @@ enum PhysicalPath {
 }
 
 extension LibraryStore {
-    func researchRoots() throws -> [ResearchRoot] {
-        try db.rows(
+    private func removedFoldersByRoot() throws -> [String: Set<String>] {
+        let prefix = "sync.removedFolders.v1."
+        let pairs = try db.rows("SELECT key,value FROM catalog_settings WHERE key GLOB ?", [prefix + "*"]) {
+            (String($0.text(0)!.dropFirst(prefix.count)), try JSONDecoder().decode(Set<String>.self, from: Data($0.text(1)!.utf8)))
+        }
+        return Dictionary(uniqueKeysWithValues: pairs)
+    }
+
+    private func saveRemovedFolders(_ paths: Set<String>, rootID: String) throws {
+        try setSetting("sync.removedFolders.v1." + rootID, String(decoding: JSONEncoder().encode(paths.sorted()), as: UTF8.self))
+    }
+
+    func researchRoots(includeRemoved: Bool = false) throws -> [ResearchRoot] {
+        let removed = try removedFoldersByRoot()
+        let roots = try db.rows(
             """
             SELECT id,path,file_id,bookmark,directories,problem,
             (SELECT value FROM catalog_settings WHERE key='sync.enabled.'||id),
@@ -80,15 +107,19 @@ extension LibraryStore {
             FROM research_roots ORDER BY path
             """
         ) { row in
-            ResearchRoot(
+            let excluded = removed[row.text(0)!] ?? []
+            let directories = try JSONDecoder().decode([String].self, from: Data((row.text(4) ?? "[]").utf8))
+            return ResearchRoot(
                 id: row.text(0)!, url: URL(fileURLWithPath: row.text(1)!), fileID: row.text(2)!,
                 bookmark: row.text(3).flatMap { Data(base64Encoded: $0) },
-                directories: try JSONDecoder().decode(
-                    [String].self, from: Data((row.text(4) ?? "[]").utf8)), problem: row.text(5),
-                autoSync: row.text(6) != "0", lastSync: row.text(7).flatMap(Double.init).map(Date.init(timeIntervalSince1970:)))
+                directories: directories.filter { path in !excluded.contains { PhysicalPath.contains(path, under: $0) } },
+                problem: row.text(5), autoSync: row.text(6) != "0",
+                lastSync: row.text(7).flatMap(Double.init).map(Date.init(timeIntervalSince1970:)), removedFolders: excluded)
         }
+        return includeRemoved ? roots : roots.filter { $0.includes("") }
     }
     func indexedLocations() throws -> [UUID: IndexedLocation] {
+        let removed = try removedFoldersByRoot()
         let pairs = try db.rows(
             """
             SELECT i.document,i.root,r.path,i.relative,i.hash,i.file_id,i.stamp,i.state
@@ -100,11 +131,15 @@ extension LibraryStore {
             else {
                 throw LibraryError.message("Unrecognized indexed document identity.")
             }
+            let rootID = row.text(1)!
+            let relative = row.text(3)!
+            let excluded = removed[rootID]?.contains { PhysicalPath.contains(relative, under: $0) } ?? false
             return (
                 id,
                 IndexedLocation(
-                    rootID: row.text(1)!, rootURL: URL(fileURLWithPath: row.text(2)!), relative: row.text(3)!,
-                    hash: row.text(4)!, fileID: row.text(5)!, stamp: row.text(6)!, state: state)
+                    rootID: rootID, rootURL: URL(fileURLWithPath: row.text(2)!), relative: relative,
+                    hash: row.text(4)!, fileID: row.text(5)!, stamp: row.text(6)!, state: state,
+                    inRegisteredFolder: !excluded)
             )
         }
         return Dictionary(uniqueKeysWithValues: pairs)
@@ -120,6 +155,23 @@ extension LibraryStore {
     func setSetting(_ key: String, _ value: String) throws {
         try db.execute("INSERT OR REPLACE INTO catalog_settings VALUES (?,?)", [key, value])
     }
+
+    func removeFolder(rootID: String, relative: String) throws {
+        try db.transaction {
+            guard let registered = try researchRoots().first(where: { $0.id == rootID }),
+                  relative.isEmpty || registered.directories.contains(relative) else {
+                throw LibraryError.message("The folder is no longer in Collections.")
+            }
+            guard try !pendingMoves().contains(where: {
+                ($0.sourceRoot == rootID && PhysicalPath.contains($0.source, under: relative)) ||
+                ($0.destinationRoot == rootID && PhysicalPath.contains($0.destination, under: relative))
+            }) else { throw LibraryError.message("Finish the pending PDF move before removing this folder.") }
+            try saveRemovedFolders(registered.removedFolders.union([relative]), rootID: rootID)
+            for issue in try issues() where issue.root == rootID && PhysicalPath.contains(issue.relative, under: relative) {
+                try db.execute("DELETE FROM scan_issues WHERE root=? AND relative=?", [rootID, issue.relative])
+            }
+        }
+    }
     @discardableResult func register(_ picked: URL) throws -> String {
         let url = picked.standardizedFileURL
         let info = try PhysicalPath.info(url, directory: true)
@@ -129,14 +181,32 @@ extension LibraryStore {
             throw LibraryError.message("Choose a physical directory separate from the catalog.")
         }
         return try db.transaction {
-            for existing in try researchRoots() {
+            let roots = try researchRoots(includeRemoved: true)
+            for existing in roots {
                 if let vault = try mapping(existing.id)?.vault,
                     ImportFiles.within(url, vault) || ImportFiles.within(vault, url)
                 {
                     throw LibraryError.message(
                         "Keep registered Finder roots separate from the configured vault.")
                 }
-                if existing.fileID == info.id { return existing.id }
+            }
+            for existing in roots {
+                if existing.fileID == info.id {
+                    if !existing.includes("") {
+                        try saveRemovedFolders(existing.removedFolders.subtracting([""]), rootID: existing.id)
+                        try setSetting("sync.enabled." + existing.id, "1")
+                        _ = try rootLocation(existing)
+                    }
+                    return existing.id
+                }
+                if existing.includes(""), ImportFiles.within(url, existing.url) {
+                    let path = String(url.path.dropFirst(existing.url.path.count + 1))
+                    var remaining = existing.removedFolders
+                    if remaining.remove(path) != nil && !remaining.contains(where: { PhysicalPath.contains(path, under: $0) }) {
+                        try saveRemovedFolders(remaining, rootID: existing.id)
+                        return existing.id
+                    }
+                }
                 if ImportFiles.within(existing.url, url) || ImportFiles.within(url, existing.url) {
                     throw LibraryError.message("Registered research directories must be disjoint.")
                 }
@@ -211,7 +281,8 @@ extension LibraryStore {
     private func scan(_ registered: ResearchRoot, paths: Set<String>?, automatic: Bool) throws -> Set<String> {
         let folder = try rootLocation(registered)
         guard !ImportFiles.isIndexArtifact(folder, under: folder) else { throw LibraryError.message("The registered directory now contains a vault or a catalog. Check the directory mapping.") }
-        let changes = paths?.filter { !$0.split(separator: "/").contains(where: { $0.hasPrefix(".") }) }
+        let changes = paths?.filter { registered.includes($0) && !$0.split(separator: "/").contains(where: { $0.hasPrefix(".") }) }
+        if changes?.isEmpty == true { return [] }
         let full = changes == nil || changes!.contains("")
         func covered(_ relative: String) -> Bool {
             full || changes!.contains { relative == $0 || relative.hasPrefix($0 + "/") }
@@ -227,7 +298,8 @@ extension LibraryStore {
                 else if errno != ENOENT && errno != ENOTDIR { throw POSIXError(.EACCES) }
             }
         }
-        let scan = try ImportFiles.discover(inputs, library: root, indexRoot: folder)
+        let excluded = Set(registered.removedFolders.map { folder.appendingPathComponent($0) })
+        let scan = try ImportFiles.discover(inputs, library: root, indexRoot: folder, excluding: excluded)
         if let unreadable = scan.unreadable.first {
             throw LibraryError.message("Could not read " + unreadable.path + ". Check access and sync again.")
         }
@@ -246,8 +318,9 @@ extension LibraryStore {
         // Serialize the reconciliation with all catalog writers. A failed snapshot rolls back
         // missing-state changes, conflict decisions and inserts together.
         try db.transaction {
+            guard try removedFoldersByRoot()[registered.id, default: []] == registered.removedFolders else { return }
             let initial = try indexedLocations().filter {
-                $0.value.rootID == registered.id && $0.value.state != .superseded
+                $0.value.rootID == registered.id && $0.value.inRegisteredFolder && $0.value.state != .superseded
             }
             let reservations = try pendingMoves()
             let reserved = Set(reservations.filter { $0.destinationRoot == registered.id }.map(\.destination))
@@ -344,7 +417,7 @@ extension LibraryStore {
                         let known = try indexedLocations()
                         let candidates = matches.compactMap { UUID(uuidString:$0) }.compactMap { id in known[id].map { (id,$0) } }
                         var sourceStat = stat()
-                        let sameFile = candidates.filter { $0.1.fileID == info.id && $0.1.state != .superseded }
+                        let sameFile = candidates.filter { $0.1.inRegisteredFolder && $0.1.fileID == info.id && $0.1.state != .superseded }
                         if sameFile.count == 1, let (id,old) = sameFile.first, old.rootID != registered.id,
                            lstat(url.path,&sourceStat) == 0, sourceStat.st_nlink == 1,
                            let oldRoot = try researchRoots().first(where:{ $0.id == old.rootID }),
@@ -356,7 +429,7 @@ extension LibraryStore {
                         }
                         // Two simultaneously present files in different directories have distinct physical identities.
                         if candidates.count == matches.count, !candidates.isEmpty, candidates.allSatisfy({ _,old in
-                            guard old.state == .present, let original = try? PhysicalPath.file(old.relative,in:old.rootURL),
+                            guard old.inRegisteredFolder, old.state == .present, let original = try? PhysicalPath.file(old.relative,in:old.rootURL),
                                   original.deletingLastPathComponent() != url.deletingLastPathComponent(),
                                   let current = try? PhysicalPath.info(original) else { return false }
                             return current.id == old.fileID && current.stamp == old.stamp
@@ -447,7 +520,7 @@ extension LibraryStore {
     }
     enum Decision { case separate, accept, ignore }
     func resolve(_ issue: ScanIssue, decision: Decision) throws {
-        guard let root = try researchRoots().first(where: { $0.id == issue.root }),
+        guard let root = try researchRoots().first(where: { $0.id == issue.root && $0.includes(issue.relative) }),
             let expected = issue.hash
         else {
             throw LibraryError.message("Rescan after repairing the source.")
@@ -494,7 +567,7 @@ extension LibraryStore {
     }
 
     func relink(_ item: Material, to url: URL) throws {
-        guard let registered = try researchRoots().first(where: { ImportFiles.within(url, $0.url) })
+        guard let registered = try researchRoots().first(where: { $0.includes(url) })
         else {
             throw LibraryError.message("Select a file inside a registered research directory.")
         }
@@ -525,9 +598,9 @@ extension LibraryStore {
             throw LibraryError.message("Some import sources are unreadable. Check access and try again.")
         }
         for url in scan.files {
-            if roots.contains(where: { ImportFiles.within(url, $0.url) }) { continue }
+            if roots.contains(where: { $0.includes(url) }) { continue }
             guard let destination,
-                let targetRoot = roots.first(where: { ImportFiles.within(destination, $0.url) })
+                let targetRoot = roots.first(where: { $0.includes(destination) })
             else {
                 throw LibraryError.message("Choose a destination in a registered Finder directory.")
             }
@@ -539,6 +612,7 @@ extension LibraryStore {
             if let suffix = scan.collections[url] {
                 directory = try PhysicalPath.child(suffix, in: directory)
             }
+            guard targetRoot.includes(directory) else { throw LibraryError.message("The destination folder was removed from Jungle.") }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let target = try PhysicalPath.child(url.lastPathComponent, in: directory)
             if FileManager.default.fileExists(atPath: target.path) {
@@ -564,7 +638,7 @@ extension LibraryStore {
     // The original managed copy stays recorded and is recoverable under the old hash.
     func convertManaged(_ item: Material, to url: URL) throws {
         guard item.location == nil, let hash = item.hash,
-            let registered = try researchRoots().first(where: { ImportFiles.within(url, $0.url) })
+            let registered = try researchRoots().first(where: { $0.includes(url) })
         else {
             throw LibraryError.message("Select the original PDF inside a registered research directory.")
         }

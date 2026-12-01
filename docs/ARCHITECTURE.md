@@ -12,6 +12,8 @@ The existing schema-v4 settings table stores per-root synchronization controls a
 
 Internal drags carry the current catalog, workspace-session token and stable IDs. Physical moves, collection membership and existing manual classification actions have separate destinations.
 
+Folder removal stores relative paths per root in the versioned schema-v4 catalog setting `sync.removedFolders.v1.<root ID>`. The empty path detaches the root. Scans prune excluded subtrees, and detached records retain their file identity, cached text and saved note links. Registering the same folder clears its exclusion.
+
 ## Storage and identity
 
 | Owner | Location and identity |

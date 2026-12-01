@@ -4,8 +4,8 @@
 set -euo pipefail
 cd "${0:A:h}/.."
 
-version="1.0.3"
-build_number="17"
+version="1.0.4"
+build_number="18"
 destination="${1:-$PWD/build/Jungle-$version}"
 destination="${destination:a}"
 

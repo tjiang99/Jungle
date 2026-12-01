@@ -28,7 +28,23 @@ extension Workspace {
             let id = try await store.register(url)
             try await store.rescan()
             self.noteProblems = try await store.reconcileNotes()
-            self.scope = .physical(id, "")
+            if let registered = try await store.researchRoots().first(where: { $0.id == id }) {
+                self.scope = .physical(id, String(url.path.dropFirst(registered.url.path.count + 1)))
+            }
+        }
+    }
+    func removeFolder(_ rootID: String, relative: String) {
+        performIndexWork { store in
+            try await store.removeFolder(rootID: rootID, relative: relative)
+            if case .physical(let selectedID, let selectedPath) = self.scope,
+               selectedID == rootID, PhysicalPath.contains(selectedPath, under: relative) {
+                self.scope = .all
+            }
+            let removedIDs = Set(self.records.filter {
+                guard let location = $0.location, location.rootID == rootID else { return false }
+                return PhysicalPath.contains(location.relative, under: relative)
+            }.map(\.id))
+            self.noteProblems.removeAll { removedIDs.contains($0.id) }
         }
     }
     func toggleSync(_ root: ResearchRoot) {
@@ -76,7 +92,7 @@ extension Workspace {
     }
     func physicalImport(_ sources: [URL]) {
         let containsExternal = sources.contains { url in
-            !roots.contains(where: { ImportFiles.within(url, $0.url) })
+            !roots.contains(where: { $0.includes(url) })
         }
         var destination: URL?
         if containsExternal {
@@ -326,6 +342,8 @@ struct LibraryHealth: View {
                                 Button("Show Directory") {
                                     NSWorkspace.shared.activateFileViewerSelecting([root.url])
                                 }
+                                Button("Remove Folder from Jungle") { model.removeFolder(root.id, relative: "") }
+                                    .disabled(model.busy)
                             }
                         }
                     }

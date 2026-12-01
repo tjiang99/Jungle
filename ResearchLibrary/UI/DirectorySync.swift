@@ -12,6 +12,7 @@ private final class EventSink {
 final class DirectorySync {
     private var stream: FSEventStreamRef?
     private var watched: [String: String] = [:]
+    private var removedFolders: [String: Set<String>] = [:]
     private var queued: [String: Set<String>] = [:]
     private var lastFull = [String: Date]()
     private var timer: Task<Void, Never>?
@@ -27,7 +28,7 @@ final class DirectorySync {
         if let stream {
             FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream)
         }
-        stream = nil; watched = [:]; queued = [:]; lastFull = [:]
+        stream = nil; watched = [:]; removedFolders = [:]; queued = [:]; lastFull = [:]
     }
 
     // Foundation can shorten /private/tmp and /private/var while FSEvents emits
@@ -39,11 +40,15 @@ final class DirectorySync {
     }
 
     func configure(_ model: Workspace) {
-        let next = Dictionary(uniqueKeysWithValues: model.roots.filter(\.autoSync).map { ($0.id, watchPath($0.url)) })
-        guard next != watched else { return }
+        let enabled = model.roots.filter(\.autoSync)
+        let next = Dictionary(uniqueKeysWithValues: enabled.map { ($0.id, watchPath($0.url)) })
+        let exclusions = Dictionary(uniqueKeysWithValues: enabled.map { ($0.id, $0.removedFolders) })
+        guard next != watched || exclusions != removedFolders else { return }
         stop()
+        model.syncStatus = nil
         workspace = model
         watched = next
+        removedFolders = exclusions
         guard !next.isEmpty else { return }
         let epoch = generation
         let box = EventSink { [weak self] changes in
@@ -93,6 +98,7 @@ final class DirectorySync {
             if flags & dropped != 0 { enqueueFull(); continue }
             for (id, root) in watched where path == root || path.hasPrefix(root + "/") {
                 let relative = String(path.dropFirst(min(path.count,root.count+1)))
+                if removedFolders[id]?.contains(where: { PhysicalPath.contains(relative, under: $0) }) == true { continue }
                 if relative.split(separator: "/").contains(where: { $0.hasPrefix(".") }) { continue }
                 if flags & UInt32(kFSEventStreamEventFlagItemIsDir) == 0 && !relative.lowercased().hasSuffix(".pdf") { continue }
                 enqueue(id, [relative])
@@ -159,7 +165,7 @@ final class DirectorySync {
                 model.moveWarnings = recovery
                 model.roots = roots
                 let authorized = items.filter { item in
-                    previous[item.id] != .some(item.location) && !item.deleted && item.metadata.publicLookupAllowed == true &&
+                    previous[item.id] != .some(item.location) && item.location?.inRegisteredFolder != false && !item.deleted && item.metadata.publicLookupAllowed == true &&
                     item.metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata(item.metadata) && BibTeX.assess(item).status != .ready
                 }
                 if !authorized.isEmpty && model.matchingProgress == nil { model.startAutoMatch(authorized) }

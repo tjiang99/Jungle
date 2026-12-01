@@ -28,16 +28,18 @@ enum ImportFiles {
         return false
     }
 
-    static func discover(_ inputs: [URL], library: URL, indexRoot: URL? = nil) throws -> Discovery {
+    static func discover(_ inputs: [URL], library: URL, indexRoot: URL? = nil, excluding excluded: Set<URL> = []) throws -> Discovery {
         var result = Discovery()
         var visited = Set<String>()
-        let folders = inputs.map(\.standardizedFileURL).filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        let included = inputs.filter { url in !excluded.contains { within(url, $0) } }
+        let folders = included.map(\.standardizedFileURL).filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
             .sorted { $0.path.count < $1.path.count }
-        var stack = inputs
+        var stack = included
         while let item = stack.popLast() {
             try Task.checkCancellation()
             let url = item.standardizedFileURL
             guard visited.insert(url.path).inserted else { continue }
+            if excluded.contains(where: { within(url, $0) }) { continue }
             if let indexRoot, isIndexArtifact(url, under: indexRoot) { continue }
             guard !within(url.resolvingSymlinksInPath(), library) else { continue }
             do {

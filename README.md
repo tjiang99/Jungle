@@ -65,12 +65,12 @@ Jungle ships as a universal macOS binary (`arm64` Apple Silicon + `x86_64` Intel
    ```sh
    shasum -a 256 -c SHA256SUMS
    ```
-2. Open **`Jungle-1.0.3-macOS.pkg`** to install **`Jungle.app`** into `/Applications`.
+2. Open **`Jungle-1.0.4-macOS.pkg`** to install **`Jungle.app`** into `/Applications`.
    - The installer contains no privileged scripts or background services and never deletes existing `ResearchLibrary.app` installations, catalogs, PDFs, or Obsidian vaults.
 
 ### Option 2: Portable ZIP Archive (`.zip`)
 
-1. Verify `SHA256SUMS` and extract **`Jungle-1.0.3-macOS.zip`** into `/Applications` or a dedicated local folder.
+1. Verify `SHA256SUMS` and extract **`Jungle-1.0.4-macOS.zip`** into `/Applications` or a dedicated local folder.
 2. Launch **`Jungle.app`**.
 
 ### Updating an installed Jungle app
@@ -127,7 +127,7 @@ From a clean committed revision:
 zsh scripts/package-release.zsh
 ```
 
-Outputs `Jungle.app`, `Jungle-1.0.3-macOS.pkg`, `Jungle-1.0.3-macOS.zip`, `SHA256SUMS`, and `RELEASE-NOTES.md` in `build/Jungle-1.0.3/`. Set `DEVELOPER_ID_APP` and `DEVELOPER_ID_INSTALLER` in the environment if signing with Apple Developer ID certificates.
+Outputs `Jungle.app`, `Jungle-1.0.4-macOS.pkg`, `Jungle-1.0.4-macOS.zip`, `SHA256SUMS`, and `RELEASE-NOTES.md` in `build/Jungle-1.0.4/`. Set `DEVELOPER_ID_APP` and `DEVELOPER_ID_INSTALLER` in the environment if signing with Apple Developer ID certificates.
 
 *(Note: macOS CI builds and native UI tests require a macOS runner with Xcode installed.)*
 
