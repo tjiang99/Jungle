@@ -1,5 +1,11 @@
 # Jungle (Research Library) release notes
 
+## 1.0.2 · 1 December 2026
+
+The five-leaf Book Foliage icon appears in Jungle’s app bundle. Browse nested collections and Finder folders from the sidebar, then filter the current scope by material type, reading status, tag or library check. Use **Change Material Type** on one or several records. An analysis note keeps its optional citation and requires explicit permission before public lookup if reclassified.
+
+Quit Jungle and run the new package to update the app at `/Applications/Jungle.app`. This release uses the existing schema v4 catalog and supports both `researchlibrary://` and `jungle://` return links.
+
 ## 1.0.1 · 30 November 2026
 
 **Jungle** (Research Library) is the rebranded, independently audited maintenance and distribution release of ResearchLibrary 1.0. It introduces the new **Jungle** identity and custom book-grove icon, adds a simple macOS `.pkg` installer alongside the portable ZIP, hardens network/permission/concurrency behavior, and preserves 100% compatibility with existing ResearchLibrary catalogs, preferences, backups, and `researchlibrary://` Obsidian return links.

@@ -1,82 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 160 160">
   <title>Jungle</title>
-  <!-- Minimalist macOS rounded-square tile on crisp near-white canvas -->
-  <rect x="64" y="64" width="896" height="896" rx="198" fill="#fafcfe" stroke="#e1eaf4" stroke-width="4"/>
-
-  <defs>
-    <!-- Strictly contained above the foreground open book's lower cradle so zero stray corners protrude -->
-    <clipPath id="groveClip">
-      <path d="M100 100 H924 V616 L760 634 C670 662, 576 706, 512 730 C448 706, 354 662, 264 634 L100 616 Z"/>
-    </clipPath>
-  </defs>
-
-  <!-- Radiating grove of upright and tilted books forming organic foliage -->
-  <g clip-path="url(#groveClip)" stroke-linejoin="round" stroke-linecap="round">
-    <!-- Tallest center hardcover book (deep blue) with gentle natural lean -->
-    <g transform="translate(512 754) rotate(-2)">
-      <rect x="-56" y="-538" width="112" height="538" rx="22" fill="#143f78" stroke="#fafcfe" stroke-width="18"/>
-      <!-- Top page block -->
-      <rect x="-34" y="-518" width="68" height="24" rx="8" fill="#eaf3fe"/>
-      <!-- Subtle spine band -->
-      <rect x="-32" y="-446" width="64" height="16" rx="8" fill="#3a80d4" opacity="0.52"/>
-    </g>
-
-    <!-- Inner-left leaning book (medium-deep blue) -->
-    <g transform="translate(468 756) rotate(-24)">
-      <rect x="-52" y="-478" width="104" height="478" rx="20" fill="#215eab" stroke="#fafcfe" stroke-width="18"/>
-      <rect x="16" y="-450" width="22" height="394" rx="8" fill="#eaf3fe"/>
-    </g>
-
-    <!-- Inner-right leaning book (medium-deep blue, slight organic height offset) -->
-    <g transform="translate(556 756) rotate(23)">
-      <rect x="-52" y="-462" width="104" height="462" rx="20" fill="#215eab" stroke="#fafcfe" stroke-width="18"/>
-      <rect x="-38" y="-434" width="22" height="378" rx="8" fill="#eaf3fe"/>
-    </g>
-
-    <!-- Outer-left fanning book-frond (medium-light blue) -->
-    <g transform="translate(436 762) rotate(-47)">
-      <rect x="-46" y="-418" width="92" height="418" rx="19" fill="#4e98e4" stroke="#fafcfe" stroke-width="18"/>
-      <rect x="14" y="-392" width="18" height="330" rx="7" fill="#eff7ff"/>
-    </g>
-
-    <!-- Outer-right fanning book-frond (medium-light blue) -->
-    <g transform="translate(588 762) rotate(46)">
-      <rect x="-46" y="-404" width="92" height="404" rx="19" fill="#4e98e4" stroke="#fafcfe" stroke-width="18"/>
-      <rect x="-32" y="-378" width="18" height="316" rx="7" fill="#eff7ff"/>
-    </g>
-  </g>
-
-  <!-- Foreground centerpiece: partially opened book spreading into twin botanical leaves -->
-  <g stroke-linejoin="round" stroke-linecap="round">
-    <!-- Deep blue outer cover cradle -->
-    <path d="M512 794
-             C430 764, 294 724, 224 630
-             C212 614, 222 590, 242 588
-             C346 580, 456 622, 512 692
-             C568 622, 678 580, 782 588
-             C802 590, 812 614, 800 630
-             C730 724, 594 764, 512 794 Z"
-          fill="#143f78" stroke="#fafcfe" stroke-width="18"/>
-
-    <!-- Light blue open-book foliage wings -->
-    <path d="M512 768
-             C446 730, 336 684, 272 596
-             C262 580, 272 558, 294 556
-             C386 550, 470 598, 512 668
-             C554 598, 638 550, 730 556
-             C752 558, 762 580, 752 596
-             C688 684, 578 730, 512 768 Z"
-          fill="#6ab2f2" stroke="#fafcfe" stroke-width="14"/>
-
-    <!-- Crisp near-white inner page spread -->
-    <path d="M512 742
-             C460 702, 382 652, 330 578
-             C406 580, 472 620, 512 678
-             C552 620, 618 580, 694 578
-             C642 652, 564 702, 512 742 Z"
-          fill="#eff7ff"/>
-
-    <!-- Central book spine hinge -->
-    <line x1="512" y1="674" x2="512" y2="782" stroke="#143f78" stroke-width="16"/>
-  </g>
+  <rect x="7" y="7" width="146" height="146"
+        rx="33" fill="#ffffff" stroke="#e4e6eb"/>
+  <path d="M80 120 Q30 119 23 66 Q59 65 80 120"
+        fill="#65b4ee"/>
+  <path d="M80 120 Q40 85 48 36 Q80 47 80 120"
+        fill="#277ccc"/>
+  <path d="M80 120 Q61 58 80 22 Q108 55 80 120"
+        fill="#1550ad"/>
+  <path d="M80 120 Q83 54 116 38 Q125 87 80 120"
+        fill="#287cda"/>
+  <path d="M80 120 Q107 65 137 72 Q126 116 80 120"
+        fill="#65b4ee"/>
+  <path d="M31 74 Q58 86 80 120
+           M54 47 Q71 78 80 120
+           M80 33 V120
+           M113 50 Q100 88 80 120
+           M130 81 Q102 97 80 120"
+        stroke="white" stroke-width="2.4"
+        fill="none" stroke-linecap="round"/>
 </svg>

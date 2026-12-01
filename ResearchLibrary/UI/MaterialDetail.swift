@@ -19,8 +19,39 @@ struct MaterialDetail: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
-                    Label(item.metadata.typeName,
-                          systemImage: "doc.text").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    Menu {
+                        ForEach(MaterialType.allCases) { kind in
+                            Button { model.changeMaterialType([item], to: kind.rawValue) } label: {
+                                if kind.rawValue == item.metadata.typeName { Label(kind.rawValue, systemImage: "checkmark") }
+                                else { Text(kind.rawValue) }
+                            }
+                        }
+                        if !model.customMaterialTypes.isEmpty {
+                            Divider()
+                            ForEach(model.customMaterialTypes, id: \.self) { custom in
+                                Button { model.changeMaterialType([item], to: custom) } label: {
+                                    if custom == item.metadata.typeName { Label(custom, systemImage: "checkmark") }
+                                    else { Text(custom) }
+                                }
+                            }
+                        }
+                        Divider()
+                        Button("Custom Material Type…") { model.customTypeRequest = CustomTypeRequest(items: [item]) }
+                        if item.pdfPath != nil || item.location != nil {
+                            Button("Reclassify from PDF…") { model.repair = RepairRequest(items: [item], mode: .classification) }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: materialTypeSymbol(item.metadata.kind)).accessibilityHidden(true)
+                            Text(item.metadata.typeName)
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(item.metadata.kind == .unclassified ? .orange : .secondary)
+                    }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .help("Change material type")
+                    .accessibilityLabel("Material type, \(item.metadata.typeName)")
+                    .accessibilityIdentifier("materialTypeMenu")
                     Spacer()
                     Menu {
                         ForEach(ReadingState.allCases) { status in
@@ -172,6 +203,27 @@ struct MaterialDetail: View {
                         if !PublicIdentifier.isInternalMetadata(item.metadata) {
                             Button("Find Reference Online…") { model.lookupItem = item }
                                 .accessibilityIdentifier("fetchMetadata")
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            let typeCaption = ["Material type", item.metadata.origins["type"]?.rawValue,
+                                               item.metadata.pendingFields?.contains("type") == true ? "Needs review" : nil]
+                                .compactMap { $0 }.joined(separator: " · ")
+                            Text(typeCaption).font(.caption).foregroundStyle(.secondary)
+                            HStack(spacing: 8) {
+                                Text(item.metadata.typeName)
+                                Menu("Change…") {
+                                    ForEach(MaterialType.allCases) { kind in
+                                        Button { model.changeMaterialType([item], to: kind.rawValue) } label: {
+                                            if kind.rawValue == item.metadata.typeName { Label(kind.rawValue, systemImage: "checkmark") }
+                                            else { Text(kind.rawValue) }
+                                        }
+                                    }
+                                    Divider()
+                                    Button("Custom Material Type…") { model.customTypeRequest = CustomTypeRequest(items: [item]) }
+                                }
+                                .menuStyle(.borderlessButton).fixedSize()
+                                .accessibilityIdentifier("metadataTabChangeType")
+                            }
                         }
                         scientificInformation(.title)
                         if !item.metadata[.sourceTitle].isEmpty { scientificInformation(.sourceTitle) }
@@ -406,6 +458,17 @@ struct MaterialDetail: View {
         case .needsReview: return .orange
         case .lookupFailed: return .red
         case .notAuthorized, .notRequired: return .secondary
+        }
+    }
+
+    private func materialTypeSymbol(_ kind: MaterialType) -> String {
+        switch kind {
+        case .analysis: return "note.text"
+        case .book, .chapter: return "book.closed"
+        case .thesis: return "graduationcap"
+        case .presentation, .lecture: return "rectangle.on.rectangle"
+        case .unclassified: return "questionmark.circle"
+        default: return "doc.text"
         }
     }
     private var metadataFields: [Field] {

@@ -15,7 +15,7 @@ On first launch, **Open or Create Permanent Library** opens the standard local c
 
 ## Identify, read and correct a document
 
-Use **Edit → Reference → Workflow** in the record inspector to select **Analysis notes** or **Reference materials**. Internal drafts, including placeholder LHCb identifiers on a title page, can use a PDF, title, optional abstract and note. Public references can also carry DOI, arXiv, ISBN, publisher and citation data. The material type is a separate field. The filter menu's **Library checks** can show **Check local title**, **Missing PDF**, **No linked note**, **Potentially private** or **Awaiting public lookup permission**.
+Select the material type in the inspector, or right-click one or more records and choose **Change Material Type**. Choosing **Analysis note** keeps existing citations and removes the requirement for public lookup. Changing its type again requires separate permission for public lookup. Use **Collections** or **Finder folders** to select a scope, then narrow the results by type, reading status, tag or check. **Reset Filters** clears the contextual filters.
 
 A new reference imported from a PDF keeps its extracted abstract available for review. In **Review**, check **Abstract** to confirm the printed wording or edit the abstract yourself. An authorized match can supply the provider’s mathematical abstract while the PDF extraction is still unconfirmed.
 
@@ -57,7 +57,7 @@ Select a listed backup or use **Choose Backup Folder…** to select a complete e
 ## Move an existing library to Jungle
 
 1. In your existing catalog, note the active library path, create a verified backup (**File → Back Up or Restore Library… → Back Up Now**), then quit the previous app. Keep your verified snapshot, Finder PDFs, and an independent backup of your Obsidian vault.
-2. Install **Jungle.app** via `Jungle-1.0.1-macOS.pkg` (into `/Applications`) or extract `Jungle-1.0.1-macOS.zip` into a dedicated folder. For a first scratch inspection without reopening your remembered catalog, launch `./Jungle.app/Contents/MacOS/Jungle --temporary-library`.
+2. Install **Jungle.app** via `Jungle-1.0.2-macOS.pkg` (into `/Applications`) or extract `Jungle-1.0.2-macOS.zip` into a dedicated folder. For a first scratch inspection without reopening your remembered catalog, launch `./Jungle.app/Contents/MacOS/Jungle --temporary-library`.
 3. Because Jungle preserves the internal ResearchLibrary catalog format (schema v4), preference domain, and Application Support folder, launching **Jungle.app** normally reopens your existing permanent library without losing records, metadata, citation keys, reading states, or note associations. You can also test on a separate copy first using **File → Back Up or Restore Library… → Choose Backup Folder… → Restore as New Working Library**.
 4. Check **File → Library Health… → Test Obsidian Connection** to verify the active handlers for `researchlibrary://` and `jungle://`. If another build is still registered, choose **Use This App for Return Links…** in Jungle. Existing `researchlibrary://open` notes continue working without rewriting any Markdown files.
 5. **Rollback:** Quit Jungle, open your retained previous app (or check out the `v1.0` Git tag and rebuild), restore the pre-cutover snapshot into a separate working folder or reopen the pre-cutover catalog, and recheck the return-link handler in Library Health.

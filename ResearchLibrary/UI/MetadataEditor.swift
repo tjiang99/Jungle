@@ -109,9 +109,6 @@ struct MetadataEditor: View {
                 VStack(alignment: .leading, spacing: 11) {
                     switch section {
                     case "Reference":
-                        Picker("Workflow", selection: Binding(get: { metadata.workflow }, set: { metadata.workflowOverride = $0 })) {
-                            ForEach(Workflow.allCases, id: \.self) { Text($0.rawValue) }
-                        }
                         typePicker
                         field(.title)
                         VStack(alignment: .leading, spacing: 5) {
@@ -289,15 +286,37 @@ struct MetadataEditor: View {
             Picker("Material type", selection: Binding(get: {
                 customType || MaterialType(rawValue: metadata.typeName) == nil ? "Custom…" : metadata.typeName
             }, set: { value in
-                customType = value == "Custom…"
-                metadata[.type] = customType ? "" : value
-                metadata[.category] = (MaterialType(rawValue: value)?.category ?? .other).rawValue
+                if value == "Custom…" {
+                    customType = true
+                    let wasAnalysis = metadata.workflow == .analysis || metadata.kind == .analysis || metadata.category == .analysis
+                    metadata[.type] = ""
+                    metadata[.category] = Category.other.rawValue
+                    if metadata.workflowOverride == .analysis { metadata.workflowOverride = nil }
+                    if wasAnalysis { metadata.publicLookupAllowed = false }
+                } else {
+                    customType = false
+                    metadata.setManualMaterialType(value)
+                }
+                keepPending.remove("type")
+                keepPending.remove("category")
             })) {
                 ForEach(MaterialType.allCases) { Text($0.rawValue).tag($0.rawValue) }
                 Text("Custom…").tag("Custom…")
             }
+            .accessibilityIdentifier("editorMaterialTypePicker")
             if customType || MaterialType(rawValue: metadata.typeName) == nil {
-                TextField("Custom type", text: binding(.type)).textFieldStyle(.roundedBorder)
+                TextField("Custom type", text: Binding(
+                    get: { metadata[.type] },
+                    set: { newValue in
+                        let wasAnalysis = metadata.workflow == .analysis || metadata.kind == .analysis || metadata.category == .analysis
+                        metadata[.type] = newValue
+                        metadata[.category] = (MaterialType.legacy(newValue.trimmingCharacters(in: .whitespacesAndNewlines))?.category ?? .other).rawValue
+                        if metadata.workflowOverride == .analysis { metadata.workflowOverride = nil }
+                        if wasAnalysis { metadata.publicLookupAllowed = false }
+                    }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("editorCustomTypeField")
             }
         }
     }
@@ -348,6 +367,9 @@ struct MetadataEditor: View {
         metadata.authors = entries(authors)
         metadata.collections = NSOrderedSet(array: entries(collections)).array.compactMap { $0 as? String }
         metadata.tags = NSOrderedSet(array: entries(tags)).array.compactMap { $0 as? String }
+        if metadata[.type] != session.metadata[.type] {
+            metadata.setManualMaterialType(metadata[.type])
+        }
         metadata.pendingFields = keepPending.intersection(metadata.populatedKeys)
         let shouldAutoMatch = autoMatchAfterSave && metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata(metadata) && metadata[.bibtex].isEmpty
         if shouldAutoMatch {

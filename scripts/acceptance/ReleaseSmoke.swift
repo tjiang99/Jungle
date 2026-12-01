@@ -100,8 +100,8 @@ import Foundation
         try command("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
         guard let bundle = Bundle(url: app), bundle.bundleIdentifier == domain,
               bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String == "Jungle",
-              bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == "1.0.1"
-        else { throw Failure.check("Expected the signed Jungle 1.0.1 production release.") }
+              bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == "1.0.2"
+        else { throw Failure.check("Expected the signed Jungle 1.0.2 production release.") }
         let schemes = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String:Any]]
         try expect(schemes?.count == 1 && schemes?.first?["CFBundleURLSchemes"] as? [String] == ["researchlibrary", "jungle"], "Incorrect production link schemes.")
         let suite = "org.researchlibrary.tests.packaged." + UUID().uuidString
@@ -235,7 +235,7 @@ import Foundation
         try await wait("jungle alias URL in production inspector") { element(scalePID, text: "Synthetic scale record 3") != nil }
         large.terminate()
         try await wait("scale release exit") { large.isTerminated }
-        return ["version":"1.0.1","displayName":"Jungle","architecture": targetArchitecture == NSBundleExecutableArchitectureARM64 ? "arm64" : "x86_64",
+        return ["version":"1.0.2","displayName":"Jungle","architecture": targetArchitecture == NSBundleExecutableArchitectureARM64 ? "arm64" : "x86_64",
             "coldWindowSeconds":launchSeconds,"relaunchWindowSeconds":reopenSeconds,"largeCatalogWindowSeconds":scaleSeconds,"verifiedRecords":rows.count,
             "temporaryPromotion":true,"abruptExitAndReopen":true,"backupAndRestore":true,
             "legacyProductionLink":true,"catalogQualifiedProductionLink":true,"jungleAliasLink":true]

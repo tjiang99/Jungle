@@ -61,6 +61,48 @@ extension Metadata {
     }
     var kind: MaterialType { MaterialType(rawValue: typeName) ?? .other }
 
+    /// Apply a user-selected material type (built-in or custom) while preserving
+    /// non-classification metadata and enforcing internal-note safety guarantees.
+    mutating func setManualMaterialType(_ rawType: String) {
+        let trimmed = rawType.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved: String
+        if trimmed.isEmpty {
+            resolved = MaterialType.unclassified.rawValue
+        } else if let mapped = MaterialType.legacy(trimmed) {
+            resolved = mapped.rawValue
+        } else {
+            resolved = trimmed
+        }
+
+        let wasAnalysis = workflow == .analysis || kind == .analysis || category == .analysis
+        let targetCategory = MaterialType(rawValue: resolved)?.category ?? .other
+
+        self[.type] = resolved
+        self[.category] = targetCategory.rawValue
+        origins["type"] = .manual
+        origins["category"] = .manual
+        pendingFields?.remove("type")
+        pendingFields?.remove("category")
+        acknowledgedMissing?.remove("type")
+        acknowledgedMissing?.remove("category")
+
+        if resolved == MaterialType.analysis.rawValue {
+            workflowOverride = nil
+            // Analysis notes do not use external lookup by default; optional citation fields remain preserved.
+            publicLookupAllowed = false
+        } else {
+            if workflowOverride == .analysis {
+                workflowOverride = nil
+            }
+            // Changing away from Analysis note must never automatically authorize online lookup.
+            if wasAnalysis && publicLookupAllowed == true {
+                publicLookupAllowed = false
+            } else if wasAnalysis && publicLookupAllowed == nil {
+                publicLookupAllowed = false
+            }
+        }
+    }
+
     func identifier(_ field: Field) -> String? {
         var value = self[field].trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return nil }

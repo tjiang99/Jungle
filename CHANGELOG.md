@@ -2,6 +2,12 @@
 
 All notable releases of **Jungle** (formerly **ResearchLibrary**) are documented in this file.
 
+## [1.0.2] — 2026-12-01
+
+- Added collapsible collection and Finder navigation, contextual filters and scoped counts.
+- Added inspector, context-menu and batch material type editing, including custom types. Manual choices persist through repair and reopening.
+- Updated the application icon and README wordmark to the five blue leaves of the Book Foliage design.
+
 ## [1.0.1] — 2026-11-30
 
 ### Added

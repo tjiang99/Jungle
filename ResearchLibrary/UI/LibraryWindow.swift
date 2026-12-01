@@ -103,6 +103,7 @@ struct LibraryWindow: View {
         .sheet(item:$model.citationAudit) { CitationAuditSheet(model:model,items:$0.items) }
         .sheet(item: $model.identificationRequest) { IdentificationSheet(model:model, request:$0) }
         .sheet(item: $model.repair) { RepairSheet(model: model, request: $0) }
+        .sheet(item: $model.customTypeRequest) { CustomMaterialTypeSheet(model: model, request: $0) }
         .sheet(item: $model.batchCitation) { BatchCitationSheet(model: model, request: $0) }
         .sheet(item: $model.lookupItem) { item in
             CatalogLookupSheet(model: model, item: item)
@@ -137,47 +138,78 @@ struct LibraryWindow: View {
     }
 
     private func sidebar(store: LibraryStore) -> some View {
-        VStack(spacing: 0) {
+        let collectionPaths = model.records.filter(Scope.all.includes).flatMap(\.metadata.collections)
+        let collectionRoots = CollectionBranch.roots(collectionPaths)
+        return VStack(spacing: 0) {
             List(selection: $sidebarScope) {
-                Section("Library") {
-                    scopeRow(.all, "books.vertical")
-                    scopeRow(.unreviewed, "checklist")
-                    scopeRow(.deleted, "trash")
-                }
-                Section("Workflow") {
-                    scopeRow(.workflow(.analysis), "note.text")
-                    scopeRow(.workflow(.reference), "books.vertical")
-                }
-                Section("Material types") {
-                    let types = Set(model.records.filter(Scope.all.includes).map(\.metadata.typeName)).sorted()
-                    ForEach(types, id: \.self) { name in scopeRow(.type(name), "doc.text") }
-                }
-                if !model.roots.isEmpty {
-                    Section("Finder directories") {
-                        ForEach(model.roots) { root in
-                            DisclosureGroup {
-                                OutlineGroup(CollectionBranch.roots(root.directories), children: \.children) { branch in
-                                    scopeRow(.physical(root.id,branch.path), "folder", label: branch.name)
+                Section {
+                    if model.isSidebarExpanded("section.library") {
+                        scopeRow(.all, "books.vertical")
+
+                        DisclosureGroup(isExpanded: model.sidebarExpansionBinding("section.collections")) {
+                            if collectionRoots.isEmpty {
+                                Text("No collections")
+                                    .font(.callout)
+                                    .foregroundStyle(.tertiary)
+                            } else {
+                                ForEach(collectionRoots) { branch in
+                                    SidebarCollectionBranch(model: model, branch: branch)
                                 }
-                            } label: { scopeRow(.physical(root.id,""),"folder",label:root.url.lastPathComponent) }
+                            }
+                        } label: {
+                            sidebarGroupHeader("Collections", symbol: "rectangle.stack", key: "section.collections")
+                        }
+
+                        DisclosureGroup(isExpanded: model.sidebarExpansionBinding("section.finder")) {
+                            if model.roots.isEmpty {
+                                Button { model.registerDirectory() } label: {
+                                    Label("Link Finder Folder…", systemImage: "folder.badge.plus")
+                                        .font(.callout)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Register a Finder directory to index PDFs in place")
+                            } else {
+                                ForEach(model.roots) { root in
+                                    let subdirs = CollectionBranch.roots(root.directories)
+                                    if subdirs.isEmpty {
+                                        scopeRow(.physical(root.id, ""), "folder", label: root.url.lastPathComponent)
+                                    } else {
+                                        DisclosureGroup(isExpanded: model.sidebarExpansionBinding("finder." + root.id)) {
+                                            ForEach(subdirs) { branch in
+                                                SidebarFolderBranch(model: model, rootID: root.id, branch: branch)
+                                            }
+                                        } label: {
+                                            SidebarScopeLabel(model: model, scope: .physical(root.id, ""), symbol: "folder", label: root.url.lastPathComponent)
+                                        }
+                                        .tag(Scope.physical(root.id, ""))
+                                    }
+                                }
+                            }
+                        } label: {
+                            sidebarGroupHeader("Finder folders", symbol: "folder.badge.gearshape", key: "section.finder")
                         }
                     }
+                } header: {
+                    sidebarSectionHeader("Library", key: "section.library")
                 }
-                Section("Reading status") {
-                    ForEach(ReadingState.allCases) { state in scopeRow(.state(state), state.symbol) }
-                }
-                Section("Collections") {
-                    let paths = model.records.filter(Scope.all.includes).flatMap(\.metadata.collections)
-                    let names = CollectionBranch.roots(paths)
-                    if names.isEmpty { Text("No collections").font(.callout).foregroundStyle(.tertiary) }
-                    OutlineGroup(names, children: \.children) { branch in
-                        scopeRow(.collection(branch.path), "folder", label: branch.name)
+
+                Section {
+                    if model.isSidebarExpanded("section.maintenance") {
+                        scopeRow(.unreviewed, "checklist")
+                        Button { model.showHealth = true } label: {
+                            Label("Library health", systemImage: "heart.text.square")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .badge(model.healthIssueCount)
+                        .help("Inspect missing PDFs, directory scans, and linked Obsidian notes")
+                        .accessibilityIdentifier("sidebarLibraryHealth")
+                        scopeRow(.deleted, "trash")
                     }
-                }
-                Section("Tags") {
-                    let tags = Set(model.records.filter(Scope.all.includes).flatMap(\.metadata.tags)).sorted()
-                    if tags.isEmpty { Text("No tags").font(.callout).foregroundStyle(.tertiary) }
-                    ForEach(tags, id: \.self) { tag in scopeRow(.tag(tag), "tag") }
+                } header: {
+                    sidebarSectionHeader("Maintenance", key: "section.maintenance")
                 }
             }.listStyle(.sidebar)
             .onChange(of: model.scope, initial: true) { _, scope in sidebarScope = scope }
@@ -203,22 +235,72 @@ struct LibraryWindow: View {
         }
     }
 
+    private func sidebarSectionHeader(_ title: String, key: String) -> some View {
+        let expanded = model.isSidebarExpanded(key)
+        return Button {
+            withAnimation(.easeInOut(duration: 0.15)) {
+                model.setSidebarExpanded(key, !expanded)
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .frame(width: 10)
+                    .accessibilityHidden(true)
+                Text(title)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(expanded ? "expanded" : "collapsed")
+        .accessibilityIdentifier("sidebarSection-" + key)
+    }
+
+    private func sidebarGroupHeader(_ title: String, symbol: String, key: String) -> some View {
+        let expanded = model.isSidebarExpanded(key)
+        return Button {
+            withAnimation(.easeInOut(duration: 0.15)) {
+                model.setSidebarExpanded(key, !expanded)
+            }
+        } label: {
+            Label(title, systemImage: symbol)
+                .font(.callout.weight(.medium))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(expanded ? "expanded" : "collapsed")
+        .accessibilityIdentifier("sidebarSection-" + key)
+    }
+
     private func scopeRow(_ scope: Scope, _ symbol: String, label: String? = nil) -> some View {
-        Label {
-            Text(label ?? scope.name).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-        } icon: { Image(systemName: symbol) }
-            .help(label ?? scope.name)
-            .badge(model.scopeCounts[scope, default: 0])
-            .tag(scope)
+        SidebarScopeRow(model: model, scope: scope, symbol: symbol, label: label)
     }
 
     private var catalog: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text(model.scope?.name ?? "All Materials").font(.title2.bold()).lineLimit(1)
-                    Spacer()
-                    if model.scope != .deleted { FilterMenu(model: model) }
+        let isFiltered = !model.filters.isEmpty || !model.search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        if let subtitle = model.scopeSubtitle {
+                            Text(subtitle)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Text(model.scopeTitle)
+                            .font(.title2.bold())
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .help(model.scope?.name ?? "All Materials")
+                            .accessibilityIdentifier("activeScopeTitle")
+                    }
+                    Spacer(minLength: 4)
                     Menu {
                         Picker("Sort by", selection: $model.ordering) { ForEach(Ordering.allCases, id: \.self) { Text($0.rawValue) } }
                     } label: { Image(systemName: "arrow.up.arrow.down") }
@@ -234,7 +316,10 @@ struct LibraryWindow: View {
                             .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Clear search")
                     }
                 }.padding(7).background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
-            }.padding(14)
+                if model.scope != .deleted {
+                    ContextualFilterBar(model: model)
+                }
+            }.padding(.horizontal, 14).padding(.vertical, 12)
             Divider()
             if model.visible.isEmpty {
                 let trashedOnlyCount = model.scope != .deleted && !model.records.isEmpty && model.records.allSatisfy(\.deleted)
@@ -254,7 +339,16 @@ struct LibraryWindow: View {
                     } else {
                         Image(systemName: model.records.isEmpty ? "tray" : "magnifyingglass").font(.title).foregroundStyle(.secondary)
                         Text(model.scope == .deleted ? "Recently Deleted is empty" : model.records.isEmpty ? "Your library is empty" : "No matching materials").font(.headline)
-                        if model.filters != CatalogFilters() { Button("Clear Filters") { model.filters = CatalogFilters() } }
+                        if isFiltered {
+                            Text("No materials in \(model.scopeTitle) match the active filters.")
+                                .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            Button("Reset Filters") {
+                                model.filters = CatalogFilters()
+                                model.search = ""
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("emptyResetFilters")
+                        }
                         if model.records.isEmpty && model.scope != .deleted {
                             Button("Import PDF Files…") { model.importPDF() }
                             Button("Import Directory…") { model.importFolder() }
@@ -268,12 +362,17 @@ struct LibraryWindow: View {
                         ScientificTitle(value: item.displayTitle, size: 13).font(.headline).lineLimit(2)
                         let byline = ([item.metadata[.collaboration]].filter { !$0.isEmpty } + item.metadata.authors).joined(separator: " · ")
                         if !byline.isEmpty { Text(byline).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             Image(systemName: item.reading.symbol)
                             Text(item.reading.rawValue).accessibilityIdentifier("rowReadingState")
+                            Text("·")
+                            Text(item.metadata.typeName)
+                                .foregroundStyle(item.metadata.kind == .unclassified ? .orange : .secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                             if !item.metadata[.year].isEmpty { Text("·"); Text(item.metadata[.year]) }
-                            Spacer()
-                            if item.usesFilename { Text("Unverified filename") }
+                            Spacer(minLength: 4)
+                            if item.usesFilename { Text("Unverified filename").lineLimit(1) }
                             if item.metadata.workflow == .reference {
                                 let isMatching = model.matchingIDs.contains(item.id)
                                 if isMatching {
@@ -314,8 +413,13 @@ struct LibraryWindow: View {
             }
             Divider()
             HStack {
-                Text("\(model.visible.count) \(model.visible.count == 1 ? "material" : "materials")")
+                let totalInScope = model.scopedRecords.count
+                let countText = isFiltered
+                    ? "\(model.visible.count) of \(totalInScope) \(totalInScope == 1 ? "material" : "materials")"
+                    : "\(model.visible.count) \(model.visible.count == 1 ? "material" : "materials")"
+                Text(countText)
                     .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("catalogCount")
                 Spacer()
                 if model.scope != .deleted {
                     if model.selectionIDs.count > 1 {
@@ -361,6 +465,78 @@ struct LibraryWindow: View {
         case .needsReview: return .orange
         case .lookupFailed: return .red
         case .notAuthorized, .notRequired: return .secondary
+        }
+    }
+}
+
+private struct SidebarScopeLabel: View {
+    @ObservedObject var model: Workspace
+    let scope: Scope
+    let symbol: String
+    var label: String? = nil
+
+    var body: some View {
+        Label {
+            Text(label ?? scope.name)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: symbol)
+        }
+        .help(label ?? scope.name)
+        .badge(model.scopeCounts[scope, default: 0])
+    }
+}
+
+private struct SidebarScopeRow: View {
+    @ObservedObject var model: Workspace
+    let scope: Scope
+    let symbol: String
+    var label: String? = nil
+
+    var body: some View {
+        SidebarScopeLabel(model: model, scope: scope, symbol: symbol, label: label)
+            .tag(scope)
+    }
+}
+
+private struct SidebarCollectionBranch: View {
+    @ObservedObject var model: Workspace
+    let branch: CollectionBranch
+
+    var body: some View {
+        if let children = branch.children, !children.isEmpty {
+            DisclosureGroup(isExpanded: model.sidebarExpansionBinding("collection." + branch.path)) {
+                ForEach(children) { child in
+                    SidebarCollectionBranch(model: model, branch: child)
+                }
+            } label: {
+                SidebarScopeLabel(model: model, scope: .collection(branch.path), symbol: "folder", label: branch.name)
+            }
+            .tag(Scope.collection(branch.path))
+        } else {
+            SidebarScopeRow(model: model, scope: .collection(branch.path), symbol: "folder", label: branch.name)
+        }
+    }
+}
+
+private struct SidebarFolderBranch: View {
+    @ObservedObject var model: Workspace
+    let rootID: String
+    let branch: CollectionBranch
+
+    var body: some View {
+        if let children = branch.children, !children.isEmpty {
+            DisclosureGroup(isExpanded: model.sidebarExpansionBinding("finder." + rootID + "/" + branch.path)) {
+                ForEach(children) { child in
+                    SidebarFolderBranch(model: model, rootID: rootID, branch: child)
+                }
+            } label: {
+                SidebarScopeLabel(model: model, scope: .physical(rootID, branch.path), symbol: "folder", label: branch.name)
+            }
+            .tag(Scope.physical(rootID, branch.path))
+        } else {
+            SidebarScopeRow(model: model, scope: .physical(rootID, branch.path), symbol: "folder", label: branch.name)
         }
     }
 }

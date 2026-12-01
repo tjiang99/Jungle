@@ -293,6 +293,25 @@ extension LibraryStore {
             try update(item, metadata: values, reading: item.reading, confirmReview: false)
         }
     }
+
+    /// Manually assign a built-in or custom material type to one or more active records
+    /// in a single revision-checked transaction, preserving all other metadata and links.
+    func setMaterialType(_ items: [Material], to rawType: String) throws {
+        let cleaned = rawType.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else {
+            throw LibraryError.message("Enter a material type name.")
+        }
+        let active = items.filter { !$0.deleted }
+        guard !active.isEmpty else { return }
+        try db.transaction {
+            for item in active {
+                var updated = item.metadata
+                updated.setManualMaterialType(cleaned)
+                try update(item, metadata: updated, reading: item.reading, confirmReview: false,
+                           catalogOrigins: ["type": .manual, "category": .manual])
+            }
+        }
+    }
 }
 
 struct CatalogCountSnapshot: Equatable {
@@ -530,7 +549,7 @@ extension LibraryStore {
         let review = refs.filter { $0.citationStatus == CitationStatus.needsReview.rawValue }
         let failed = refs.filter { $0.citationStatus == CitationStatus.lookupFailed.rawValue }
         let unauth = refs.filter { $0.citationStatus == CitationStatus.notAuthorized.rawValue }
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.1"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.2"
         var md = "# Private Citation Acceptance Report — Jungle \(version)\n\n"
         md += "- Catalog: `\(sourceLabel)`\n"
         md += "- Total active records: **\(rows.count)** (\(analysis.count) Analysis notes, \(refs.count) Reference materials)\n"

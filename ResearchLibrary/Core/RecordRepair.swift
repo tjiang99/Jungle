@@ -26,6 +26,13 @@ struct RepairProposal: Identifiable {
         return false
     }
 
+    /// Manual classifications stay protected from automatic repairs and default selections,
+    /// but explicit user-initiated reclassification allows reconsidering the saved type.
+    func isToggleable(_ key: String) -> Bool {
+        if Self.isRepairableField(key, old: Self.value(key, in: item.metadata), in: item.metadata) { return true }
+        return mode == .classification && (key == "type" || key == "category")
+    }
+
     init(item: Material, mode: RepairMode, proposed: Metadata = Metadata(), explanation: String? = nil) {
         self.item = item; self.mode = mode; self.proposed = proposed; self.explanation = explanation
         let original = item.metadata
@@ -55,12 +62,27 @@ struct RepairProposal: Identifiable {
     func applying() -> Metadata {
         var m = item.metadata
         guard !selected.isEmpty else { return m }
+        let wasAnalysis = m.workflow == .analysis || m.kind == .analysis || m.category == .analysis
         for k in keys where selected.contains(k) {
-            let old = Self.value(k, in: item.metadata)
-            guard Self.isRepairableField(k, old: old, in: item.metadata) else { continue }
+            guard isToggleable(k) else { continue }
             if k == "authors" { m.authors = proposed.authors } else { m.fields[k] = proposed.fields[k] }
             m.origins[k] = proposed.origins[k]
             m.pendingFields?.remove(k)
+            if k == "type" {
+                let targetType = proposed.typeName
+                if !selected.contains("category") {
+                    m[.category] = (MaterialType(rawValue: targetType)?.category ?? .other).rawValue
+                    m.origins["category"] = proposed.origins["type"] ?? proposed.origins["category"]
+                    m.pendingFields?.remove("category")
+                }
+                if targetType == MaterialType.analysis.rawValue {
+                    m.workflowOverride = nil
+                    m.publicLookupAllowed = false
+                } else {
+                    if m.workflowOverride == .analysis { m.workflowOverride = nil }
+                    if wasAnalysis { m.publicLookupAllowed = false }
+                }
+            }
             if k == "bibtex" {
                 if let evidence = proposed.providerEvidence { m.providerEvidence = (m.providerEvidence ?? [:]).merging(evidence) { _, new in new } }
                 m[.citationKey] = proposed[.citationKey]

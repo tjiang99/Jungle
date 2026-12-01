@@ -13,7 +13,7 @@ Jungle (formerly ResearchLibrary) supports a local daily workflow for a research
 ## Search, reading and notes
 
 - Index catalog fields and PDF pages locally and incrementally. Make a page result open the correct PDF page. Support manual one-page OCR and remember reading position.
-- Provide filtering, sorting, multiple selection, context menus and keyboard shortcuts. The light and dark appearances, compact windows and long scientific titles are part of desktop acceptance.
+- Support collapsible collection and Finder scopes and contextual type, reading, tag and check filters. Support user-confirmed material classification in individual and batch edits, sorting, multiple selection, context menus and keyboard shortcuts. The light and dark appearances, compact windows and long scientific titles are part of desktop acceptance.
 - Support a selected vault, note destination and optional Finder-root mirror. Keep existing Markdown bodies, user templates and PDF paths. Use UUID-based return links and encoded note paths. Make duplicate, missing and conflicting note identities visible.
 - Keep catalog and file work responsive with large text PDFs and thousands of records.
 

@@ -69,7 +69,7 @@ struct RepairSheet: View {
                                             if let source = row.proposed.origins[key] { Text(source.rawValue).font(.caption).foregroundStyle(.secondary) }
                                         }.textSelection(.enabled)
                                     }.accessibilityIdentifier("repairField-" + key)
-                                    .disabled(!RepairProposal.isRepairableField(key, old: old, in: row.item.metadata))
+                                    .disabled(!row.isToggleable(key))
                                 }
                                 if let candidates = row.proposed.titleCandidates, !candidates.isEmpty, [.title, .metadata].contains(request.mode) {
                                     DisclosureGroup("Title candidates") {

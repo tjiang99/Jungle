@@ -63,11 +63,20 @@ struct MatchingProgress: Equatable {
     var failed: Int
 }
 
+struct CustomTypeRequest: Identifiable {
+    let id = UUID()
+    let items: [Material]
+}
+
 @MainActor
 final class Workspace: ObservableObject {
+    static let sidebarCollapsedDefaultsKey = "sidebarCollapsedKeys"
+
     @Published var versionsItem: Material?
     @Published var citationAudit: IdentificationRequest?
     @Published var identificationRequest: IdentificationRequest?
+    @Published var customTypeRequest: CustomTypeRequest?
+    @Published private(set) var collapsedSidebarKeys: Set<String> = []
     @Published var store: LibraryStore?
     @Published var records: [Material] = [] { didSet { rebuildCounts(); refreshTextIndex() } }
     @Published var textIndex: FullTextIndex?
@@ -174,6 +183,30 @@ final class Workspace: ObservableObject {
     private var started = false
     private let defaultsKey = "libraryLocation"
 
+    init() {
+        collapsedSidebarKeys = Set(preferences.stringArray(forKey: Self.sidebarCollapsedDefaultsKey) ?? [])
+    }
+
+    func isSidebarExpanded(_ key: String) -> Bool {
+        !collapsedSidebarKeys.contains(key)
+    }
+
+    func setSidebarExpanded(_ key: String, _ expanded: Bool) {
+        if expanded {
+            collapsedSidebarKeys.remove(key)
+        } else {
+            collapsedSidebarKeys.insert(key)
+        }
+        preferences.set(Array(collapsedSidebarKeys).sorted(), forKey: Self.sidebarCollapsedDefaultsKey)
+    }
+
+    func sidebarExpansionBinding(_ key: String) -> Binding<Bool> {
+        Binding(
+            get: { self.isSidebarExpanded(key) },
+            set: { self.setSidebarExpanded(key, $0) }
+        )
+    }
+
     /// Isolated preferences: honors RESEARCHLIBRARY_TEST_PREFERENCES in both Debug and Release builds,
     /// isolates hosted XCTest runs, and isolates experimental pre-release builds (e.g. 0.4.4-gemini)
     /// so experimental or test builds never clobber the stable v0.4.2 libraryLocation preference.
@@ -189,13 +222,110 @@ final class Workspace: ObservableObject {
     }
 
     var selected: Material? { visible.first { $0.id == selectedID } }
+
+    var scopedRecords: [Material] {
+        let active = scope ?? .all
+        if active == .all { return records.filter { !$0.deleted } }
+        return records.filter { active.includes($0, matchingIDs: matchingIDs) }
+    }
+
+    var scopeTitle: String {
+        switch scope ?? .all {
+        case .physical(let rootID, let path):
+            if path.isEmpty {
+                return roots.first(where: { $0.id == rootID })?.url.lastPathComponent ?? "Finder folder"
+            }
+            return (path as NSString).lastPathComponent
+        case .collection(let path):
+            return path.split(separator: "/").last.map(String.init) ?? path
+        case let other:
+            return other.name
+        }
+    }
+
+    var scopeSubtitle: String? {
+        switch scope ?? .all {
+        case .all:
+            return nil
+        case .unreviewed, .deleted:
+            return "Maintenance"
+        case .collection(let path):
+            let parts = path.split(separator: "/").map(String.init)
+            if parts.count > 1 {
+                return "Collections › " + parts.dropLast().joined(separator: " / ")
+            }
+            return "Collection"
+        case .physical(let rootID, let path):
+            let rootName = roots.first(where: { $0.id == rootID })?.url.lastPathComponent ?? "Finder folder"
+            if path.isEmpty { return "Finder folder" }
+            let parts = path.split(separator: "/").map(String.init)
+            let parent = parts.dropLast().joined(separator: " / ")
+            return "Finder › " + (parent.isEmpty ? rootName : rootName + " / " + parent)
+        default:
+            return nil
+        }
+    }
+
+    var scopedTypeCounts: [(name: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for item in scopedRecords {
+            counts[item.metadata.typeName, default: 0] += 1
+        }
+        if let active = filters.type, counts[active] == nil {
+            counts[active] = 0
+        }
+        return counts.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { ($0, counts[$0, default: 0]) }
+    }
+
+    var scopedReadingCounts: [(state: ReadingState, count: Int)] {
+        var counts: [ReadingState: Int] = [:]
+        for item in scopedRecords {
+            counts[item.reading, default: 0] += 1
+        }
+        return ReadingState.allCases.map { ($0, counts[$0, default: 0]) }
+    }
+
+    var scopedTagCounts: [(name: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for item in scopedRecords {
+            for tag in item.metadata.tags {
+                counts[tag, default: 0] += 1
+            }
+        }
+        if let active = filters.tag, counts[active] == nil {
+            counts[active] = 0
+        }
+        return counts.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { ($0, counts[$0, default: 0]) }
+    }
+
+    var scopedAttentionCounts: [(attention: LibraryAttention, count: Int)] {
+        let missing = indexCoverage?.unavailableIDs ?? []
+        let notes = Set(noteProblems.map(\.id))
+        let base = scopedRecords
+        return LibraryAttention.allCases.map { check in
+            (check, base.filter { check.includes($0, missingPDFs: missing, noteIssues: notes) }.count)
+        }
+    }
+
+    var customMaterialTypes: [String] {
+        let standard = Set(MaterialType.allCases.map(\.rawValue))
+        return Set(records.filter { !$0.deleted }.map(\.metadata.typeName))
+            .subtracting(standard)
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    var healthIssueCount: Int {
+        scanIssues.count + noteProblems.count + (indexCoverage?.unavailableIDs.count ?? 0)
+    }
+
     var visible: [Material] {
-        if (scope ?? .all) == .all, filters == CatalogFilters(), search.isEmpty, ordering == .recent {
-            return records.filter { !$0.deleted }
+        let base = scopedRecords
+        if filters == CatalogFilters(), search.isEmpty, ordering == .recent {
+            return base
         }
         let missing = indexCoverage?.unavailableIDs ?? []
         let notes = filters.attention == .note ? Set(noteProblems.map(\.id)) : []
-        let filtered = records.filter { (scope ?? .all).includes($0, matchingIDs: matchingIDs) && (scope == .deleted || filters.includes($0,missingPDFs:missing,noteIssues:notes)) && $0.matches(search) }
+        let filtered = base.filter { (scope == .deleted || filters.includes($0, missingPDFs: missing, noteIssues: notes)) && $0.matches(search) }
         switch ordering {
         case .recent: return filtered
         case .title: return filtered.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
@@ -532,6 +662,26 @@ final class Workspace: ObservableObject {
             do {
                 try await store.update(record, metadata: record.metadata, reading: state, confirmReview: false)
                 records = try await store.records()
+            } catch {
+                if let latest = try? await store.records() { records = latest }
+                message = error.localizedDescription
+            }
+        }
+    }
+
+    func changeMaterialType(_ items: [Material], to rawType: String) {
+        guard let store, !items.isEmpty, !busy else { return }
+        let cleaned = rawType.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await store.setMaterialType(items, to: cleaned)
+                records = try await store.records()
+                if let current = selectedID, !visible.contains(where: { $0.id == current }) {
+                    selectedID = visible.first?.id
+                }
             } catch {
                 if let latest = try? await store.records() { records = latest }
                 message = error.localizedDescription

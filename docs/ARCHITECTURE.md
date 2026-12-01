@@ -2,6 +2,8 @@
 
 Jungle (formerly ResearchLibrary) is a native macOS app built with SwiftUI, AppKit, PDFKit, Vision, CryptoKit and the system SQLite library. The main-actor `Workspace` owns the current selection, editors and cancellable UI tasks. `LibraryStore` serializes catalog mutations in an actor. A per-record revision protects updates against a stale editor, batch or provider response.
 
+The sidebar selects a catalog, collection, Finder or maintenance scope. Contextual filters operate on the records inside that scope. Material type changes are stored with manual provenance and preserve optional citations.
+
 ## Storage and identity
 
 | Owner | Location and identity |

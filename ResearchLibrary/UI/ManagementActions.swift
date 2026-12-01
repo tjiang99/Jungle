@@ -34,6 +34,39 @@ struct ManagementActions: View {
                     .keyboardShortcut(shortcuts ? KeyboardShortcut("r", modifiers: [.command, .shift]) : nil)
                 Button("Delete Permanently…", role: .destructive) { model.purgeSelection = items }
             } else {
+                Menu("Change Material Type") {
+                    let currentTypes = Set(items.map(\.metadata.typeName))
+                    ForEach(MaterialType.allCases) { kind in
+                        Button {
+                            model.changeMaterialType(items, to: kind.rawValue)
+                        } label: {
+                            if currentTypes.count == 1 && currentTypes.contains(kind.rawValue) {
+                                Label(kind.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(kind.rawValue)
+                            }
+                        }
+                    }
+                    if !model.customMaterialTypes.isEmpty {
+                        Divider()
+                        ForEach(model.customMaterialTypes, id: \.self) { custom in
+                            Button {
+                                model.changeMaterialType(items, to: custom)
+                            } label: {
+                                if currentTypes.count == 1 && currentTypes.contains(custom) {
+                                    Label(custom, systemImage: "checkmark")
+                                } else {
+                                    Text(custom)
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                    Button("Custom Material Type…") {
+                        model.customTypeRequest = CustomTypeRequest(items: items)
+                    }
+                }
+                .accessibilityIdentifier("changeMaterialTypeMenu")
                 RepairActions(model: model, items: items)
                 Button("Verify Selected Citations…") { model.citationAudit = IdentificationRequest(items:items) }.disabled(items.isEmpty)
                 if let item = items.first, items.count == 1 {
