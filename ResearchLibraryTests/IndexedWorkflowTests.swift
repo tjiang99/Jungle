@@ -45,6 +45,7 @@ extension LibraryTests {
         try fixture([["New paper in sibling"]])
         _ = try copyPDF(sibling, "sibling.pdf")
         let reopened = try LibraryStore(root: root)
+        try await reopened.importPhysical([shelf], destination: nil)
         let queued = try await reopened.syncRoot(rootID, paths: ["Study/Notes/late.pdf"], automatic: true)
         XCTAssertTrue(queued.isEmpty)
         try await reopened.rescan()

@@ -593,7 +593,10 @@ extension LibraryStore {
 extension LibraryStore {
     func importPhysical(_ sources: [URL], destination: URL?) throws {
         let roots = try researchRoots()
-        let scan = try ImportFiles.discover(sources, library: root)
+        // Registered inputs are indexed in place by the following rescan. Walking
+        // them as external sources would offer to copy their removed subfolders.
+        let externalSources = sources.filter { source in !roots.contains { $0.includes(source) } }
+        let scan = try ImportFiles.discover(externalSources, library: root)
         if !scan.unreadable.isEmpty {
             throw LibraryError.message("Some import sources are unreadable. Check access and try again.")
         }

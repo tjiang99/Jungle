@@ -1,6 +1,6 @@
 # Jungle (Research Library) release notes
 
-## 1.0.4 · 1 December 2026
+## 1.0.4 · 2 December 2026
 
 Right-click a Finder folder in **Collections** and choose **Remove Folder from Jungle** to stop syncing it and its subfolders. Its Finder files stay in place. Existing materials and their Obsidian links remain available in **All Materials**. Choose **Register Folder…** and select the same folder to resume.
 

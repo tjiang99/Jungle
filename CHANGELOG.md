@@ -2,7 +2,7 @@
 
 All notable releases of **Jungle** (formerly **ResearchLibrary**) are documented in this file.
 
-## 1.0.4 · 1 December 2026
+## 1.0.4 · 2 December 2026
 
 Added **Remove Folder from Jungle** for Finder folders and subfolders. Existing materials keep their identities and links when syncing stops or resumes.
 
