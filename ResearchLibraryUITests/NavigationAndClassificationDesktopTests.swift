@@ -157,19 +157,24 @@ final class NavigationAndClassificationDesktopTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["RESEARCHLIBRARY_TEST_PREFERENCES"] = suite
         app.launchEnvironment["RESEARCHLIBRARY_TEST_DIRECTORY"] = library.path
+        app.launchEnvironment["RESEARCHLIBRARY_TEST_APPEARANCE"] = "Light"
         defer {
             app.terminate()
             UserDefaults.standard.removePersistentDomain(forName: suite)
             try? fm.removeItem(at: root)
         }
 
-        // Step 1: Initialize empty v4 schema library via app, then seed realistic synthetic records
+        // Keep the native temporary catalog within the UI runner's disposable container.
+        app.launchEnvironment["RESEARCHLIBRARY_TEST_BACKUP_HOME"] = root.path
+        app.launchEnvironment["RESEARCHLIBRARY_TEST_SCRATCH_PARENT"] = root.path
+        app.launchArguments = ["--temporary-library"]
         app.launch()
-        XCTAssertTrue(app.buttons["Choose Library Folder…"].waitForExistence(timeout: 10))
-        app.buttons["Choose Library Folder…"].click()
-        app.buttons["Choose Library"].click()
-        XCTAssertTrue(app.buttons["importPDF"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["importPDF"].waitForExistence(timeout: 12))
         app.terminate()
+        let scratch = try XCTUnwrap(fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).first {
+            $0.lastPathComponent.hasPrefix("ResearchLibrary-Validation-")
+        })
+        try fm.copyItem(at: scratch.appendingPathComponent("library.sqlite"), to: library.appendingPathComponent("library.sqlite"))
 
         try seedLibrary(at: library, in: root)
 
@@ -178,18 +183,18 @@ final class NavigationAndClassificationDesktopTests: XCTestCase {
         app.launch()
         let window = app.windows["library"]
         XCTAssertTrue(window.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["All Materials"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["sidebarScope-All Materials"].firstMatch.waitForExistence(timeout: 10))
 
         // Verify simplified sidebar structure & absence of redundant sidebar sections
         XCTAssertTrue(app.buttons["sidebarSection-section.library"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["sidebarSection-section.collections"].exists)
-        XCTAssertTrue(app.buttons["sidebarSection-section.finder"].exists)
+        XCTAssertFalse(app.buttons["sidebarSection-section.finder"].exists)
         XCTAssertTrue(app.buttons["sidebarSection-section.maintenance"].exists)
-        XCTAssertTrue(app.staticTexts["CharmlessBdecay"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.descendants(matching: .any)["sidebarScope-CharmlessBdecay"].firstMatch.waitForExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts["Run3"].firstMatch.exists)
         XCTAssertTrue(app.staticTexts["Legacy"].firstMatch.exists)
         XCTAssertTrue(app.staticTexts["ECAL"].firstMatch.exists)
-        XCTAssertTrue(app.staticTexts["Statistics"].firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["sidebarScope-Statistics"].firstMatch.exists)
         XCTAssertTrue(app.staticTexts["Needs review"].firstMatch.exists)
         XCTAssertTrue(app.buttons["sidebarLibraryHealth"].exists)
         XCTAssertTrue(app.staticTexts["Recently Deleted"].firstMatch.exists)
@@ -212,6 +217,20 @@ final class NavigationAndClassificationDesktopTests: XCTestCase {
         app.buttons["Done"].firstMatch.click()
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
 
+        let desktopTitle = "Electromagnetic calorimeter shower shape studies"
+        let dragRow = app.descendants(matching: .any)["catalogList"].staticTexts[desktopTitle].firstMatch
+        dragRow.click(forDuration: 0.4, thenDragTo: app.descendants(matching: .any)["sidebarScope-Statistics"].firstMatch)
+        app.descendants(matching: .any)["sidebarScope-Statistics"].firstMatch.click()
+        XCTAssertTrue(dragRow.waitForExistence(timeout: 8))
+        app.descendants(matching: .any)["sidebarScope-All Materials"].firstMatch.click()
+        let classify = app.outlines.firstMatch.descendants(matching: .outlineRow).containing(.any, identifier: "Drop to classify").firstMatch
+        classify.disclosureTriangles.firstMatch.click()
+        dragRow.click(forDuration: 0.4, thenDragTo: app.staticTexts["dropType-Book chapter"], withVelocity: .slow, thenHoldForDuration: 0.5)
+        dragRow.click()
+        let typeResult = app.descendants(matching: .any)["catalogList"].staticTexts["Book chapter"].firstMatch
+        XCTAssertTrue(typeResult.waitForExistence(timeout: 8), app.descendants(matching: .any)["catalogList"].debugDescription)
+        classify.disclosureTriangles.firstMatch.click()
+
         // Step 3: Collapse sidebar sections, relaunch, and verify persistence!
         app.buttons["sidebarSection-section.maintenance"].click()
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
@@ -232,11 +251,11 @@ final class NavigationAndClassificationDesktopTests: XCTestCase {
         // Expand both sections back
         app.buttons["sidebarSection-section.collections"].click()
         app.buttons["sidebarSection-section.maintenance"].click()
-        XCTAssertTrue(app.staticTexts["CharmlessBdecay"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.descendants(matching: .any)["sidebarScope-CharmlessBdecay"].firstMatch.waitForExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts["Needs review"].firstMatch.waitForExistence(timeout: 6))
 
         // Step 4: Contextual filtering inside a selected collection
-        app.staticTexts["CharmlessBdecay"].firstMatch.click()
+        app.descendants(matching: .any)["sidebarScope-CharmlessBdecay"].firstMatch.click()
         let countLabel = app.staticTexts["catalogCount"]
         XCTAssertTrue(countLabel.waitForExistence(timeout: 6))
         let threeInScope = NSPredicate(format: "value == %@ OR label == %@", "3 materials", "3 materials")
@@ -261,7 +280,7 @@ final class NavigationAndClassificationDesktopTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: threeInScope, object: countLabel)], timeout: 6), .completed)
 
         // Step 5: Direct Material Type editing (header menu + custom type + Analysis note -> leaves Needs review)
-        app.staticTexts["All Materials"].firstMatch.click()
+        app.descendants(matching: .any)["sidebarScope-All Materials"].firstMatch.click()
         let fiveTotal = NSPredicate(format: "value == %@ OR label == %@", "5 materials", "5 materials")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: fiveTotal, object: countLabel)], timeout: 6), .completed)
 
@@ -270,7 +289,7 @@ final class NavigationAndClassificationDesktopTests: XCTestCase {
         let typeMenu = app.menuButtons["materialTypeMenu"]
         XCTAssertTrue(typeMenu.waitForExistence(timeout: 6))
         typeMenu.click()
-        app.menuItems["Journal article"].firstMatch.click()
+        window.menuItems["Journal article"].firstMatch.click()
         let nowJournal = NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "Journal article", "Journal article")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: nowJournal, object: typeMenu)], timeout: 6), .completed)
 
@@ -283,7 +302,7 @@ final class NavigationAndClassificationDesktopTests: XCTestCase {
 
         // Assign a custom material type via header menu -> Custom Material Type…
         typeMenu.click()
-        app.menuItems["Custom Material Type…"].firstMatch.click()
+        window.menuItems["Custom Material Type…"].firstMatch.click()
         let customField = app.textFields["customMaterialTypeField"]
         XCTAssertTrue(customField.waitForExistence(timeout: 6))
         customField.click()
@@ -292,33 +311,41 @@ final class NavigationAndClassificationDesktopTests: XCTestCase {
         let nowCustom = NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "Detector memo", "Detector memo")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: nowCustom, object: typeMenu)], timeout: 6), .completed)
 
-        // Select the pending review Preprint, change to Analysis note -> verify it leaves Needs review!
-        app.staticTexts["Needs review"].firstMatch.click()
-        XCTAssertTrue(app.staticTexts["Legacy charmless branching fraction combination"].firstMatch.waitForExistence(timeout: 6))
-        app.staticTexts["Legacy charmless branching fraction combination"].firstMatch.click()
-        XCTAssertTrue(typeMenu.waitForExistence(timeout: 6))
+        // A reclassified note must leave review even if other seeded citations need attention.
+        app.descendants(matching: .any)["sidebarScope-Needs review"].firstMatch.click()
+        let reviewTitle = "Legacy charmless branching fraction combination"
+        let reviewRow = app.descendants(matching: .any)["catalogList"].staticTexts[reviewTitle].firstMatch
+        XCTAssertTrue(reviewRow.waitForExistence(timeout: 6))
+        let countString = (countLabel.value as? String) ?? countLabel.label
+        let previousCount = try XCTUnwrap(Int(countString.split(separator: " ").first.map(String.init) ?? ""))
+        XCTAssertGreaterThan(previousCount, 0)
+        reviewRow.click()
         typeMenu.click()
-        app.menuItems["Analysis note"].firstMatch.click()
-        let emptyReview = NSPredicate(format: "value == %@ OR label == %@", "0 materials", "0 materials")
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: emptyReview, object: countLabel)], timeout: 6), .completed)
+        window.menuItems["Analysis note"].firstMatch.click()
+        let expected = previousCount == 2 ? "1 material" : String(previousCount - 1) + " materials"
+        let reduced = NSPredicate(format: "value == %@ OR label == %@", expected, expected)
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: reduced, object: countLabel)], timeout: 8), .completed, countLabel.debugDescription)
+        XCTAssertFalse(reviewRow.exists)
 
         // Capture About Jungle dialog showing the new Book Foliage icon
-        app.staticTexts["All Materials"].firstMatch.click()
+        app.descendants(matching: .any)["sidebarScope-All Materials"].firstMatch.click()
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-        app.activate()
-        app.menuBars.menuBarItems["Jungle"].click()
-        app.menuItems["About Jungle"].firstMatch.click()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        capture("v102-about-and-main", window)
-        app.typeKey("w", modifierFlags: .command)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        if ProcessInfo.processInfo.environment["RESEARCHLIBRARY_VISUAL_DIRECTORY"] != nil {
+            app.activate()
+            app.menuBars.menuBarItems["Jungle"].click()
+            app.menuItems["About Jungle"].firstMatch.click()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+            capture("v102-about-and-main", window)
+            app.typeKey("w", modifierFlags: .command)
+        }
 
         // Capture Dark Mode main view for usability & contrast audit
         app.terminate()
-        app.launchArguments = ["-libraryLocation", library.path, "-AppleInterfaceStyle", "Dark"]
+        app.launchEnvironment["RESEARCHLIBRARY_TEST_APPEARANCE"] = "Dark"
+        app.launchArguments = ["-libraryLocation", library.path]
         app.launch()
         XCTAssertTrue(window.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["CharmlessBdecay"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["sidebarScope-CharmlessBdecay"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["pageCounter"].waitForExistence(timeout: 8))
         capture("v102-main-dark", window)
     }

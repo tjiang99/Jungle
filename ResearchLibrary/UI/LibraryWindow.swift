@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LibraryWindow: View {
     @ObservedObject var model: Workspace
+    @SceneStorage("jungle.classificationTargets") private var classifying = false
     @State private var sidebarScope: Scope? = .all
     @State private var listSelection = Set<UUID>()
     @FocusState private var searching: Bool
@@ -89,7 +90,8 @@ struct LibraryWindow: View {
         .onChange(of: model.busy) { _, busy in if !busy && model.pendingLink != nil { model.finishNavigation() } }
         .background(WindowPreferences(name: model.windowPreferenceName))
         .overlay(alignment: .bottomTrailing) {
-            if model.busy { ProgressView().controlSize(.small).padding(10).background(.regularMaterial, in: Capsule()).padding(12) }
+            if let status = model.syncStatus { Text(status).font(.callout).padding(10).background(.regularMaterial, in: Capsule()).padding(12) }
+            else if model.busy { ProgressView().controlSize(.small).padding(10).background(.regularMaterial, in: Capsule()).padding(12) }
         }
         .sheet(isPresented: $model.showConnection) { ObsidianSetup(model: model) }
         .sheet(isPresented: $model.showRecovery) { RecoverySheet(model: model) }
@@ -103,6 +105,7 @@ struct LibraryWindow: View {
         .sheet(item:$model.citationAudit) { CitationAuditSheet(model:model,items:$0.items) }
         .sheet(item: $model.identificationRequest) { IdentificationSheet(model:model, request:$0) }
         .sheet(item: $model.repair) { RepairSheet(model: model, request: $0) }
+        .sheet(item: $model.moveRequest) { MoveDestinationSheet(model: model, items: $0.items) }
         .sheet(item: $model.customTypeRequest) { CustomMaterialTypeSheet(model: model, request: $0) }
         .sheet(item: $model.batchCitation) { BatchCitationSheet(model: model, request: $0) }
         .sheet(item: $model.lookupItem) { item in
@@ -147,29 +150,6 @@ struct LibraryWindow: View {
                         scopeRow(.all, "books.vertical")
 
                         DisclosureGroup(isExpanded: model.sidebarExpansionBinding("section.collections")) {
-                            if collectionRoots.isEmpty {
-                                Text("No collections")
-                                    .font(.callout)
-                                    .foregroundStyle(.tertiary)
-                            } else {
-                                ForEach(collectionRoots) { branch in
-                                    SidebarCollectionBranch(model: model, branch: branch)
-                                }
-                            }
-                        } label: {
-                            sidebarGroupHeader("Collections", symbol: "rectangle.stack", key: "section.collections")
-                        }
-
-                        DisclosureGroup(isExpanded: model.sidebarExpansionBinding("section.finder")) {
-                            if model.roots.isEmpty {
-                                Button { model.registerDirectory() } label: {
-                                    Label("Link Finder Folder…", systemImage: "folder.badge.plus")
-                                        .font(.callout)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .buttonStyle(.plain)
-                                .help("Register a Finder directory to index PDFs in place")
-                            } else {
                                 ForEach(model.roots) { root in
                                     let subdirs = CollectionBranch.roots(root.directories)
                                     if subdirs.isEmpty {
@@ -185,9 +165,24 @@ struct LibraryWindow: View {
                                         .tag(Scope.physical(root.id, ""))
                                     }
                                 }
+                            ForEach(collectionRoots) { branch in
+                                SidebarCollectionBranch(model: model, branch: branch)
+                            }
+                            Button { model.registerDirectory() } label: {
+                                Label("Register Folder…", systemImage: "folder.badge.plus")
+                                    .font(.callout).foregroundStyle(.secondary)
+                            }.buttonStyle(.plain)
+                        } label: {
+                            sidebarGroupHeader("Collections", symbol: "folder", key: "section.collections")
+                        }
+                        DisclosureGroup(isExpanded: $classifying) {
+                            ForEach(MaterialType.allCases) { type in
+                                Text(type.rawValue).font(.callout)
+                                    .modifier(MaterialDrop(model: model, target: .type(type.rawValue)))
+                                    .accessibilityIdentifier("dropType-" + type.rawValue)
                             }
                         } label: {
-                            sidebarGroupHeader("Finder folders", symbol: "folder.badge.gearshape", key: "section.finder")
+                            Label("Drop to classify", systemImage: "tag").font(.callout)
                         }
                     }
                 } header: {
@@ -392,8 +387,11 @@ struct LibraryWindow: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 5).contentShape(Rectangle()).tag(item.id)
+                    .padding(.vertical, 5).contentShape(Rectangle())
+                    .draggable(model.dragPayload(item.id))
+                    .tag(item.id)
                 }.listStyle(.inset)
+                .accessibilityIdentifier("catalogList")
                 .environment(\.defaultMinListRowHeight, 64)
                 .contextMenu(forSelectionType: UUID.self) { ids in
                     ManagementActions(model: model, items: model.visible.filter { ids.contains($0.id) })
@@ -424,11 +422,14 @@ struct LibraryWindow: View {
                 if model.scope != .deleted {
                     if model.selectionIDs.count > 1 {
                         let chosen = model.visible.filter { model.selectionIDs.contains($0.id) }
-                        Button("Auto-Match (\(chosen.count))…") {
-                            model.batchCitation = BatchCitationRequest(items: chosen)
+                        let eligible = chosen.filter { $0.metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata($0.metadata) && BibTeX.assess($0).status != .ready }
+                        if !eligible.isEmpty {
+                            Button("Auto-Match (\(eligible.count))…") {
+                                model.batchCitation = BatchCitationRequest(items: eligible)
+                            }
+                            .controlSize(.small)
+                            .accessibilityIdentifier("batchFindReferences")
                         }
-                        .controlSize(.small)
-                        .accessibilityIdentifier("batchFindReferences")
                     } else {
                         if model.visible.contains(where: { !$0.deleted && $0.metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata($0.metadata) && BibTeX.assess($0).status != .ready }) {
                             Button { model.batchCitation = BatchCitationRequest(items:model.visible) } label: {
@@ -475,6 +476,17 @@ private struct SidebarScopeLabel: View {
     let symbol: String
     var label: String? = nil
 
+    private var helpText: String {
+        switch scope {
+        case .physical(let id, _):
+            guard let root = model.roots.first(where: { $0.id == id }) else { return "Move PDFs to folder" }
+            let status = root.problem ?? (root.lastSync.map { "Last sync " + $0.formatted() } ?? "Awaiting first sync")
+            return "Drop to move PDFs · " + (root.autoSync ? "Auto-sync on" : "Auto-sync off") + " · " + status
+        case .collection: return "Drop to add to virtual collection"
+        default: return label ?? scope.name
+        }
+    }
+
     var body: some View {
         Label {
             Text(label ?? scope.name)
@@ -483,7 +495,16 @@ private struct SidebarScopeLabel: View {
         } icon: {
             Image(systemName: symbol)
         }
-        .help(label ?? scope.name)
+        .modifier(MaterialDrop(model: model, target: scope))
+        .contextMenu {
+            if case .physical(let id, let path) = scope, let root = model.roots.first(where: { $0.id == id }) {
+                Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([path.isEmpty ? root.url : root.url.appendingPathComponent(path)]) }
+                Button("Sync Now") { model.syncNow(root) }
+                Toggle("Auto-sync Directory", isOn: Binding(get: { root.autoSync }, set: { _ in model.toggleSync(root) }))
+            }
+        }
+        .help(helpText)
+        .accessibilityIdentifier("sidebarScope-" + (label ?? scope.name))
         .badge(model.scopeCounts[scope, default: 0])
     }
 }
@@ -511,11 +532,11 @@ private struct SidebarCollectionBranch: View {
                     SidebarCollectionBranch(model: model, branch: child)
                 }
             } label: {
-                SidebarScopeLabel(model: model, scope: .collection(branch.path), symbol: "folder", label: branch.name)
+                SidebarScopeLabel(model: model, scope: .collection(branch.path), symbol: "rectangle.stack", label: branch.name)
             }
             .tag(Scope.collection(branch.path))
         } else {
-            SidebarScopeRow(model: model, scope: .collection(branch.path), symbol: "folder", label: branch.name)
+            SidebarScopeRow(model: model, scope: .collection(branch.path), symbol: "rectangle.stack", label: branch.name)
         }
     }
 }

@@ -1,5 +1,13 @@
 # Jungle (Research Library) release notes
 
+## 1.0.3 · 1 December 2026
+
+**Collections** now brings Finder folders and virtual collections together. Registered folders synchronize as PDFs arrive or change. Right-click a folder to control auto-sync or run **Sync Now**. **Library health** reports the last successful scan and outstanding conflicts.
+
+Move one or several PDFs by dropping them on a folder or choosing **References → Move To…**. Dropping onto a virtual collection adds membership. Expand **Drop to classify** to set a material type. Interrupted physical moves can resume after reopening. Linked Obsidian notes keep their paths and Jungle refreshes their managed PDF links.
+
+Quit Jungle and run the 1.0.3 installer to update in place. The bundle retains both URL schemes, the Book Foliage icon and the schema-v4 catalog.
+
 ## 1.0.2 · 1 December 2026
 
 The five-leaf Book Foliage icon appears in Jungle’s app bundle. Browse nested collections and Finder folders from the sidebar, then filter the current scope by material type, reading status, tag or library check. Use **Change Material Type** on one or several records. An analysis note keeps its optional citation and requires explicit permission before public lookup if reclassified.

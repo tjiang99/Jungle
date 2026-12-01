@@ -211,7 +211,8 @@ enum NoteFiles {
 
     // Coordinate with macOS document presenters. Compare the complete source
     // before publication to catch an uncoordinated edit during rendering.
-    static func edit(_ url: URL, item: Material, catalog: String, adopt: Bool) throws {
+    @discardableResult static func edit(_ url: URL, item: Material, catalog: String, adopt: Bool, priorPDF: String? = nil, currentPDF: URL? = nil) throws -> Bool {
+        var linksCurrent = true
         var coordination: NSError?
         var failure: Error?
         NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: &coordination) {
@@ -288,6 +289,16 @@ enum NoteFiles {
                         throw LibraryError.message(
                             "This note has no intact managed property block. Review its metadata in Obsidian.")
                     }
+                    if let priorPDF, let currentPDF {
+                        for i in lines.indices {
+                            for label in ["Jungle", "ResearchLibrary"] {
+                                let prefix = "[" + label + "](<" + uri + ">) · [PDF](<"
+                                if lines[i] == prefix + priorPDF + ">)" {
+                                    lines[i] = prefix + currentPDF.absoluteString + ">)"
+                                }
+                            }
+                        }
+                    }
                     result = bom + lines.joined(separator: nl)
                 } else if adopt {
                     result = bom + (["---"] + identityLines + ["---", original]).joined(separator: nl)
@@ -298,10 +309,14 @@ enum NoteFiles {
                     throw LibraryError.message(
                         "The note changed during editing. Retry with the latest version.")
                 }
+                if let priorPDF, let currentPDF, priorPDF != currentPDF.absoluteString {
+                    linksCurrent = !result.contains(priorPDF)
+                }
                 if result != text { try Data(result.utf8).write(to: destination, options: .atomic) }
             } catch { failure = error }
         }
         if let error = failure ?? coordination { throw error }
+        return linksCurrent
     }
 }
 
@@ -440,11 +455,19 @@ struct NoteProblem: Identifiable {
 }
 
 extension LibraryStore {
-    func reconcileNotes(createMissing: Bool = true) throws -> [NoteProblem] {
+    func reconcileNotes(createMissing: Bool = true, only ids: Set<UUID>? = nil) throws -> [NoteProblem] {
         var problems: [NoteProblem] = []
         var inventories: [URL: [NoteFiles.Entry]] = [:]
-        for item in try records() where !item.deleted {
-            guard let location = item.location, let mapping = try mapping(location.rootID) else {
+        for item in try records() where !item.deleted && (ids?.contains(item.id) ?? true) {
+            guard let location = item.location else { continue }
+            let saved = item.metadata[.vault]
+            let originalVault = !item.metadata[.notePath].isEmpty && saved.hasPrefix("/")
+                ? NoteMapping(vault: URL(fileURLWithPath: saved), directory: "", automatic: false) : nil
+            let mapped = try mapping(location.rootID)
+            let key = "note.move." + item.id.uuidString
+            let priorPDF = try setting(key)
+            guard let mapping = originalVault ?? mapped else {
+                if priorPDF != nil { problems.append(NoteProblem(id: item.id, detail: "Reconnect the linked vault to refresh this PDF link.")) }
                 continue
             }
             do {
@@ -457,6 +480,13 @@ extension LibraryStore {
                 }
                 let matches = entries.filter { $0.id == item.id }
                 if matches.count == 1, let match = matches.first {
+                    if let priorPDF, let currentPDF = pdfURL(for: item), let catalog = try setting("catalog_id") {
+                        let current = try NoteFiles.edit(VaultNotes.existing(match.relative, in: mapping.vault), item: item, catalog: catalog, adopt: false, priorPDF: priorPDF, currentPDF: currentPDF)
+                        guard current else {
+                            throw LibraryError.message("A custom Markdown link still references the previous PDF location. Review that link in Obsidian.")
+                        }
+                        try db.execute("DELETE FROM catalog_settings WHERE key=?", [key])
+                    }
                     if match.relative != item.metadata[.notePath]
                         || mapping.vault.path != item.metadata[.vault]
                     {
@@ -476,10 +506,13 @@ extension LibraryStore {
         return problems
     }
     func clearMissingNote(_ item: Material) throws {
-        guard let path = item.location, let mapping = try mapping(path.rootID) else {
-            throw LibraryError.message("Check the note mapping first.")
+        guard let path = item.location else { throw LibraryError.message("Check the note mapping first.") }
+        let mapped = try mapping(path.rootID)
+        let savedVault = item.metadata[.vault]
+        guard let vault = savedVault.hasPrefix("/") ? URL(fileURLWithPath: savedVault) : mapped?.vault else {
+            throw LibraryError.message("Reconnect the original vault to check the note.")
         }
-        let entries = try NoteFiles.inventory(mapping.vault)
+        let entries = try NoteFiles.inventory(vault)
         guard !entries.contains(where: { $0.id == item.id || $0.relative == item.metadata[.notePath] })
         else {
             throw LibraryError.message(
@@ -488,7 +521,10 @@ extension LibraryStore {
         var values = item.metadata
         values[.notePath] = ""
         values[.vault] = ""
-        try update(item, metadata: values, reading: item.reading, confirmReview: false)
+        try db.transaction {
+            try update(item, metadata: values, reading: item.reading, confirmReview: false)
+            try db.execute("DELETE FROM catalog_settings WHERE key=?", ["note.move." + item.id.uuidString])
+        }
     }
 }
 
@@ -499,6 +535,9 @@ extension LibraryStore {
         return result
     }
     func locateNote(_ item: Material) throws -> URL {
+        if item.metadata[.vault].hasPrefix("/"), !item.metadata[.notePath].isEmpty {
+            return try locateManagedNote(item, vault: URL(fileURLWithPath: item.metadata[.vault]))
+        }
         guard let loc = item.location, let mapping = try mapping(loc.rootID) else {
             throw LibraryError.message("Configure the note folder before opening this document's note.")
         }

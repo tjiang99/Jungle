@@ -17,7 +17,18 @@ enum ImportFiles {
         return path == root || path.hasPrefix(root + "/")
     }
 
-    static func discover(_ inputs: [URL], library: URL) throws -> Discovery {
+    static func isIndexArtifact(_ url: URL, under root: URL) -> Bool {
+        var dir = url
+        while within(dir, root) {
+            if dir.lastPathComponent.hasPrefix(".") || (try? dir.resourceValues(forKeys: [.isPackageKey]).isPackage) == true
+                || ["library.sqlite", ".obsidian"].contains(where: { FileManager.default.fileExists(atPath: dir.appendingPathComponent($0).path) }) { return true }
+            if dir.path == root.path { break }
+            dir.deleteLastPathComponent()
+        }
+        return false
+    }
+
+    static func discover(_ inputs: [URL], library: URL, indexRoot: URL? = nil) throws -> Discovery {
         var result = Discovery()
         var visited = Set<String>()
         let folders = inputs.map(\.standardizedFileURL).filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
@@ -27,6 +38,7 @@ enum ImportFiles {
             try Task.checkCancellation()
             let url = item.standardizedFileURL
             guard visited.insert(url.path).inserted else { continue }
+            if let indexRoot, isIndexArtifact(url, under: indexRoot) { continue }
             guard !within(url.resolvingSymlinksInPath(), library) else { continue }
             do {
                 let info = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey, .isPackageKey])

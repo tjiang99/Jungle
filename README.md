@@ -20,6 +20,8 @@ All reading, searching, OCR, and mathematical rendering operate completely offli
 
 ## Features
 
+- **Organize from Collections.** Registered directories update as PDFs arrive. Drag a selection onto a folder to move the PDFs, onto a virtual collection to add membership, or onto **Drop to classify** to set the material type.
+
 - **Scientific title extraction & native math rendering:** Reconstructs multiline physics and scientific titles (Greek letters, superscripts, subscripts, particle charges, antiparticle bars, decay arrows) directly from PDF glyph geometry and on-device OCR; rejects journal citation banners (PRD, PRL, JHEP, PLB, EPJC, etc.) as titles while classifying published articles automatically; renders inline TeX natively across every list row and inspector with zero per-row WebViews.
 - **Offline Markdown & KaTeX abstracts:** Preserves structured MathML/TeX metadata from providers and renders Markdown, inline math, display equations, and standalone `\begin{equation*}`/`\begin{align*}` blocks completely offline via bundled `KaTeX 0.16.22` and `markdown-it 14.1.1`.
 - **Upgraded title correction:** Select text in the PDF reader (**Use as Title**) or drag a region for side-by-side PDF-text vs. on-device Vision OCR comparison, edit canonical inline TeX with live preview and syntax diagnostics, and preserve manual corrections across rescans, refreshes, and relaunches.
@@ -34,6 +36,10 @@ All reading, searching, OCR, and mathematical rendering operate completely offli
 ## Screenshots
 
 *(All screenshots captured from live macOS desktop tests using synthetic or public fixtures.)*
+
+| Collections | Classifying two selected materials |
+| :---: | :---: |
+| ![Folder and virtual collection navigation](docs/screenshots/v1.0.3/collections-light.png) | ![Two PDFs classified as analysis notes](docs/screenshots/v1.0.3/classification-drop.png) |
 
 | Welcome & Branding | Scientific PDF & Rendered Math Title |
 | :---: | :---: |
@@ -59,12 +65,12 @@ Jungle ships as a universal macOS binary (`arm64` Apple Silicon + `x86_64` Intel
    ```sh
    shasum -a 256 -c SHA256SUMS
    ```
-2. Open **`Jungle-1.0.2-macOS.pkg`** to install **`Jungle.app`** into `/Applications`.
+2. Open **`Jungle-1.0.3-macOS.pkg`** to install **`Jungle.app`** into `/Applications`.
    - The installer contains no privileged scripts or background services and never deletes existing `ResearchLibrary.app` installations, catalogs, PDFs, or Obsidian vaults.
 
 ### Option 2: Portable ZIP Archive (`.zip`)
 
-1. Verify `SHA256SUMS` and extract **`Jungle-1.0.2-macOS.zip`** into `/Applications` or a dedicated local folder.
+1. Verify `SHA256SUMS` and extract **`Jungle-1.0.3-macOS.zip`** into `/Applications` or a dedicated local folder.
 2. Launch **`Jungle.app`**.
 
 ### Updating an installed Jungle app
@@ -121,7 +127,7 @@ From a clean committed revision:
 zsh scripts/package-release.zsh
 ```
 
-Outputs `Jungle.app`, `Jungle-1.0.2-macOS.pkg`, `Jungle-1.0.2-macOS.zip`, `SHA256SUMS`, and `RELEASE-NOTES.md` in `build/Jungle-1.0.2/`. Set `DEVELOPER_ID_APP` and `DEVELOPER_ID_INSTALLER` in the environment if signing with Apple Developer ID certificates.
+Outputs `Jungle.app`, `Jungle-1.0.3-macOS.pkg`, `Jungle-1.0.3-macOS.zip`, `SHA256SUMS`, and `RELEASE-NOTES.md` in `build/Jungle-1.0.3/`. Set `DEVELOPER_ID_APP` and `DEVELOPER_ID_INSTALLER` in the environment if signing with Apple Developer ID certificates.
 
 *(Note: macOS CI builds and native UI tests require a macOS runner with Xcode installed.)*
 

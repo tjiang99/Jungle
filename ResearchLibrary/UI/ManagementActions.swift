@@ -34,6 +34,8 @@ struct ManagementActions: View {
                     .keyboardShortcut(shortcuts ? KeyboardShortcut("r", modifiers: [.command, .shift]) : nil)
                 Button("Delete Permanently…", role: .destructive) { model.purgeSelection = items }
             } else {
+                Button("Move To…") { model.moveRequest = CustomTypeRequest(items: items) }
+                    .keyboardShortcut(shortcuts ? KeyboardShortcut("m", modifiers: [.command, .option]) : nil)
                 Menu("Change Material Type") {
                     let currentTypes = Set(items.map(\.metadata.typeName))
                     ForEach(MaterialType.allCases) { kind in
@@ -109,8 +111,11 @@ struct ManagementActions: View {
                     }
                     Divider()
                 } else if items.count > 1 {
-                    Button("Authorize & Auto-Match (\(items.count))…") {
-                        model.batchCitation = BatchCitationRequest(items: items)
+                    let eligible = items.filter { $0.metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata($0.metadata) && BibTeX.assess($0).status != .ready }
+                    if !eligible.isEmpty {
+                        Button("Authorize & Auto-Match (\(eligible.count))…") {
+                            model.batchCitation = BatchCitationRequest(items: eligible)
+                        }
                     }
                     let authorized = items.filter { $0.metadata.workflow == .reference && $0.metadata.publicLookupAllowed == true && BibTeX.assess($0).status != .ready }
                     if !authorized.isEmpty {

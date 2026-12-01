@@ -100,8 +100,8 @@ import Foundation
         try command("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
         guard let bundle = Bundle(url: app), bundle.bundleIdentifier == domain,
               bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String == "Jungle",
-              bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == "1.0.2"
-        else { throw Failure.check("Expected the signed Jungle 1.0.2 production release.") }
+              bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == "1.0.3"
+        else { throw Failure.check("Expected the signed Jungle 1.0.3 production release.") }
         let schemes = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String:Any]]
         try expect(schemes?.count == 1 && schemes?.first?["CFBundleURLSchemes"] as? [String] == ["researchlibrary", "jungle"], "Incorrect production link schemes.")
         let suite = "org.researchlibrary.tests.packaged." + UUID().uuidString
@@ -219,6 +219,10 @@ import Foundation
             let id = try await scale.insert(meta,reading:.unread)
             if n <= 3 { linkRecords.append(id) }
         }
+        let watched = output.appendingPathComponent("Watched")
+        try fm.createDirectory(at: watched, withIntermediateDirectories: false)
+        let rootID = try await scale.register(watched)
+        let inspection = try SQLite(at: scaleRoot.appendingPathComponent("library.sqlite"), create: false, readOnly: true)
         let scaleStart = Date()
         let large = try await launch(["-libraryLocation",scaleRoot.path])
         defer { large.terminate() }
@@ -233,11 +237,23 @@ import Foundation
         try await wait("catalog-qualified URL in production inspector") { element(scalePID, text: "Synthetic scale record 2") != nil }
         try sendLink(to: scalePID, record: linkRecords[2], catalog: scaleCatalog, scheme: "jungle")
         try await wait("jungle alias URL in production inspector") { element(scalePID, text: "Synthetic scale record 3") != nil }
+        try await wait("packaged startup sync") {
+            (try? inspection.rows("SELECT 1 FROM catalog_settings WHERE key=?", ["sync.success." + rootID]) { _ in true }.first) == true
+        }
+        let incoming = watched.appendingPathComponent("Incoming.pdf")
+        try fm.copyItem(at: fixture, to: incoming)
+        func indexedID(_ relative: String) -> String? {
+            try? inspection.rows("SELECT document FROM indexed_files WHERE root=? AND relative=? AND state='present'", [rootID, relative]) { $0.text(0) ?? "" }.first
+        }
+        try await wait("packaged file discovery") { indexedID("Incoming.pdf") != nil }
+        let discovered = indexedID("Incoming.pdf")
+        try fm.moveItem(at: incoming, to: watched.appendingPathComponent("Renamed.pdf"))
+        try await wait("packaged rename preserving UUID") { indexedID("Renamed.pdf") == discovered && indexedID("Incoming.pdf") == nil }
         large.terminate()
         try await wait("scale release exit") { large.isTerminated }
-        return ["version":"1.0.2","displayName":"Jungle","architecture": targetArchitecture == NSBundleExecutableArchitectureARM64 ? "arm64" : "x86_64",
+        return ["version":"1.0.3","displayName":"Jungle","architecture": targetArchitecture == NSBundleExecutableArchitectureARM64 ? "arm64" : "x86_64",
             "coldWindowSeconds":launchSeconds,"relaunchWindowSeconds":reopenSeconds,"largeCatalogWindowSeconds":scaleSeconds,"verifiedRecords":rows.count,
-            "temporaryPromotion":true,"abruptExitAndReopen":true,"backupAndRestore":true,
+            "automaticDiscoveryAndRename":true,"temporaryPromotion":true,"abruptExitAndReopen":true,"backupAndRestore":true,
             "legacyProductionLink":true,"catalogQualifiedProductionLink":true,"jungleAliasLink":true]
     }
     static func main() async {

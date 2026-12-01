@@ -82,6 +82,31 @@ final class FinderWorkflowTests: XCTestCase {
         app.open(link)
         XCTAssertTrue(app.staticTexts["pageCounter"].waitForExistence(timeout: 12))
         XCTAssertTrue(app.links["Moved Ω.md"].waitForExistence(timeout: 10))
+        let filed = finder.appendingPathComponent("Filed")
+        try fm.createDirectory(at: filed, withIntermediateDirectories: false)
+        let secondPDF = nested.appendingPathComponent("Control.pdf")
+        var bounds = CGRect(x: 0, y: 0, width: 420, height: 600)
+        let context = try XCTUnwrap(CGContext(secondPDF as CFURL, mediaBox: &bounds, [kCGPDFContextTitle: "Synthetic control measurement"] as CFDictionary))
+        context.beginPDFPage(nil); context.endPDFPage(); context.closePDF()
+        let catalog = app.descendants(matching: .any)["catalogList"]
+        let control = catalog.staticTexts["Synthetic control measurement"].firstMatch
+        XCTAssertTrue(control.waitForExistence(timeout: 20))
+        let first = catalog.staticTexts[title].firstMatch
+        first.click()
+        XCUIElement.perform(withKeyModifiers: .command) { control.click() }
+        app.typeKey("m", modifierFlags: [.command, .option])
+        let target = app.descendants(matching: .any)["Finder Materials/Filed"].firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 8))
+        target.click()
+        app.buttons["Move to Folder"].click()
+        let relocated = filed.appendingPathComponent("α # study.pdf")
+        let finished = NSPredicate { _, _ in
+            fm.fileExists(atPath: relocated.path) && fm.fileExists(atPath: filed.appendingPathComponent("Control.pdf").path)
+                && (try? String(contentsOf: moved, encoding: .utf8).contains("[PDF](<" + relocated.absoluteString + ">)")) == true
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: finished, object: nil)], timeout: 12), .completed)
+        XCTAssertFalse(fm.fileExists(atPath: secondPDF.path))
+        XCTAssertTrue(try String(contentsOf: moved, encoding: .utf8).contains("[PDF](<" + relocated.absoluteString + ">)"))
         XCTAssertEqual(
             try fm.contentsOfDirectory(atPath: library.appendingPathComponent("PDFs").path), [])
     }

@@ -20,6 +20,8 @@ struct ResearchRoot: Identifiable, Hashable {
     let bookmark: Data?
     let directories: [String]
     let problem: String?
+    var autoSync = true
+    var lastSync: Date?
 }
 
 struct ScanIssue: Identifiable {
@@ -71,13 +73,19 @@ enum PhysicalPath {
 extension LibraryStore {
     func researchRoots() throws -> [ResearchRoot] {
         try db.rows(
-            "SELECT id,path,file_id,bookmark,directories,problem FROM research_roots ORDER BY path"
+            """
+            SELECT id,path,file_id,bookmark,directories,problem,
+            (SELECT value FROM catalog_settings WHERE key='sync.enabled.'||id),
+            (SELECT value FROM catalog_settings WHERE key='sync.success.'||id)
+            FROM research_roots ORDER BY path
+            """
         ) { row in
             ResearchRoot(
                 id: row.text(0)!, url: URL(fileURLWithPath: row.text(1)!), fileID: row.text(2)!,
                 bookmark: row.text(3).flatMap { Data(base64Encoded: $0) },
                 directories: try JSONDecoder().decode(
-                    [String].self, from: Data((row.text(4) ?? "[]").utf8)), problem: row.text(5))
+                    [String].self, from: Data((row.text(4) ?? "[]").utf8)), problem: row.text(5),
+                autoSync: row.text(6) != "0", lastSync: row.text(7).flatMap(Double.init).map(Date.init(timeIntervalSince1970:)))
         }
     }
     func indexedLocations() throws -> [UUID: IndexedLocation] {
@@ -143,7 +151,7 @@ extension LibraryStore {
         }
     }
 
-    private func rootLocation(_ root: ResearchRoot) throws -> URL {
+    func rootLocation(_ root: ResearchRoot) throws -> URL {
         if (try? PhysicalPath.info(root.url, directory: true).id) == root.fileID { return root.url }
         var stale = false
         if let data = root.bookmark,
@@ -177,42 +185,88 @@ extension LibraryStore {
 
     func rescan() throws {
         for registered in try researchRoots() {
-            try Task.checkCancellation()
-            do { try scan(registered) } catch is CancellationError { throw CancellationError() } catch {
-                try db.execute(
-                    "UPDATE research_roots SET problem=? WHERE id=?",
-                    [error.localizedDescription, registered.id])
-            }
+            _ = try syncRoot(registered.id)
         }
     }
 
-    private func scan(_ registered: ResearchRoot) throws {
-        let folder = try rootLocation(registered)
-        let scan = try ImportFiles.discover([folder], library: root)
-        guard scan.unreadable.isEmpty else {
-            throw LibraryError.message("Directory scan incomplete. Check access and rescan.")
+    /// nil is a full reconciliation; event paths cover only a file or the affected subtree.
+    @discardableResult
+    func syncRoot(_ id: String, paths: Set<String>? = nil, automatic: Bool = false) throws -> Set<String> {
+        try Task.checkCancellation()
+        guard let registered = try researchRoots().first(where: { $0.id == id }),
+              !automatic || registered.autoSync else { return [] }
+        do {
+            let retry = try scan(registered, paths: paths, automatic: automatic)
+            if retry.isEmpty {
+                try setSetting("sync.success." + id, String(Date().timeIntervalSince1970))
+            }
+            return retry
+        } catch is CancellationError { throw CancellationError() }
+        catch {
+            try db.execute("UPDATE research_roots SET problem=? WHERE id=?", [error.localizedDescription, id])
+            return []
         }
-        let directories = scan.directories.map {
+    }
+
+    private func scan(_ registered: ResearchRoot, paths: Set<String>?, automatic: Bool) throws -> Set<String> {
+        let folder = try rootLocation(registered)
+        guard !ImportFiles.isIndexArtifact(folder, under: folder) else { throw LibraryError.message("The registered directory now contains a vault or a catalog. Check the directory mapping.") }
+        let changes = paths?.filter { !$0.split(separator: "/").contains(where: { $0.hasPrefix(".") }) }
+        let full = changes == nil || changes!.contains("")
+        func covered(_ relative: String) -> Bool {
+            full || changes!.contains { relative == $0 || relative.hasPrefix($0 + "/") }
+        }
+        var inputs: [URL] = []
+        if full { inputs = [folder] }
+        else {
+            for path in changes! {
+                guard let url = try? PhysicalPath.child(path, in: folder) else { continue }
+                if ImportFiles.isIndexArtifact(url, under: folder) { continue }
+                var st = stat()
+                if lstat(url.path, &st) == 0 { inputs.append(url) }
+                else if errno != ENOENT && errno != ENOTDIR { throw POSIXError(.EACCES) }
+            }
+        }
+        let scan = try ImportFiles.discover(inputs, library: root, indexRoot: folder)
+        if let unreadable = scan.unreadable.first {
+            throw LibraryError.message("Could not read " + unreadable.path + ". Check access and sync again.")
+        }
+        var directories = Set(scan.directories.map {
             String($0.path.dropFirst(folder.path.count)).trimmingCharacters(
                 in: CharacterSet(charactersIn: "/"))
-        }.sorted()
+        })
+        if !full { directories.formUnion(registered.directories.filter { !covered($0) }) }
         let files = scan.files.map { String($0.path.dropFirst(folder.path.count + 1)) }
+        for relative in files + Array(directories) {
+            var parent = (relative as NSString).deletingLastPathComponent
+            while !parent.isEmpty { directories.insert(parent); parent = (parent as NSString).deletingLastPathComponent }
+        }
         let seen = Set(files)
+        var retry = Set<String>()
         // Serialize the reconciliation with all catalog writers. A failed snapshot rolls back
         // missing-state changes, conflict decisions and inserts together.
         try db.transaction {
             let initial = try indexedLocations().filter {
                 $0.value.rootID == registered.id && $0.value.state != .superseded
             }
+            let reservations = try pendingMoves()
+            let reserved = Set(reservations.filter { $0.destinationRoot == registered.id }.map(\.destination))
+                .union(reservations.filter { $0.sourceRoot == registered.id }.map(\.source))
             let byPath = Dictionary(uniqueKeysWithValues: initial.map { ($0.value.relative, $0.key) })
-            for (id, location) in initial where !seen.contains(location.relative) {
+            for (id, location) in initial where covered(location.relative) && !reserved.contains(location.relative) && !seen.contains(location.relative) {
                 try db.execute("UPDATE indexed_files SET state='missing' WHERE document=?", [id.uuidString])
             }
-            try db.execute("DELETE FROM scan_issues WHERE root=?", [registered.id])
+            if full { try db.execute("DELETE FROM scan_issues WHERE root=?", [registered.id]) }
+            else {
+                for issue in try issues() where issue.root == registered.id && covered(issue.relative) {
+                    try db.execute("DELETE FROM scan_issues WHERE root=? AND relative=?", [registered.id, issue.relative])
+                }
+            }
             let fsIDs = try files.map { try PhysicalPath.info(PhysicalPath.file($0, in: folder)).id }
             let frequency = Dictionary(grouping: fsIDs, by: { $0 }).mapValues(\.count)
             for (path, fsID) in zip(files, fsIDs) {
                 try Task.checkCancellation()
+                if reserved.contains(path) { continue }
                 do {
                     let url = try PhysicalPath.file(path, in: folder)
                     let info = try PhysicalPath.info(url)
@@ -225,6 +279,30 @@ extension LibraryStore {
                     {
                         continue
                     }
+                    let key = registered.id + "/" + path
+                    if automatic {
+                        let stamp = info.id + ":" + info.stamp
+                        if pendingStability[key]?.stamp != stamp {
+                            pendingStability[key] = (stamp, Date())
+                        }
+                        if let observed = pendingStability[key], Date().timeIntervalSince(observed.date) < 1.5 {
+                            retry.insert(path)
+                            continue
+                        }
+                    }
+                    let handle = try FileHandle(forReadingFrom: url)
+                    defer { try? handle.close() }
+                    let size = try handle.seekToEnd()
+                    try handle.seek(toOffset: size > 4096 ? size - 4096 : 0)
+                    let tail = try handle.read(upToCount: 4096) ?? Data()
+                    let end = tail.lastIndex { ![0, 9, 10, 12, 13, 32].contains($0) }
+                    guard let end, tail[...end].suffix(5).elementsEqual("%%EOF".utf8) else {
+                        pendingStability.removeValue(forKey: key)
+                        try issue(registered.id, path, "Waiting for a complete PDF. Sync Now can retry this file.", nil)
+                        continue
+                    }
+                    pendingStability.removeValue(forKey: key)
+                    if reservations.contains(where: { $0.sourceID == info.id || $0.stageID == info.id }) { continue }
                     let hash = try PDFExtraction.hash(url)
                     guard info == (try PhysicalPath.info(url)) else {
                         throw LibraryError.message("File changed during fingerprinting. Rescan.")
@@ -247,8 +325,12 @@ extension LibraryStore {
                         [registered.id, path, hash]
                     ) { _ in true }
                     if !ignored.isEmpty { continue }
+                    if try setting("sync.excluded." + info.id) == hash { continue }
                     let moved = initial.filter {
-                        !seen.contains($0.value.relative) && $0.value.fileID == info.id && $0.value.hash == hash
+                        guard !seen.contains($0.value.relative), $0.value.fileID == info.id, $0.value.hash == hash,
+                              let old = try? PhysicalPath.child($0.value.relative, in: folder) else { return false }
+                        var st = stat()
+                        return lstat(old.path, &st) != 0 && (errno == ENOENT || errno == ENOTDIR)
                     }
                     if moved.count == 1, frequency[info.id] == 1, let id = moved.first?.key {
                         try attach(id, registered.id, path, hash, info)
@@ -312,17 +394,27 @@ extension LibraryStore {
             }
             try db.execute(
                 "UPDATE research_roots SET directories=?, problem=NULL WHERE id=?",
-                [String(decoding: try JSONEncoder().encode(directories), as: UTF8.self), registered.id])
+                [String(decoding: try JSONEncoder().encode(directories.sorted()), as: UTF8.self), registered.id])
         }
+        return retry
     }
 
     private func issue(_ root: String, _ path: String, _ reason: String, _ hash: String?) throws {
         try db.execute(
             "INSERT OR REPLACE INTO scan_issues VALUES (?,?,?,?)", [root, path, reason, hash])
     }
-    private func attach(
+    func queueNoteMove(_ id: UUID, oldPDF: URL) throws {
+        try db.execute("""
+            INSERT OR IGNORE INTO catalog_settings(key,value)
+            SELECT ?,? FROM materials WHERE id=? AND length(json_extract(metadata_json,'$.fields.notePath'))>0
+            """, ["note.move." + id.uuidString, oldPDF.absoluteString, id.uuidString])
+    }
+    func attach(
         _ id: UUID, _ root: String, _ path: String, _ hash: String, _ info: (id: String, stamp: String)
     ) throws {
+        if let prior = try db.rows("SELECT r.path,i.relative FROM indexed_files i JOIN research_roots r ON r.id=i.root WHERE i.document=? AND (i.root<>? OR i.relative<>?)", [id.uuidString,root,path], map: { URL(fileURLWithPath: $0.text(0)!).appendingPathComponent($0.text(1)!) }).first {
+            try queueNoteMove(id, oldPDF: prior)
+        }
         try db.execute(
             "INSERT INTO indexed_files VALUES (?,?,?,?,?,?,'present') ON CONFLICT(document) DO UPDATE SET root=excluded.root,relative=excluded.relative,hash=excluded.hash,file_id=excluded.file_id,stamp=excluded.stamp,state='present'",
             [id.uuidString, root, path, hash, info.id, info.stamp])

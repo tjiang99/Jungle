@@ -13,6 +13,7 @@ extension Workspace {
                 noteMappings = try await store.mappings()
                 scanIssues = try await store.issues()
                 records = try await store.records()
+                directorySync.configure(self)
             } catch { message = error.localizedDescription }
         }
     }
@@ -30,8 +31,23 @@ extension Workspace {
             self.scope = .physical(id, "")
         }
     }
+    func toggleSync(_ root: ResearchRoot) {
+        performIndexWork { store in
+            try await store.setSetting("sync.enabled." + root.id, root.autoSync ? "0" : "1")
+        }
+    }
+
+    func syncNow(_ root: ResearchRoot) {
+        performIndexWork { store in
+            self.moveWarnings = try await store.recoverMoves()
+            _ = try await store.syncRoot(root.id)
+            self.noteProblems = try await store.reconcileNotes()
+        }
+    }
+
     func scanDirectories() {
         performIndexWork { store in
+            self.moveWarnings = try await store.recoverMoves()
             try await store.rescan()
             self.noteProblems = try await store.reconcileNotes()
         }
@@ -282,7 +298,14 @@ struct LibraryHealth: View {
                         Button("Copy Diagnostic Report") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(report, forType: .string) }
                     }
                     Toggle("Create missing notes when configuring a Finder root", isOn: $automatic)
+                    ForEach(model.moveWarnings, id: \.self) { Text($0).foregroundStyle(.orange) }
                     ForEach(model.roots) { root in
+                        HStack {
+                            Toggle("Auto-sync · " + root.url.lastPathComponent, isOn: Binding(get: { root.autoSync }, set: { _ in model.toggleSync(root) }))
+                            Spacer()
+                            Button("Sync Now") { model.syncNow(root) }
+                        }
+                        Text(root.lastSync.map { "Last successful sync " + $0.formatted() } ?? "Awaiting first sync").font(.caption).foregroundStyle(.secondary)
                         VStack(alignment: .leading) {
                             Text(root.url.path).textSelection(.enabled)
                             if let mapping = model.noteMappings[root.id] {

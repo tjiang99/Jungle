@@ -4,6 +4,14 @@ Jungle (formerly ResearchLibrary) is a native macOS app built with SwiftUI, AppK
 
 The sidebar selects a catalog, collection, Finder or maintenance scope. Contextual filters operate on the records inside that scope. Material type changes are stored with manual provenance and preserve optional citations.
 
+## Directory synchronization and PDF movement
+
+One FSEvents stream watches enabled physical roots. The main actor coalesces paths for 1.7 seconds. The catalog actor scans the changed paths and covered subtrees transactionally. Automatic indexing requires two stable observations, a PDF end marker and matching file stamps around SHA-256 and extraction. Startup, event loss, periodic reconciliation and manual Sync Now repair missed events. An unavailable directory retains its records. Purging an indexed file records its identity and digest so a later rename stays excluded.
+
+The existing schema-v4 settings table stores per-root synchronization controls and versioned move intents. Before filesystem changes, a move records both relative paths, the verified source identity and digest, and the destination directory identity. Same-volume publication uses an exclusive rename or a managed-file hard link. Across volumes a private staging file is copied and verified before exclusive publication and source cleanup. Reserved paths are excluded from indexing until the catalog location commits. Replay revalidates identities. Conflicts appear in Library health. Notes stay at their UUID-linked locations. Coordinated Markdown edits update the managed block and an exact generated link, and flag remaining custom stale links.
+
+Internal drags carry the current catalog, workspace-session token and stable IDs. Physical moves, collection membership and existing manual classification actions have separate destinations.
+
 ## Storage and identity
 
 | Owner | Location and identity |

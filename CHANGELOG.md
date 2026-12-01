@@ -2,6 +2,12 @@
 
 All notable releases of **Jungle** (formerly **ResearchLibrary**) are documented in this file.
 
+## [1.0.3] — 2026-12-01
+
+- Added per-root FSEvents monitoring, incremental scans, download settling, startup recovery and sync controls.
+- Unified physical and virtual navigation under Collections and added batch drag, Move To and classification destinations.
+- Added journaled, hash-verified PDF movement and coordinated refresh of existing Obsidian links.
+
 ## [1.0.2] — 2026-12-01
 
 - Added collapsible collection and Finder navigation, contextual filters and scoped counts.

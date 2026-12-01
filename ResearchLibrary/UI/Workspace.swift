@@ -72,6 +72,11 @@ struct CustomTypeRequest: Identifiable {
 final class Workspace: ObservableObject {
     static let sidebarCollapsedDefaultsKey = "sidebarCollapsedKeys"
 
+    let directorySync = DirectorySync()
+    let dragSession = UUID()
+    @Published var syncStatus: String?
+    @Published var moveWarnings: [String] = []
+    @Published var moveRequest: CustomTypeRequest?
     @Published var versionsItem: Material?
     @Published var citationAudit: IdentificationRequest?
     @Published var identificationRequest: IdentificationRequest?
@@ -315,7 +320,7 @@ final class Workspace: ObservableObject {
     }
 
     var healthIssueCount: Int {
-        scanIssues.count + noteProblems.count + (indexCoverage?.unavailableIDs.count ?? 0)
+        moveWarnings.count + roots.filter { $0.problem != nil }.count + scanIssues.count + noteProblems.count + (indexCoverage?.unavailableIDs.count ?? 0)
     }
 
     var visible: [Material] {
@@ -377,7 +382,14 @@ final class Workspace: ObservableObject {
 
     func temporaryLibrary() {
         guard batch == nil, editor == nil, !busy else { return }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ResearchLibrary-Validation-" + UUID().uuidString, isDirectory: true)
+        var parent = FileManager.default.temporaryDirectory
+        #if DEBUG
+        let environment = ProcessInfo.processInfo.environment
+        if environment["RESEARCHLIBRARY_TEST_PREFERENCES"] != nil, let scratch = environment["RESEARCHLIBRARY_TEST_SCRATCH_PARENT"] {
+            parent = URL(fileURLWithPath: scratch, isDirectory: true)
+        }
+        #endif
+        let url = parent.appendingPathComponent("ResearchLibrary-Validation-" + UUID().uuidString, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             open(url, remember: false, allowCreate: true, isTemporary: true)
@@ -421,7 +433,7 @@ final class Workspace: ObservableObject {
                 let library = try await Task.detached(priority: .userInitiated) {
                     try LibraryStore(root: url, allowUpgrade: allowUpgrade, allowCreate: allowCreate, expectedID: expected)
                 }.value
-                try await library.rescan()
+                let recovered = try await library.recoverMoves()
                 let noteResults = try await library.reconcileNotes(createMissing:false)
                 let contents = try await library.records()
                 let snapshot = try await library.catalogCountSnapshot()
@@ -434,7 +446,11 @@ final class Workspace: ObservableObject {
                 connection = try await library.obsidianConnection()
                 lastBatch = nil
                 readerTarget = nil
+                directorySync.stop()
+                syncStatus = nil
+                moveWarnings = recovered
                 store = library
+                directorySync.configure(self)
                 records = contents
                 search = ""
                 filters = CatalogFilters()

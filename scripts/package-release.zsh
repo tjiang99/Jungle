@@ -4,8 +4,8 @@
 set -euo pipefail
 cd "${0:A:h}/.."
 
-version="1.0.2"
-build_number="16"
+version="1.0.3"
+build_number="17"
 destination="${1:-$PWD/build/Jungle-$version}"
 destination="${destination:a}"
 
@@ -17,7 +17,11 @@ fi
 parent="${destination:h}"
 mkdir -p "$parent"
 stage=$(mktemp -d "$parent/.Jungle-package.XXXXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
+cleanup_stage() {
+    print -r -- "Removing disposable packaging directory: $stage"
+    rm -rf -- "$stage"
+}
+trap cleanup_stage EXIT
 
 revision=$(git rev-parse --verify HEAD)
 mkdir "$stage/source" "$stage/product" "$stage/extracted-zip" "$stage/pkg-root" "$stage/pkg-work"
@@ -161,7 +165,7 @@ cat > "$stage/pkg-work/resources/welcome.html" <<HTML
 <!doctype html><html><body style="font-family:-apple-system,sans-serif;font-size:13px;line-height:1.45;color:#1f2937;">
 <h2 style="color:#143f78;margin-bottom:6px;">Jungle — Research Library ${version}</h2>
 <p>This installer places <strong>Jungle.app</strong> into your <strong>/Applications</strong> folder.</p>
-<p>It does <em>not</em> modify or remove any existing ResearchLibrary installation, user catalogs, Finder PDF directories, Obsidian vaults, or iCloud settings, and installs no background services or privileged scripts.</p>
+<p>Quit Jungle before installing. The installer updates the single app at that path. Your existing catalog, preferences, registered research directories and linked notes keep their separate locations.</p>
 </body></html>
 HTML
 

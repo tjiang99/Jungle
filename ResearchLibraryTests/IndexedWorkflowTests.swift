@@ -14,6 +14,200 @@ extension LibraryTests {
         try FileManager.default.copyItem(at: source, to: url)
         return url
     }
+    @MainActor func testEventStreamAfterStartupAndAfterReopeningDisabledDirectory() async throws {
+        let dir = try folder("Shelf")
+        let store = try LibraryStore(root: root)
+        let id = try await store.register(dir)
+        let model = Workspace()
+        model.store = store
+        model.roots = try await store.researchRoots()
+        defer { model.directorySync.stop(); model.indexTask?.cancel() }
+        func until(_ condition: () -> Bool) async throws {
+            let end = Date().addingTimeInterval(16)
+            while !condition() && Date() < end { try await Task.sleep(for: .milliseconds(150)) }
+            XCTAssertTrue(condition())
+        }
+        model.directorySync.configure(model)
+        try await until { model.roots.first?.lastSync != nil }
+        let nested = try folder("Shelf/Incoming")
+        try fixture([["Title: Live synchronization fixture"]])
+        _ = try copyPDF(nested)
+        try await until { model.records.count == 1 }
+        XCTAssertEqual(model.records.first?.location?.relative, "Incoming/a.pdf")
+        let uuid = model.records.first?.id
+        model.directorySync.stop()
+        try await store.setSetting("sync.enabled." + id, "0")
+        try FileManager.default.moveItem(at: nested, to: dir.appendingPathComponent("Moved"))
+        let reopened = try LibraryStore(root: root)
+        model.store = reopened
+        model.roots = try await reopened.researchRoots()
+        XCTAssertFalse(model.roots[0].autoSync)
+        try await reopened.setSetting("sync.enabled." + id, "1")
+        model.roots = try await reopened.researchRoots()
+        model.directorySync.configure(model)
+        try await until { model.records.first?.location?.relative == "Moved/a.pdf" }
+        XCTAssertEqual(model.records.first?.id, uuid)
+    }
+
+    func testIncrementalSettlingCompletionDeletionAndPurgedRename() async throws {
+        let dir = try folder("Shelf")
+        let nested = try folder("Shelf/New")
+        let store = try LibraryStore(root: root)
+        let id = try await store.register(dir)
+        let incomplete = nested.appendingPathComponent("download.pdf")
+        try Data("%PDF-1.7\n%%EOF\n1 0 obj\n".utf8).write(to: incomplete)
+        let first = try await store.syncRoot(id, paths: ["New"], automatic: true)
+        XCTAssertEqual(first, ["New/download.pdf"])
+        try await Task.sleep(for: .seconds(1.6))
+        _ = try await store.syncRoot(id, paths: first, automatic: true)
+        let partial = try await store.records(), issues = try await store.issues()
+        XCTAssertTrue(partial.isEmpty)
+        XCTAssertTrue(issues.contains { $0.reason.contains("complete PDF") })
+        try fixture([["Title: Synthetic completion", "LHCb-ANA-2026-099"]])
+        try Data(contentsOf: source).write(to: incomplete)
+        _ = try await store.syncRoot(id, paths: first, automatic: true)
+        try await Task.sleep(for: .seconds(1.6))
+        _ = try await store.syncRoot(id, paths: first, automatic: true)
+        _ = try await store.syncRoot(id, paths: first, automatic: true)
+        let rows = try await store.records(), roots = try await store.researchRoots()
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertNotNil(roots.first?.lastSync)
+        XCTAssertTrue(roots[0].directories.contains("New"))
+        XCTAssertNotEqual(rows[0].metadata.publicLookupAllowed, true)
+        XCTAssertFalse(rows[0].needsCitationDecision)
+        let renamed = dir.appendingPathComponent("renamed.pdf")
+        try FileManager.default.moveItem(at: incomplete, to: renamed)
+        _ = try await store.syncRoot(id, paths: ["renamed.pdf"])
+        let moved = try await store.records()
+        XCTAssertEqual(rows.map(\.id), moved.map(\.id))
+        try await store.manage(moved, operation: .trash)
+        let trashed = try await store.records()
+        try await store.manage(trashed, operation: .purge)
+        try FileManager.default.moveItem(at: renamed, to: dir.appendingPathComponent("again.pdf"))
+        try await store.rescan()
+        let after = try await store.records()
+        XCTAssertTrue(after.isEmpty)
+    }
+
+    func testJournalBatchAndRecoveryKeepOriginalVaultAndAuthorText() async throws {
+        let from = try folder("Inbox"), to = try folder("Filed"), target = try folder("Filed/Studies")
+        let vault = try folder("Vault"), notes = try folder("Vault/Papers")
+        let store = try LibraryStore(root: root)
+        let src = try await store.register(from), dst = try await store.register(to)
+        for name in ["Alpha","Beta"] {
+            try fixture([["Title: Measurement of synthetic " + name]])
+            _ = try copyPDF(from, name + ".pdf")
+        }
+        try await store.rescan()
+        let rows = try await store.records()
+        for row in rows {
+            var m = row.metadata
+            m.tags = ["retain"]; m.authors = ["First, A.", "Second, B."]
+            m.collections = ["Seminar"]; m[.citationKey] = row.id.uuidString
+            try await store.update(row, metadata: m, reading: .reading)
+        }
+        try await store.configureNotes(root: src, vault: vault, folder: notes, automatic: true)
+        _ = try await store.reconcileNotes()
+        let before = try await store.records()
+        let sentinel = "\n## User comments\n[[Colleague note]]\n"
+        for row in before {
+            let note = try VaultNotes.existing(row.metadata[.notePath], in: vault)
+            let body = try String(contentsOf: note, encoding: .utf8)
+            try (body + sentinel).write(to: note, atomically: true, encoding: .utf8)
+        }
+        let collision = target.appendingPathComponent("Beta.pdf")
+        try Data("existing".utf8).write(to: collision)
+        do { _ = try await store.planMoves(before, to: dst, directory: "Studies"); XCTFail("Accepted conflicting batch") } catch {}
+        XCTAssertEqual(try Data(contentsOf: collision), Data("existing".utf8))
+        try FileManager.default.removeItem(at: collision)
+        let alternate = target.appendingPathComponent("Different name.pdf")
+        try FileManager.default.copyItem(at: from.appendingPathComponent("Alpha.pdf"), to: alternate)
+        do { _ = try await store.planMoves(before, to: dst, directory: "Studies"); XCTFail("Accepted an unindexed identical PDF") } catch {}
+        try FileManager.default.removeItem(at: alternate)
+        let plan = try await store.planMoves(before, to: dst, directory: "Studies")
+        XCTAssertEqual(plan.count, 2)
+        for m in plan { try await store.beginMove(m) }
+        // Simulate process death after the first rename, before its database commit.
+        try FileManager.default.moveItem(at: from.appendingPathComponent(plan[0].source), to: to.appendingPathComponent(plan[0].destination))
+        let restarted = try LibraryStore(root: root)
+        try await restarted.rescan()
+        let recovery = try await restarted.recoverMoves(), problems = try await restarted.reconcileNotes()
+        XCTAssertTrue(recovery.isEmpty, recovery.description)
+        XCTAssertTrue(problems.isEmpty, problems.map(\.detail).description)
+        let after = try await restarted.records()
+        XCTAssertEqual(after.count, 2)
+        for row in after {
+            let old = try XCTUnwrap(before.first { $0.id == row.id })
+            XCTAssertEqual(row.metadata, old.metadata)
+            XCTAssertEqual(row.reading, old.reading)
+            XCTAssertEqual(row.location?.rootID, dst)
+            XCTAssertEqual(row.location?.hash, old.location?.hash)
+            let note = try await restarted.locateNote(row)
+            let body = try String(contentsOf: note, encoding: .utf8)
+            XCTAssertTrue(body.hasSuffix(sentinel))
+            let newPDF = try XCTUnwrap(restarted.pdfURL(for: row))
+            XCTAssertTrue(body.contains("[PDF](<" + newPDF.absoluteString + ">)"))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: from.appendingPathComponent(old.location!.relative).path))
+        }
+        XCTAssertEqual(try NoteFiles.inventory(vault).compactMap(\.id).count, 2)
+    }
+
+    func testCrossVolumeVerifiedMove() async throws {
+        guard let mounted = ProcessInfo.processInfo.environment["JUNGLE_TEST_VOLUME"] else {
+            throw XCTSkip("Set JUNGLE_TEST_VOLUME to a disposable mounted image.")
+        }
+        let target = URL(fileURLWithPath: mounted).appendingPathComponent("Jungle-test-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: target) }
+        let input = try folder("Shelf")
+        try fixture([["Title: Cross-volume transfer"]])
+        let sourcePDF = try copyPDF(input)
+        let bytes = try Data(contentsOf: sourcePDF)
+        let store = try LibraryStore(root: root)
+        _ = try await store.register(input)
+        let destinationID = try await store.register(target)
+        try await store.rescan()
+        let originals = try await store.records()
+        let plans = try await store.planMoves(originals, to: destinationID, directory: "")
+        let move = try XCTUnwrap(plans.first)
+        XCTAssertNotEqual(move.sourceID.split(separator: ":").first, move.parentID.split(separator: ":").first)
+        try await store.beginMove(move)
+        let reopened = try LibraryStore(root: root)
+        let failures = try await reopened.recoverMoves()
+        XCTAssertTrue(failures.isEmpty, failures.description)
+        let after = try await reopened.records()
+        XCTAssertEqual(after.map(\.id), originals.map(\.id))
+        XCTAssertEqual(after[0].location?.rootID, destinationID)
+        XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent(move.destination)), bytes)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sourcePDF.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: target.path), [move.destination])
+    }
+
+    func testManagedMoveAndPublishedDestinationConflict() async throws {
+        let to = try folder("Out"), store = try LibraryStore(root: root)
+        let dst = try await store.register(to)
+        try fixture([["Title: Managed move"]])
+        let draft = try await store.prepare(source)
+        let id = try await store.insert(draft.metadataForReview, reading: .reading, draft: draft)
+        let rows = try await store.records()
+        let planned = try await store.planMoves(rows, to: dst, directory: "")
+        let move = try XCTUnwrap(planned.first)
+        try await store.beginMove(move)
+        let target = to.appendingPathComponent(move.destination)
+        try Data("other file".utf8).write(to: target)
+        let failed = try await store.recoverMoves()
+        XCTAssertEqual(failed.count, 1)
+        XCTAssertEqual(try Data(contentsOf: target), Data("other file".utf8))
+        try FileManager.default.removeItem(at: target)
+        let recovered = try await store.recoverMoves()
+        XCTAssertTrue(recovered.isEmpty)
+        let current = try await store.records()
+        XCTAssertEqual(current.map(\.id), [id])
+        XCTAssertNil(current[0].pdfPath)
+        XCTAssertEqual(current[0].location?.hash, rows[0].hash)
+        XCTAssertEqual(try Data(contentsOf: target), try Data(contentsOf: source))
+    }
+
     func testIndexRepeatLaunchMovesAndPurgeWithoutTouchingOriginal() async throws {
         let location = try folder("Finder")
         let nested = try folder("Finder/α nested")

@@ -28,6 +28,7 @@ final class ImportDraft {
 
 actor LibraryStore {
     nonisolated let root: URL
+    var pendingStability: [String: (stamp: String, date: Date)] = [:]
     let db: SQLite
     private(set) var cleanupWarning: String?
     private static let columns = "id, metadata_json, reading, imported, modified, revision, verified, pdf_path, sha256, original_name"
@@ -202,6 +203,9 @@ extension LibraryStore {
     func manage(_ items: [Material], operation: CatalogOperation) throws {
         try db.transaction {
             for item in items {
+                if try setting("move.v1." + item.id.uuidString) != nil {
+                    throw LibraryError.message("A PDF move is awaiting recovery. Use Sync Now before removing or restoring this record.")
+                }
                 let match = [item.id.uuidString, String(item.revision)]
                 switch operation {
                 case .trash, .restore:
@@ -221,7 +225,9 @@ extension LibraryStore {
                     try update(item, metadata: metadata, reading: item.reading, confirmReview: false)
                     continue
                 case .purge:
+                    try db.execute("DELETE FROM catalog_settings WHERE key=?", ["note.move." + item.id.uuidString])
                     if let location = try indexedLocations()[item.id] {
+                        try setSetting("sync.excluded." + location.fileID, location.hash)
                         try db.execute("INSERT OR REPLACE INTO ignored_files VALUES (?,?,?)", [location.rootID, location.relative, location.hash])
                         try db.execute("DELETE FROM indexed_files WHERE document=?", [item.id.uuidString])
                     }
@@ -254,7 +260,7 @@ extension LibraryStore {
         }
     }
 
-    private static func finishRemovals(root: URL, db: SQLite) throws {
+    static func finishRemovals(root: URL, db: SQLite) throws {
         try db.transaction {
             for hash in try db.rows("SELECT hash FROM pending_pdf_removal", map: { $0.text(0) ?? "" }) {
                 guard hash.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil else {
@@ -291,6 +297,17 @@ extension LibraryStore {
             guard !values.collections.contains(name) else { return }
             values.collections.append(name)
             try update(item, metadata: values, reading: item.reading, confirmReview: false)
+        }
+    }
+
+    func addCollection(_ name: String, to items: [Material]) throws {
+        try db.transaction {
+            for item in items where !item.metadata.collections.contains(name) {
+                guard !item.deleted else { throw LibraryError.message("Restore deleted items before organizing them.") }
+                var values = item.metadata
+                values.collections.append(name)
+                try update(item, metadata: values, reading: item.reading, confirmReview: false)
+            }
         }
     }
 

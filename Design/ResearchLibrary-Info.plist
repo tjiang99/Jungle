@@ -4,6 +4,11 @@
 <key>CFBundleDisplayName</key><string>Jungle</string>
 <key>NSHumanReadableCopyright</key><string>Jungle — Research Library</string>
 <key>ResearchLibrarySourceRevision</key><string>$(RL_SOURCE_REVISION)</string>
+<key>UTExportedTypeDeclarations</key><array><dict>
+<key>UTTypeIdentifier</key><string>org.researchlibrary.material-selection</string>
+<key>UTTypeDescription</key><string>Jungle material selection</string>
+<key>UTTypeConformsTo</key><array><string>public.data</string></array>
+</dict></array>
 <key>CFBundleURLTypes</key><array><dict>
 <key>CFBundleURLName</key><string>org.researchlibrary.document</string>
 <key>CFBundleURLSchemes</key><array><string>$(RL_LINK_SCHEME)</string><string>$(RL_ALIAS_SCHEME)</string></array>
