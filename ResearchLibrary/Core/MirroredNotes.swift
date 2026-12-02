@@ -577,7 +577,7 @@ extension LibraryStore {
                     let name = ((entry.relative as NSString).lastPathComponent as NSString).deletingPathExtension
                     return entry.id == nil && names.contains(where: { $0.localizedCaseInsensitiveCompare(name) == .orderedSame })
                 }) { throw LibraryError.message("A matching note exists. Choose Link Existing Note to review it.") }
-                _ = try VaultNotes.create(target, in: vault, template: template, item: item, pdf: pdf ?? pdfURL(for: item), catalog: catalog, pdfLabel: pdf == nil ? "Managed PDF" : "Open PDF")
+                _ = try VaultNotes.create(target, in: vault, template: template, item: item, pdf: pdf ?? pdfURL(for: item), catalog: catalog, pdfLabel: pdf == nil && item.location == nil ? "Managed PDF" : "Open PDF")
             } else {
                 guard try !records().contains(where: { $0.id != item.id && $0.metadata[.vault] == vault.path && $0.metadata[.notePath] == path })
                 else { throw LibraryError.message("Another record already links to this note.") }

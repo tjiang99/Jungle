@@ -46,7 +46,7 @@ extension LibraryStore {
                      "Required fields awaiting review · \(items.filter { !$0.reviewReasons.isEmpty }.count) records"]
         let vaults = Set(maps.values.map(\.vault) + Array(legacy.values) + [managedVault].compactMap { $0 })
         if managed > 0 && managedVault == nil { lines.append("Managed notes · use Select Obsidian Vault, then select a record and choose Link Existing Note or Create Note from Template.") }
-        for root in try researchRoots() where maps[root.id] == nil { lines.append("Unmapped Finder directory · " + root.url.path + ". Use Configure Notes Folder.") }
+        for root in try researchRoots() where !root.isIndividual && maps[root.id] == nil { lines.append("Unmapped Finder directory · " + root.url.path + ". Use Configure Notes Folder.") }
         var registry: Set<String>?
         let settings = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/obsidian/obsidian.json")
         if let data = try? Data(contentsOf: settings), let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {

@@ -76,7 +76,7 @@ final class ImportFlowTests: XCTestCase {
         app.buttons["Clear search"].click()
         search.click()
         search.typeText("5555")
-        XCTAssertTrue(app.staticTexts["1 material"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["1 of 1 material"].waitForExistence(timeout: 5))
         choosePDF()
         XCTAssertTrue(app.staticTexts["This exact PDF is already in your library."].waitForExistence(timeout: 8))
         app.buttons["OK"].click()
@@ -91,8 +91,8 @@ final class ImportFlowTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source), original)
         XCTAssertEqual(try source.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, originalDate)
         let managed = try fm.contentsOfDirectory(at: library.appendingPathComponent("PDFs"), includingPropertiesForKeys: nil)
-        XCTAssertEqual(managed.count, 1)
-        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(managed.first)), original)
+        XCTAssertTrue(managed.isEmpty)
+        XCTAssertTrue(app.descendants(matching: .any)["individualFilesHeading"].firstMatch.waitForExistence(timeout: 6))
         let row = app.staticTexts["A synthetic tracking study 2"].firstMatch
         app.staticTexts["rowReadingState"].rightClick()
         let context = app.windows["library"].menuItems
@@ -114,6 +114,6 @@ final class ImportFlowTests: XCTestCase {
         app.buttons["Delete Permanently"].click()
         XCTAssertTrue(app.staticTexts["Recently Deleted is empty"].waitForExistence(timeout: 5))
         XCTAssertEqual(try Data(contentsOf: source), original)
-        XCTAssertFalse(fm.fileExists(atPath: managed[0].path))
+        XCTAssertTrue(try fm.contentsOfDirectory(atPath: library.appendingPathComponent("PDFs").path).isEmpty)
     }
 }

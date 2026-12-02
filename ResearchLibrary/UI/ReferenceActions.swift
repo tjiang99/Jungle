@@ -14,7 +14,7 @@ extension Workspace {
             items = records.filter(Scope.collection(name).includes)
         case .directory:
             guard let scope, case .physical = scope else { return }
-            items = records.filter(scope.includes)
+            items = scopedRecords
         case .library: items = records.filter(Scope.all.includes)
         }
         busy = true

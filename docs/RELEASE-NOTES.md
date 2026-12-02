@@ -1,5 +1,9 @@
 # Jungle (Research Library) release notes
 
+## 1.0.5 · 2 December 2026
+
+**Add Folder…** starts syncing the selected Finder directory and its subfolders. **Add PDF Files…** follows each selected original at its Finder path. **Individual Files** shows sources outside your added folders. Every collection branch offers **Sync Now** and **Remove Folder from Jungle**. Removing a branch preserves its Finder files, materials and linked notes.
+
 ## 1.0.4 · 2 December 2026
 
 Right-click a Finder folder in **Collections** and choose **Remove Folder from Jungle** to stop syncing it and its subfolders. Its Finder files stay in place. Existing materials and their Obsidian links remain available in **All Materials**. Choose **Register Folder…** and select the same folder to resume.

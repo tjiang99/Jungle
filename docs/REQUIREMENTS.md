@@ -8,6 +8,8 @@ Registered research roots support per-root automatic, startup and manual reconci
 
 A researcher can remove a registered Finder folder or subfolder from Collections and stop synchronizing its contents. Finder files, existing catalog records and linked notes must survive removal and reopening.
 
+Adding a folder must immediately synchronize its PDFs and all visible subdirectories. Adding PDFs individually must retain their Finder paths and follow the selected originals without importing siblings. Every folder branch must support synchronization and removal from Jungle while preserving Finder files, catalog records, and linked notes.
+
 ## Documents and metadata
 
 - Support indexed Finder directories, managed PDF imports and references without an attachment. Use a stable UUID per physical record and retain editable bibliographic fields, author order, collections, tags and reading state.

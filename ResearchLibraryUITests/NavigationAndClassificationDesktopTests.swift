@@ -348,5 +348,13 @@ final class NavigationAndClassificationDesktopTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["sidebarScope-CharmlessBdecay"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["pageCounter"].waitForExistence(timeout: 8))
         capture("v102-main-dark", window)
+        let branch = app.descendants(matching: .any)["sidebarScope-CharmlessBdecay"].firstMatch
+        branch.rightClick()
+        XCTAssertTrue(app.menuItems["Sync Now"].firstMatch.exists)
+        app.menuItems["Remove Folder from Jungle"].firstMatch.click()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: branch)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 8), .completed)
+        XCTAssertTrue(app.descendants(matching: .any)["sidebarScope-Statistics"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts[reviewTitle].firstMatch.exists)
     }
 }

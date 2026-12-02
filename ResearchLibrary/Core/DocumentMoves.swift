@@ -64,7 +64,7 @@ extension LibraryStore {
 
     /// Check the entire selection before publishing any intent. Same-folder items are no-ops.
     func planMoves(_ items: [Material], to rootID: String, directory: String) throws -> [PDFMove] {
-        guard let dest = try researchRoots().first(where: { $0.id == rootID && $0.includes(directory) }) else { throw LibraryError.message("Select a registered destination folder.") }
+        guard let dest = try researchRoots().first(where: { !$0.isIndividual && $0.id == rootID && $0.includes(directory) }) else { throw LibraryError.message("Select a destination folder in Collections.") }
         let folder = try rootLocation(dest)
         let parent = directory.isEmpty ? folder : try PhysicalPath.child(directory, in: folder)
         let parentID = try PhysicalPath.info(parent, directory: true).id

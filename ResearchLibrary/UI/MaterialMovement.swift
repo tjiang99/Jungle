@@ -95,13 +95,13 @@ struct MoveDestinationSheet: View {
             Text("Organize \(items.count) " + (items.count == 1 ? "material" : "materials")).font(.title2.bold())
             List(selection: $target) {
                 Section("Move PDF to folder") {
-                    ForEach(model.roots) { root in
+                    ForEach(model.folderRoots) { root in
                         ForEach([""] + root.directories.filter { !$0.isEmpty }, id: \.self) { path in
                             Label(root.url.lastPathComponent + (path.isEmpty ? "" : "/" + path), systemImage: "folder")
                                 .tag(Scope.physical(root.id, path))
                         }
                     }
-                    if model.roots.isEmpty { Text("Register a research directory to move PDFs.").foregroundStyle(.secondary) }
+                    if model.folderRoots.isEmpty { Text("Add a Finder folder to move PDFs into it.").foregroundStyle(.secondary) }
                 }
                 Section("Add to virtual collection") {
                     ForEach(collections, id: \.self) { name in Label(name, systemImage: "rectangle.stack").tag(Scope.collection(name)) }

@@ -3,9 +3,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum Scope: Hashable {
+    case individualFolder(String)
     case workflow(Workflow), physical(String, String), all, unreviewed, deleted, type(String), category(Category), state(ReadingState), collection(String), tag(String)
     var name: String {
         switch self {
+        case .individualFolder(let path): return (path as NSString).lastPathComponent
         case .workflow(let value): return value.rawValue
         case .physical(_, let path): return path.isEmpty ? "Research directory" : (path as NSString).lastPathComponent
         case .deleted: return "Recently Deleted"
@@ -23,6 +25,9 @@ enum Scope: Hashable {
     func includes(_ record: Material, matchingIDs: Set<UUID>) -> Bool {
         if record.deleted { return self == .deleted }
         switch self {
+        case .individualFolder(let path):
+            guard let loc = record.location, loc.inRegisteredFolder, ResearchRoot.isIndividual(loc.rootID) else { return false }
+            return ImportFiles.within(loc.rootURL, URL(fileURLWithPath: path))
         case .workflow(let value): return record.metadata.workflow == value
         case .physical(let root, let path):
             guard let location = record.location, location.rootID == root, location.inRegisteredFolder else { return false }
@@ -35,7 +40,7 @@ enum Scope: Hashable {
         case .type(let name): return record.metadata.typeName == name
         case .category(let category): return record.metadata.category == category
         case .state(let state): return record.reading == state
-        case .collection(let value): return record.metadata.collections.contains { $0 == value || $0.hasPrefix(value + "/") }
+        case .collection(let value): return record.collectionPaths.contains { $0 == value || $0.hasPrefix(value + "/") }
         case .tag(let value): return record.metadata.tags.contains(value)
         }
     }
@@ -100,20 +105,37 @@ final class Workspace: ObservableObject {
 
     private func rebuildCounts() {
         var counts = [Scope: Int]()
+        let folders = folderRoots
         for item in records {
             if item.deleted { counts[.deleted, default: 0] += 1; continue }
             var scopes: Set<Scope> = [.all, .workflow(item.metadata.workflow), .type(item.metadata.typeName), .category(item.metadata.category), .state(item.reading)]
             if !matchingIDs.contains(item.id) && item.needsCitationDecision { scopes.insert(.unreviewed) }
             if let location = item.location, location.inRegisteredFolder {
+                if ResearchRoot.isIndividual(location.rootID) {
+                    var directory = location.rootURL.standardizedFileURL
+                    while directory.path != "/" && !directory.path.isEmpty {
+                        scopes.insert(.individualFolder(directory.path))
+                        directory.deleteLastPathComponent()
+                    }
+                }
                 scopes.insert(.physical(location.rootID, ""))
                 var folder = ""
                 for part in location.relative.split(separator: "/").dropLast() {
                     folder = folder.isEmpty ? String(part) : folder + "/" + part
                     scopes.insert(.physical(location.rootID, folder))
                 }
+                let file = location.rootURL.appendingPathComponent(location.relative)
+                for outer in folders where outer.id != location.rootID && outer.includes(file) {
+                    scopes.insert(.physical(outer.id, ""))
+                    var relative = String(file.deletingLastPathComponent().path.dropFirst(outer.url.path.count + 1))
+                    while !relative.isEmpty {
+                        scopes.insert(.physical(outer.id, relative))
+                        relative = (relative as NSString).deletingLastPathComponent
+                    }
+                }
             }
             scopes.formUnion(item.metadata.tags.map(Scope.tag))
-            for path in item.metadata.collections {
+            for path in item.collectionPaths {
                 var parent = ""
                 for part in path.split(separator: "/") {
                     parent = parent.isEmpty ? String(part) : parent + "/" + part
@@ -151,7 +173,42 @@ final class Workspace: ObservableObject {
         selection = Selection(primary: primary, ids: ids)
     }
 
-    @Published var roots: [ResearchRoot] = []
+    @Published var roots: [ResearchRoot] = [] { didSet { if roots != oldValue { rebuildCounts() } } }
+    var folderRoots: [ResearchRoot] { roots.filter { !$0.isIndividual } }
+
+    var topFolders: [ResearchRoot] {
+        folderRoots.filter { child in child.collectionAliases[""] == nil && !folderRoots.contains { $0.id != child.id && $0.includes(child.url) } }
+    }
+
+    var collectionPaths: [String] {
+        var paths = records.filter(Scope.all.includes).flatMap(\.collectionPaths)
+        for folder in folderRoots {
+            for (relative, name) in folder.collectionAliases {
+                paths.append(name)
+                for directory in folder.directories where directory != relative && PhysicalPath.contains(directory, under: relative) {
+                    paths.append(name + "/" + (relative.isEmpty ? directory : String(directory.dropFirst(relative.count + 1))))
+                }
+            }
+        }
+        return paths
+    }
+
+    func folderBranches(_ root: ResearchRoot) -> [CollectionBranch] {
+        var paths = root.directories
+        for nested in folderRoots where nested.id != root.id && root.includes(nested.url) {
+            let prefix = String(nested.url.path.dropFirst(root.url.path.count + 1))
+            paths.append(prefix)
+            paths += nested.directories.filter { !$0.isEmpty }.map { prefix + "/" + $0 }
+        }
+        return CollectionBranch.roots(paths)
+    }
+
+    func folderScope(_ rootID: String, path: String) -> Scope {
+        guard let root = roots.first(where: { $0.id == rootID }) else { return .physical(rootID, path) }
+        let url = root.url.appendingPathComponent(path)
+        let owner = folderRoots.filter { $0.includes(url) }.max { $0.url.path.count < $1.url.path.count } ?? root
+        return .physical(owner.id, String(url.path.dropFirst(owner.url.path.count + 1)))
+    }
     @Published var noteMappings: [String: NoteMapping] = [:]
     @Published var scanIssues: [ScanIssue] = []
     @Published var noteProblems: [NoteProblem] = []
@@ -231,6 +288,14 @@ final class Workspace: ObservableObject {
     var scopedRecords: [Material] {
         let active = scope ?? .all
         if active == .all { return records.filter { !$0.deleted } }
+        if case .physical(let id, let path) = active, let root = folderRoots.first(where: { $0.id == id }) {
+            let folder = path.isEmpty ? root.url : root.url.appendingPathComponent(path)
+            return records.filter {
+                guard !$0.deleted, let location = $0.location, location.inRegisteredFolder else { return false }
+                let file = location.rootURL.appendingPathComponent(location.relative)
+                return root.includes(file) && ImportFiles.within(file, folder)
+            }
+        }
         return records.filter { active.includes($0, matchingIDs: matchingIDs) }
     }
 
@@ -502,19 +567,18 @@ final class Workspace: ObservableObject {
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = [.pdf]
         panel.prompt = "Review PDF"
-        panel.message = roots.isEmpty ? "Choose a PDF to copy into your library." : "Select PDFs to index. For external files, choose a Finder destination next."
+        panel.message = "Add PDFs at their current Finder locations. Jungle will follow the selected files."
         if ProcessInfo.processInfo.environment["RESEARCHLIBRARY_TEST_DIRECTORY"] != nil {
             panel.directoryURL = store.root.deletingLastPathComponent()
         }
         guard panel.runModal() == .OK else { return }
-        if !roots.isEmpty { physicalImport(panel.urls); return }
         if panel.urls.count > 1 { beginBatch(panel.urls); return }
         guard let url = panel.url else { return }
         busy = true
         Task {
             defer { busy = false }
             do {
-                let draft = try await store.prepare(url)
+                let draft = try await store.prepare(url, followOriginal: true)
                 editingError = nil
                 editor = try await EditorSession(matches: store.potentialMatches(draft.extraction.metadata), draft: draft)
             } catch { await report(error) }
@@ -527,15 +591,19 @@ final class Workspace: ObservableObject {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.prompt = "Preview Import"
+        panel.prompt = "Add Folder"
+        panel.message = "Add these folders to Collections and sync their PDFs in place."
         panel.directoryURL = store.root.deletingLastPathComponent()
-        if panel.runModal() == .OK { beginBatch(panel.urls) }
+        if panel.runModal() == .OK { addSources(panel.urls) }
     }
 
     func beginBatch(_ sources: [URL]) {
         guard let store, batch == nil, editor == nil, !busy, !sources.isEmpty else { return }
-        if !roots.isEmpty { physicalImport(sources); return }
-        batch = BatchImport(store: store, sources: sources)
+        if sources.contains(where: { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }) {
+            addSources(sources)
+        } else {
+            batch = BatchImport(store: store, sources: sources, followOriginal: true)
+        }
     }
 
     func closeBatch(review: Bool) {
@@ -549,6 +617,8 @@ final class Workspace: ObservableObject {
             defer { busy = false }
             do {
                 records = try await store.records()
+                roots = try await store.researchRoots()
+                directorySync.configure(self)
                 if review {
                     filters = CatalogFilters()
                     scope = .all
@@ -623,6 +693,8 @@ final class Workspace: ObservableObject {
                 }
                 editor = nil
                 records = try await store.records()
+                roots = try await store.researchRoots()
+                directorySync.configure(self)
                 if let catalogID {
                     let activeCount = records.filter { !$0.deleted }.count
                     if activeCount > 0 { preferences.set(activeCount, forKey: "lastActiveCount." + catalogID) }

@@ -15,11 +15,10 @@ struct ResearchLibraryApp: App {
             CommandGroup(after: .newItem) {
                 Button("New Reference…") { workspace.edit() }
                     .keyboardShortcut("n").disabled(unavailable)
-                Button("Import PDF Files…") { workspace.importPDF() }
+                Button("Add PDF Files…") { workspace.importPDF() }
                     .keyboardShortcut("i").disabled(unavailable)
-                Button("Import Directory…") { workspace.importFolder() }.disabled(unavailable)
+                Button("Add Folder…") { workspace.importFolder() }.disabled(unavailable)
                 Divider()
-                Button("Register Research Directory…") { workspace.registerDirectory() }.disabled(unavailable)
                 Button("Rescan Research Directories") { workspace.scanDirectories() }.disabled(unavailable || workspace.roots.isEmpty)
                 Button("Rescan Library") { workspace.rescanLibrary() }.disabled(unavailable)
                 Button("Back Up or Restore Library…") { workspace.showRecovery = true }

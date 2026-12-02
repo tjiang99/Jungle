@@ -14,7 +14,8 @@ The v1.0 development milestones and the v1.0.1 Jungle rebranding, audit, and dis
 | 1.0.2 | Book Foliage icon, collapsible research navigation, contextual filters and editable material types. |
 | 1.0.3 | Automatic directory synchronization, unified Collections navigation, recoverable batch moves and drag classification. |
 | 1.0.4 | Remove a Finder folder or subfolder from Collections, preserve its files and resume syncing by registering it again. |
+| 1.0.5 | Add folders directly, follow individual PDFs at their Finder paths and remove entire collection branches. |
 
 ## After release
 
-The researcher can install `Jungle-1.0.4-macOS.pkg` (or extract `Jungle-1.0.4-macOS.zip`), open existing compatible catalogs seamlessly, inspect uncertain titles, confirm public-lookup permissions and publish the repository to GitLab after selecting a project license and reviewing historical milestone reports. Broader Intel/macOS hardware coverage, Apple Developer ID notarization (if distributing broadly to other Macs), and a full VoiceOver audit remain optional follow-up steps. [Installation, adoption and rollback](USER-GUIDE.md#move-an-existing-library-to-jungle) · [Release history](RELEASE-NOTES.md)
+The researcher can install `Jungle-1.0.5-macOS.pkg` (or extract `Jungle-1.0.5-macOS.zip`), open existing compatible catalogs seamlessly, inspect uncertain titles, confirm public-lookup permissions and publish the repository to GitLab after selecting a project license and reviewing historical milestone reports. Broader Intel/macOS hardware coverage, Apple Developer ID notarization (if distributing broadly to other Macs), and a full VoiceOver audit remain optional follow-up steps. [Installation, adoption and rollback](USER-GUIDE.md#move-an-existing-library-to-jungle) · [Release history](RELEASE-NOTES.md)

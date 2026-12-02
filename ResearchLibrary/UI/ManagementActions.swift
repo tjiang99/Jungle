@@ -86,8 +86,8 @@ struct ManagementActions: View {
                         if location.state == .missing || location.state == .superseded {
                             Button("Relink Missing PDF…") { model.relinkPDF(item) }
                         }
-                    } else if item.hash != nil && !model.roots.isEmpty {
-                        Button("Switch to Indexed Original…") { model.relinkPDF(item) }
+                    } else if item.hash != nil {
+                        Button("Follow Original PDF…") { model.relinkPDF(item) }
                     }
                     if !item.metadata[.notePath].isEmpty { Button("Open Associated Note") { model.openNote(item) } }
                     if item.metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata(item.metadata) {

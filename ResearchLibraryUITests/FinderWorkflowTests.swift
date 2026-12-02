@@ -44,10 +44,10 @@ final class FinderWorkflowTests: XCTestCase {
             ).firstMatch
             XCTAssertTrue(element.waitForExistence(timeout: 8))
             element.click()
-            app.buttons[prompt].click()
+            app.dialogs["open-panel"].buttons[prompt].click()
         }
-        command("Register Research Directory…")
-        choose("Finder Materials", "Register Directory")
+        command("Add Folder…")
+        choose("Finder Materials", "Add Folder")
         let row = app.staticTexts[title].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 12))
         capture("finder-index", app.windows["library"])

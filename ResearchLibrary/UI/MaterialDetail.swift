@@ -306,7 +306,7 @@ struct MaterialDetail: View {
                     Button("Create Note") { model.createConnectedNote(item) }
                     Button("Link Existing Note…") { model.linkConnectedNote(item) }
                     if !item.metadata[.notePath].isEmpty { Button("Reveal Note in Finder") { model.revealConnectedNote(item) } }
-                } else if item.location != nil {
+                } else if let location = item.location, !ResearchRoot.isIndividual(location.rootID) {
                     Button("Create Mirrored Note") { model.noteAction(item, .create) }
                     Button("Link Existing Note…") { model.chooseNote(item) }
                     Button("Update Managed Properties") { model.noteAction(item, .refresh) }

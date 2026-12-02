@@ -27,10 +27,12 @@ final class BatchImport: ObservableObject, Identifiable {
     @Published private(set) var elapsed: TimeInterval = 0
     private var task: Task<Void, Never>?
     private var started = Date()
+    private let followOriginal: Bool
     var working: Bool { phase == .discovering || phase == .importing }
 
-    init(store: LibraryStore, sources: [URL]) {
+    init(store: LibraryStore, sources: [URL], followOriginal: Bool = false) {
         self.store = store
+        self.followOriginal = followOriginal
         task = Task {
             let scan = Task.detached(priority: .userInitiated) { try ImportFiles.discover(sources, library: store.root) }
             do {
@@ -60,7 +62,7 @@ final class BatchImport: ObservableObject, Identifiable {
                 if Task.isCancelled { break }
                 current = url.lastPathComponent
                 do {
-                    let draft = try await store.prepare(url)
+                    let draft = try await store.prepare(url, followOriginal: followOriginal)
                     var values = draft.extraction.metadata
                     if preserveFolders, let name = discovery.collections[url] { values.collections = [name] }
                     if autoMatchReferences && values.workflow == .reference && !PublicIdentifier.isInternalMetadata(values) {

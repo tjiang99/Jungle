@@ -14,6 +14,10 @@ Internal drags carry the current catalog, workspace-session token and stable IDs
 
 Folder removal stores relative paths per root in the versioned schema-v4 catalog setting `sync.removedFolders.v1.<root ID>`. The empty path detaches the root. Scans prune excluded subtrees, and detached records retain their file identity, cached text and saved note links. Registering the same folder clears its exclusion.
 
+A folder added through the picker or a drop becomes a watched source in the same operation. The versioned file source ID `file.v1.<UUID>` identifies an individual PDF in the schema-v4 source table. Its bookmark and verified file identity follow same-volume moves. FSEvents observes its containing directory but dispatches only selected file paths. A selected file inside a folder keeps a per-document `pickedFile.v1` bookmark. Adding an enclosing folder adopts matching indexed records by location, identity and digest. More specifically selected directory sources own their subtree during reconciliation.
+
+Virtual collection removal updates only the collections array in stored metadata. Individual-file branch removal detaches all corresponding file sources in one writer transaction. The original managed attachment remains available for a legacy record connected to a verified Finder original.
+
 ## Storage and identity
 
 | Owner | Location and identity |

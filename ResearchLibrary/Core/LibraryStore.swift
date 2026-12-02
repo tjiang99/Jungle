@@ -6,6 +6,8 @@ final class ImportDraft {
     let originalName: String
     let hash: String
     let extraction: Extraction
+    let sourceURL: URL?
+    let sourceID: String?
 
     var metadataForReview: Metadata {
         var metadata = extraction.metadata
@@ -16,11 +18,13 @@ final class ImportDraft {
         return metadata
     }
 
-    init(snapshot: StagedPDF, originalName: String, hash: String, extraction: Extraction) {
+    init(snapshot: StagedPDF, originalName: String, hash: String, extraction: Extraction, sourceURL: URL? = nil, sourceID: String? = nil) {
         self.snapshot = snapshot
         self.originalName = originalName
         self.hash = hash
         self.extraction = extraction
+        self.sourceURL = sourceURL
+        self.sourceID = sourceID
     }
 
 
@@ -68,9 +72,20 @@ actor LibraryStore {
 
     func records() throws -> [Material] {
         let locations = try indexedLocations()
+        let aliases = try researchRoots().flatMap { folder in
+            folder.collectionAliases.map { (folder.url.appendingPathComponent($0.key), $0.value) }
+        }
         return try db.rows("SELECT \(Self.columns),deleted FROM materials ORDER BY imported DESC, id") { row in
             var item = try Self.decode(row)
             item.location = locations[item.id]
+            if let loc = item.location, loc.inRegisteredFolder, !aliases.isEmpty {
+                let directory = loc.rootURL.appendingPathComponent(loc.relative).deletingLastPathComponent()
+                item.sourceCollections = aliases.compactMap { base, name in
+                    guard ImportFiles.within(directory, base) else { return nil }
+                    let suffix = directory.path.dropFirst(base.path.count + 1)
+                    return suffix.isEmpty ? name : name + "/" + suffix
+                }.sorted()
+            }
             return item
         }
     }
@@ -92,24 +107,34 @@ actor LibraryStore {
            let id { throw LibraryError.duplicate(id) }
     }
 
-    func prepare(_ source: URL) throws -> ImportDraft {
+    func prepare(_ source: URL, followOriginal: Bool = false) throws -> ImportDraft {
         let sourceFile = source.resolvingSymlinksInPath()
         guard try sourceFile.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw LibraryError.message("Choose a regular PDF file.")
         }
         guard source.standardizedFileURL.path == sourceFile.standardizedFileURL.path,
               !ImportFiles.within(sourceFile, root) else { throw LibraryError.message("Choose a source outside the managed library, without symbolic links.") }
-        guard try !researchRoots().contains(where: { ImportFiles.within(sourceFile, $0.url) }) else {
+        guard try followOriginal || !researchRoots().contains(where: { $0.includes(sourceFile) }) else {
             throw LibraryError.message("This PDF is inside a registered Finder directory. Rescan its root to index it in place.")
         }
-        try checkDuplicate(PDFExtraction.hash(sourceFile))
+        let info = try PhysicalPath.info(sourceFile)
+        if followOriginal, let existing = try indexedLocations().first(where: { _, loc in
+            loc.inRegisteredFolder && loc.state == .present && loc.fileID == info.id && loc.stamp == info.stamp &&
+            loc.rootURL.appendingPathComponent(loc.relative).path == sourceFile.path
+        }) {
+            try bookmarkPickedFile(existing.key, at: sourceFile)
+            throw LibraryError.duplicate(existing.key)
+        }
+        if !followOriginal { try checkDuplicate(PDFExtraction.hash(sourceFile)) }
         let snapshot = try StagedPDF(in: root.appendingPathComponent("PDFs"))
         let hash = try snapshot.copy(from: sourceFile)
-        try checkDuplicate(hash)
+        if !followOriginal { try checkDuplicate(hash) }
         try Task.checkCancellation()
         let extraction = try PDFExtraction.inspect(snapshot.url, originalName: source.lastPathComponent)
         try Task.checkCancellation()
-        return ImportDraft(snapshot: snapshot, originalName: source.lastPathComponent, hash: hash, extraction: extraction)
+        guard try PhysicalPath.info(sourceFile) == info else { throw LibraryError.message("The source changed during review. Choose the PDF again.") }
+        return ImportDraft(snapshot: snapshot, originalName: source.lastPathComponent, hash: hash, extraction: extraction,
+                           sourceURL: followOriginal ? sourceFile : nil, sourceID: followOriginal ? info.id : nil)
     }
 
     func potentialMatches(_ metadata: Metadata, excluding id: UUID? = nil) throws -> [UUID] {
@@ -147,11 +172,14 @@ actor LibraryStore {
                 catch { draft?.snapshot.retainForRecovery = true }
             }
         }) {
-            try checkCitation(reviewed, excluding: nil)
             var relative: String?
             if let draft {
                 guard draft.staged.deletingLastPathComponent().standardizedFileURL.path == root.appendingPathComponent("PDFs").path else {
                     throw LibraryError.message("This import belongs to another library.")
+                }
+                if let source = draft.sourceURL {
+                    return try addReviewedSource(source, draft: draft, metadataJSON: json, metadata: reviewed, reading: reading,
+                                                 verified: confirmed && reviewed.pendingFields?.isEmpty == true)
                 }
                 try checkDuplicate(draft.hash)
                 let path = "PDFs/\(draft.hash).pdf"
@@ -169,6 +197,7 @@ actor LibraryStore {
                     published = destination
                 }
             }
+            try checkCitation(reviewed, excluding: nil)
             try db.execute("INSERT INTO materials (\(Self.columns),doi_key,arxiv_key) VALUES (?,?,?,?,?,1,?,?,?,?,?,?)",
                            [id.uuidString, json, reading.rawValue, now, now, confirmed && reviewed.pendingFields?.isEmpty == true ? "1" : "0", relative, draft?.hash, draft?.originalName, reviewed.identifier(.doi), reviewed.identifier(.arxiv)])
             try recordCatalogCounts(event: "insert")
@@ -225,6 +254,7 @@ extension LibraryStore {
                     try update(item, metadata: metadata, reading: item.reading, confirmReview: false)
                     continue
                 case .purge:
+                    try db.execute("DELETE FROM catalog_settings WHERE key=?", ["pickedFile.v1." + item.id.uuidString])
                     try db.execute("DELETE FROM catalog_settings WHERE key=?", ["note.move." + item.id.uuidString])
                     if let location = try indexedLocations()[item.id] {
                         try setSetting("sync.excluded." + location.fileID, location.hash)

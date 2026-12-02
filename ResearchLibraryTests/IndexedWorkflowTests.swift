@@ -100,6 +100,133 @@ extension LibraryTests {
         XCTAssertEqual(records.first { $0.id == original.id }?.metadata, original.metadata)
     }
 
+    func testIndividualFileFollowsFinderThenJoinsFolderWithoutIndexingSiblings() async throws {
+        let picked = try folder("Shelf")
+        let next = try folder("Filed/Week 1")
+        try fixture([["Title: Selected material"]])
+        let pdf = try copyPDF(picked)
+        let bytes = try Data(contentsOf: pdf)
+        try fixture([["Title: Unselected sibling"]])
+        _ = try copyPDF(picked, "sibling.pdf")
+        let store = try LibraryStore(root: root)
+        let id: UUID
+        do {
+            let draft = try await store.prepare(pdf, followOriginal: true)
+            id = try await store.insert(draft.metadataForReview, reading: .reading, draft: draft)
+        }
+        try await store.rescan()
+        var records = try await store.records()
+        XCTAssertEqual(records.map(\.id), [id])
+        XCTAssertEqual(store.pdfURL(for: records[0])?.path, pdf.path)
+        XCTAssertTrue(Scope.individualFolder(picked.path).includes(records[0]))
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("PDFs").path).isEmpty)
+
+        let moved = next.appendingPathComponent("Renamed.pdf")
+        try FileManager.default.moveItem(at: pdf, to: moved)
+        let reopened = try LibraryStore(root: root)
+        try await reopened.rescan()
+        records = try await reopened.records()
+        XCTAssertEqual(records.map(\.id), [id])
+        XCTAssertEqual(reopened.pdfURL(for: records[0])?.path, moved.path)
+        XCTAssertEqual(records.first?.reading, .reading)
+        XCTAssertTrue(Scope.individualFolder(next.path).includes(records[0]))
+        XCTAssertFalse(Scope.individualFolder(picked.path).includes(records[0]))
+        let outer = try await reopened.register(next.deletingLastPathComponent())
+        try await reopened.rescan()
+        records = try await reopened.records()
+        XCTAssertEqual(records.map(\.id), [id])
+        XCTAssertEqual(records.first?.location?.rootID, outer)
+        let roots = try await reopened.researchRoots()
+        XCTAssertEqual(roots.map(\.id), [outer])
+        try await reopened.removeFolder(rootID: outer, relative: "Week 1")
+        XCTAssertEqual(try Data(contentsOf: moved), bytes)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: picked.appendingPathComponent("sibling.pdf").path))
+    }
+
+    func testRemoveEntireVirtualBranchPreservesRecordsAndOtherMemberships() async throws {
+        let store = try LibraryStore(root: root)
+        var metadata = Metadata()
+        metadata.collections = ["Course/Week 1/Readings", "Course/Week 2", "Coursework"]
+        let id = try await store.insert(metadata, reading: .reading)
+        try await store.removeCollectionBranch("Course")
+        let reopened = try LibraryStore(root: root)
+        let records = try await reopened.records()
+        XCTAssertEqual(records.map(\.id), [id])
+        XCTAssertEqual(records.first?.metadata.collections, ["Coursework"])
+        XCTAssertEqual(records.first?.reading, .reading)
+    }
+
+    func testOlderNamedCollectionFollowsFolderAndIncludesNewFilesAfterRestart() async throws {
+        let shelf = try folder("Shelf")
+        try fixture([["Title: Prior managed PDF"]])
+        _ = try copyPDF(shelf, source.lastPathComponent)
+        let store = try LibraryStore(root: root)
+        let managed = try await store.prepare(source)
+        var metadata = managed.metadataForReview
+        metadata.collections = ["Course", "Reading"]
+        let id = try await store.insert(metadata, reading: .finished, draft: managed)
+        _ = try await store.connectCollection("Course", to: shelf)
+        try await store.rescan()
+        let later = try folder("Shelf/Next week")
+        try fixture([["Title: Newly filed PDF"]])
+        let added = try copyPDF(later, "later.pdf")
+        let reopened = try LibraryStore(root: root)
+        try await reopened.rescan()
+        var rows = try await reopened.records()
+        XCTAssertEqual(rows.filter(Scope.collection("Course").includes).count, 2)
+        XCTAssertEqual(rows.filter(Scope.collection("Course/Next week").includes).count, 1)
+        XCTAssertEqual(rows.first(where: { $0.id == id })?.reading, .finished)
+        try await reopened.removeCollectionBranch("Course")
+        rows = try await reopened.records()
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(rows.filter(Scope.collection("Course").includes).isEmpty)
+        XCTAssertEqual(rows.filter(Scope.collection("Reading").includes).map(\.id), [id])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: added.path))
+    }
+
+    @MainActor func testAddingParentAfterChildAndLiveIndividualMove() async throws {
+        let parent = try folder("Shelf")
+        let child = try folder("Shelf/Course")
+        let outside = try folder("Other")
+        try fixture([["Title: Live selected PDF"]])
+        let file = try copyPDF(child)
+        let store = try LibraryStore(root: root)
+        let childID = try await store.register(child)
+        let draft = try await store.prepare(file, followOriginal: true)
+        let id = try await store.insert(draft.metadataForReview, reading: .finished, draft: draft)
+        let parentID = try await store.register(parent)
+        try await store.rescan()
+        let model = Workspace()
+        model.store = store
+        model.roots = try await store.researchRoots()
+        model.records = try await store.records()
+        model.scope = .physical(parentID, "")
+        XCTAssertEqual(model.topFolders.map(\.id), [parentID])
+        XCTAssertEqual(model.folderScope(parentID, path: "Course"), .physical(childID, ""))
+        XCTAssertEqual(model.scopedRecords.map(\.id), [id])
+        XCTAssertEqual(model.scopeCounts[.physical(parentID, "")], 1)
+        model.directorySync.configure(model)
+        defer { model.directorySync.stop(); model.indexTask?.cancel() }
+        let moved = outside.appendingPathComponent("Following.pdf")
+        try FileManager.default.moveItem(at: file, to: moved)
+        try fixture([["Title: Unselected PDF beside moved file"]])
+        _ = try copyPDF(outside, "unselected.pdf")
+        let deadline = Date().addingTimeInterval(18)
+        while model.records.first?.location?.rootURL.path != outside.path && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        XCTAssertEqual(model.records.map(\.id), [id])
+        XCTAssertEqual(model.records.first.flatMap(store.pdfURL(for:))?.path, moved.path)
+        model.directorySync.stop()
+        try await store.removeIndividualFolder(outside)
+        let reopened = try LibraryStore(root: root)
+        try await reopened.rescan()
+        let rows = try await reopened.records()
+        XCTAssertEqual(rows.map(\.id), [id])
+        XCTAssertFalse(try XCTUnwrap(rows.first?.location).inRegisteredFolder)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: moved.path))
+    }
+
     func testRemovalAndPendingMoveCannotInvalidateEachOther() async throws {
         let shelf = try folder("Shelf")
         _ = try folder("Shelf/File here")

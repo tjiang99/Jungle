@@ -2,6 +2,10 @@
 
 All notable releases of **Jungle** (formerly **ResearchLibrary**) are documented in this file.
 
+## 1.0.5 · 2 December 2026
+
+Unified folder import and synchronization, added Finder bookmarks for individually selected PDFs, and added recursive removal to virtual collections and individual-file branches.
+
 ## 1.0.4 · 2 December 2026
 
 Added **Remove Folder from Jungle** for Finder folders and subfolders. Existing materials keep their identities and links when syncing stops or resumes.

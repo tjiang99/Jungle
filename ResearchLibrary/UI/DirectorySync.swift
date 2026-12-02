@@ -68,7 +68,7 @@ final class DirectorySync {
             let paths = unsafeBitCast(paths, to: NSArray.self)
             let events = (0..<count).compactMap { i in (paths[i] as? String).map { ($0, flags[i]) } }
             Unmanaged<EventSink>.fromOpaque(info).takeUnretainedValue().receive(events)
-        }, &context, Array(next.values) as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.6, flags)
+        }, &context, Array(Set(enabled.map { watchPath($0.baseURL) })) as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.6, flags)
         withExtendedLifetime(box) {}
         if let stream {
             FSEventStreamSetDispatchQueue(stream, .main)
@@ -97,6 +97,7 @@ final class DirectorySync {
             if path.hasPrefix("/tmp/") || path.hasPrefix("/var/") { path = "/private" + path }
             if flags & dropped != 0 { enqueueFull(); continue }
             for (id, root) in watched where path == root || path.hasPrefix(root + "/") {
+                if ResearchRoot.isIndividual(id) { enqueue(id, [""]); continue }
                 let relative = String(path.dropFirst(min(path.count,root.count+1)))
                 if removedFolders[id]?.contains(where: { PhysicalPath.contains(relative, under: $0) }) == true { continue }
                 if relative.split(separator: "/").contains(where: { $0.hasPrefix(".") }) { continue }

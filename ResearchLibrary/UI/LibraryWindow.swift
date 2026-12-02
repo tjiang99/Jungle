@@ -44,7 +44,7 @@ struct LibraryWindow: View {
                         Menu {
                             Button("Rescan Library") { model.rescanLibrary() }
                             Button("Back Up or Restore Library…") { model.showRecovery = true }
-                            Button("Register Research Directory…") { model.registerDirectory() }
+                            Button("Add Folder…") { model.importFolder() }
                             Button("Rescan Research Directories") { model.scanDirectories() }.disabled(model.roots.isEmpty)
                             Button("Library Health…") { model.showHealth = true }
                         } label: { Label("Finder Directories", systemImage:"folder.badge.gearshape") }
@@ -54,9 +54,9 @@ struct LibraryWindow: View {
                             .accessibilityIdentifier("exportMenu")
                         Button { model.edit() } label: { Label("New Reference", systemImage: "square.and.pencil") }
                             .help("New reference (⌘N)").accessibilityIdentifier("newReference")
-                        Button { model.importFolder() } label: { Label("Import Directory", systemImage: "folder.badge.plus") }.accessibilityIdentifier("importFolder")
-                        Button { model.importPDF() } label: { Label("Import PDF Files", systemImage: "square.and.arrow.down") }
-                            .help("Import PDF (⌘I)").accessibilityIdentifier("importPDF")
+                        Button { model.importFolder() } label: { Label("Add Folder", systemImage: "folder.badge.plus") }.accessibilityIdentifier("importFolder")
+                        Button { model.importPDF() } label: { Label("Add PDF Files", systemImage: "square.and.arrow.down") }
+                            .help("Add PDFs at their Finder locations (⌘I)").accessibilityIdentifier("importPDF")
                     }
                 }
                 .dropDestination(for: URL.self) { urls, _ in
@@ -141,8 +141,8 @@ struct LibraryWindow: View {
     }
 
     private func sidebar(store: LibraryStore) -> some View {
-        let collectionPaths = model.records.filter(Scope.all.includes).flatMap(\.metadata.collections)
-        let collectionRoots = CollectionBranch.roots(collectionPaths)
+        let collectionRoots = CollectionBranch.roots(model.collectionPaths)
+        let individualPaths = Set(model.roots.filter(\.isIndividual).map { ($0.baseURL.path as NSString).abbreviatingWithTildeInPath })
         return VStack(spacing: 0) {
             List(selection: $sidebarScope) {
                 Section {
@@ -150,8 +150,8 @@ struct LibraryWindow: View {
                         scopeRow(.all, "books.vertical")
 
                         DisclosureGroup(isExpanded: model.sidebarExpansionBinding("section.collections")) {
-                                ForEach(model.roots) { root in
-                                    let subdirs = CollectionBranch.roots(root.directories)
+                                ForEach(model.topFolders) { root in
+                                    let subdirs = model.folderBranches(root)
                                     if subdirs.isEmpty {
                                         scopeRow(.physical(root.id, ""), "folder", label: root.url.lastPathComponent)
                                     } else {
@@ -168,8 +168,17 @@ struct LibraryWindow: View {
                             ForEach(collectionRoots) { branch in
                                 SidebarCollectionBranch(model: model, branch: branch)
                             }
-                            Button { model.registerDirectory() } label: {
-                                Label("Register Folder…", systemImage: "folder.badge.plus")
+                            if !individualPaths.isEmpty {
+                                DisclosureGroup(isExpanded: model.sidebarExpansionBinding("section.individualFiles")) {
+                                    ForEach(CollectionBranch.roots(Array(individualPaths))) { branch in
+                                        SidebarIndividualBranch(model: model, branch: branch)
+                                    }
+                                } label: {
+                                    Label("Individual Files", systemImage: "doc").accessibilityIdentifier("individualFilesHeading")
+                                }
+                            }
+                            Button { model.importFolder() } label: {
+                                Label("Add Folder…", systemImage: "folder.badge.plus")
                                     .font(.callout).foregroundStyle(.secondary)
                             }.buttonStyle(.plain)
                         } label: {
@@ -345,8 +354,8 @@ struct LibraryWindow: View {
                             .accessibilityIdentifier("emptyResetFilters")
                         }
                         if model.records.isEmpty && model.scope != .deleted {
-                            Button("Import PDF Files…") { model.importPDF() }
-                            Button("Import Directory…") { model.importFolder() }
+                            Button("Add PDF Files…") { model.importPDF() }
+                            Button("Add Folder…") { model.importFolder() }
                             Text("Or drop files and folders here.").font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -445,12 +454,11 @@ struct LibraryWindow: View {
                     }
                 }
                 Menu("Import") {
-                    Button("Register Research Directory…") { model.registerDirectory() }
                     Button("Rescan Research Directories") { model.scanDirectories() }.disabled(model.roots.isEmpty)
                     Button("Library Health…") { model.showHealth = true }
                     Divider()
-                    Button("Import PDF Files…") { model.importPDF() }
-                    Button("Import Directory…") { model.importFolder() }
+                    Button("Add PDF Files…") { model.importPDF() }
+                    Button("Add Folder…") { model.importFolder() }
                 }.fixedSize().help("Choose files or a directory, or drop them onto the library window")
             }.padding(.horizontal, 14).padding(.vertical, 6)
         }
@@ -499,11 +507,20 @@ private struct SidebarScopeLabel: View {
         .contextMenu {
             if case .physical(let id, let path) = scope, let root = model.roots.first(where: { $0.id == id }) {
                 Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([path.isEmpty ? root.url : root.url.appendingPathComponent(path)]) }
-                Button("Sync Now") { model.syncNow(root) }
-                Toggle("Auto-sync Directory", isOn: Binding(get: { root.autoSync }, set: { _ in model.toggleSync(root) }))
+                Button("Sync Now") { model.syncNow(root, relative: path) }
+                if path.isEmpty {
+                    Toggle("Auto-sync Folder", isOn: Binding(get: { root.autoSync }, set: { _ in model.toggleSync(root) }))
+                }
                 Divider()
                 Button("Remove Folder from Jungle") { model.removeFolder(id, relative: path) }
                     .disabled(model.busy)
+            } else if case .collection = scope {
+                Button("Sync Now") { model.syncCollection(scope) }.disabled(model.busy)
+                Button("Remove Folder from Jungle") { model.removeCollection(scope) }.disabled(model.busy)
+            } else if case .individualFolder(let path) = scope {
+                Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+                Button("Sync Now") { model.syncCollection(scope) }.disabled(model.busy)
+                Button("Remove Folder from Jungle") { model.removeCollection(scope) }.disabled(model.busy)
             }
         }
         .help(helpText)
@@ -544,6 +561,24 @@ private struct SidebarCollectionBranch: View {
     }
 }
 
+private struct SidebarIndividualBranch: View {
+    @ObservedObject var model: Workspace
+    let branch: CollectionBranch
+
+    var body: some View {
+        let path = branch.path.hasPrefix("~") ? (branch.path as NSString).expandingTildeInPath : "/" + branch.path
+        let scope = Scope.individualFolder(path)
+        if let children = branch.children, !children.isEmpty {
+            DisclosureGroup(isExpanded: model.sidebarExpansionBinding("individual." + path)) {
+                ForEach(children) { child in SidebarIndividualBranch(model: model, branch: child) }
+            } label: { SidebarScopeLabel(model: model, scope: scope, symbol: "folder", label: branch.name) }
+            .tag(scope)
+        } else {
+            SidebarScopeRow(model: model, scope: scope, symbol: "folder", label: branch.name)
+        }
+    }
+}
+
 private struct SidebarFolderBranch: View {
     @ObservedObject var model: Workspace
     let rootID: String
@@ -556,11 +591,11 @@ private struct SidebarFolderBranch: View {
                     SidebarFolderBranch(model: model, rootID: rootID, branch: child)
                 }
             } label: {
-                SidebarScopeLabel(model: model, scope: .physical(rootID, branch.path), symbol: "folder", label: branch.name)
+                SidebarScopeLabel(model: model, scope: model.folderScope(rootID, path: branch.path), symbol: "folder", label: branch.name)
             }
-            .tag(Scope.physical(rootID, branch.path))
+            .tag(model.folderScope(rootID, path: branch.path))
         } else {
-            SidebarScopeRow(model: model, scope: .physical(rootID, branch.path), symbol: "folder", label: branch.name)
+            SidebarScopeRow(model: model, scope: model.folderScope(rootID, path: branch.path), symbol: "folder", label: branch.name)
         }
     }
 }

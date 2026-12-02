@@ -148,6 +148,8 @@ struct Material: Identifiable, Equatable {
     let originalName: String?
     var deleted = false
     var location: IndexedLocation?
+    var sourceCollections: [String] = []
+    var collectionPaths: [String] { metadata.collections + sourceCollections }
 
     var displayTitle: String {
         let title = metadata[.title].trimmingCharacters(in: .whitespacesAndNewlines)

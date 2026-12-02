@@ -17,33 +17,73 @@ extension Workspace {
             } catch { message = error.localizedDescription }
         }
     }
-    func registerDirectory() {
-        guard
-            let url = directoryPanel(
-                "Register Directory",
-                message: "Index PDFs in this Finder directory and its subdirectories.",
-                start: store?.root.deletingLastPathComponent())
-        else { return }
+    func addSources(_ urls: [URL]) {
         performIndexWork { store in
-            let id = try await store.register(url)
-            try await store.rescan()
-            self.noteProblems = try await store.reconcileNotes()
-            if let registered = try await store.researchRoots().first(where: { $0.id == id }) {
-                self.scope = .physical(id, String(url.path.dropFirst(registered.url.path.count + 1)))
+            var selected: Scope?
+            var failures = [String]()
+            for url in urls {
+                do {
+                    if try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
+                        let id = try await store.register(url)
+                        _ = try await store.syncRoot(id)
+                        if let folder = try await store.researchRoots().first(where: { $0.id == id }) {
+                            selected = .physical(id, String(url.path.dropFirst(folder.url.path.count + 1)))
+                        }
+                    } else {
+                        let draft = try await store.prepare(url, followOriginal: true)
+                        _ = try await store.insert(draft.metadataForReview, reading: .unread, draft: draft, confirmed: false)
+                    }
+                } catch { failures.append(url.lastPathComponent + " — " + error.localizedDescription) }
             }
+            self.noteProblems = try await store.reconcileNotes()
+            self.scope = selected ?? .all
+            if !failures.isEmpty { self.message = failures.joined(separator: "\n") }
         }
     }
+
+    func syncCollection(_ scope: Scope) {
+        let sources = folderRoots.filter { folder in
+            guard case .collection(let name) = scope else { return false }
+            return folder.collectionAliases.values.contains { PhysicalPath.contains(name, under: $0) || PhysicalPath.contains($0, under: name) }
+        }
+        if case .collection(let name) = scope, sources.isEmpty,
+           records.contains(where: { scope.includes($0) && $0.pdfPath != nil && $0.location == nil }) {
+            guard let url = directoryPanel("Sync Folder", message: "Choose the original Finder folder for these older imported copies. Jungle will match their filenames and PDF contents.", start: store?.root.deletingLastPathComponent()) else { return }
+            performIndexWork { store in
+                let id = try await store.connectCollection(name, to: url)
+                _ = try await store.syncRoot(id)
+                self.noteProblems = try await store.reconcileNotes(createMissing: false)
+            }
+            return
+        }
+        performIndexWork { store in
+            let members = try await store.records().filter(scope.includes)
+            let ids = Set(members.compactMap { $0.location?.inRegisteredFolder == true ? $0.location?.rootID : nil }).union(sources.map(\.id))
+            for id in ids { _ = try await store.syncRoot(id) }
+            self.noteProblems = try await store.reconcileNotes(createMissing: false)
+        }
+    }
+
+    func removeCollection(_ scope: Scope) {
+        performIndexWork { store in
+            switch scope {
+            case .collection(let path):
+                try await store.removeCollectionBranch(path)
+            case .individualFolder(let path):
+                try await store.removeIndividualFolder(URL(fileURLWithPath: path))
+            default: return
+            }
+            self.scope = .all
+            let detached = Set(try await store.records().filter { $0.location?.inRegisteredFolder == false }.map(\.id))
+            self.noteProblems.removeAll { detached.contains($0.id) }
+        }
+    }
+
     func removeFolder(_ rootID: String, relative: String) {
         performIndexWork { store in
             try await store.removeFolder(rootID: rootID, relative: relative)
-            if case .physical(let selectedID, let selectedPath) = self.scope,
-               selectedID == rootID, PhysicalPath.contains(selectedPath, under: relative) {
-                self.scope = .all
-            }
-            let removedIDs = Set(self.records.filter {
-                guard let location = $0.location, location.rootID == rootID else { return false }
-                return PhysicalPath.contains(location.relative, under: relative)
-            }.map(\.id))
+            self.scope = .all
+            let removedIDs = Set(try await store.records().filter { $0.location?.inRegisteredFolder == false }.map(\.id))
             self.noteProblems.removeAll { removedIDs.contains($0.id) }
         }
     }
@@ -53,10 +93,14 @@ extension Workspace {
         }
     }
 
-    func syncNow(_ root: ResearchRoot) {
+    func syncNow(_ root: ResearchRoot, relative: String = "") {
         performIndexWork { store in
             self.moveWarnings = try await store.recoverMoves()
-            _ = try await store.syncRoot(root.id)
+            _ = try await store.syncRoot(root.id, paths: relative.isEmpty ? nil : [relative])
+            let folder = relative.isEmpty ? root.url : root.url.appendingPathComponent(relative)
+            for child in try await store.researchRoots() where child.id != root.id && ImportFiles.within(child.url, folder) {
+                _ = try await store.syncRoot(child.id)
+            }
             self.noteProblems = try await store.reconcileNotes()
         }
     }
@@ -90,33 +134,6 @@ extension Workspace {
             self.noteProblems = try await store.reconcileNotes()
         }
     }
-    func physicalImport(_ sources: [URL]) {
-        let containsExternal = sources.contains { url in
-            !roots.contains(where: { $0.includes(url) })
-        }
-        var destination: URL?
-        if containsExternal {
-            var start = roots.first?.url
-            if case .physical(let id, let path) = scope,
-                let folder = roots.first(where: { $0.id == id })?.url
-            {
-                start = path.isEmpty ? folder : folder.appendingPathComponent(path)
-            }
-            destination = directoryPanel(
-                "Copy and Index",
-                message:
-                    "Select the physical destination inside a registered Finder directory. External originals stay in place.",
-                start: start)
-            guard destination != nil else { return }
-        }
-        performIndexWork { store in
-            var copyError: Error?
-            do { try await store.importPhysical(sources, destination: destination) } catch { copyError = error }
-            try await store.rescan()
-            self.noteProblems = try await store.reconcileNotes()
-            if let copyError { throw copyError }
-        }
-    }
     func resolveIssue(_ issue: ScanIssue, _ decision: LibraryStore.Decision) {
         performIndexWork { store in
             try await store.resolve(issue, decision: decision)
@@ -128,8 +145,8 @@ extension Workspace {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.pdf]
         panel.prompt = item.location == nil ? "Index Matching Original" : "Relink PDF"
-        panel.message = "Select the identical PDF inside a registered Finder directory."
-        panel.directoryURL = roots.first?.url
+        panel.message = "Select the original Finder PDF. Jungle will verify its contents."
+        panel.directoryURL = folderRoots.first?.url
         guard panel.runModal() == .OK, let url = panel.url else { return }
         performIndexWork { store in
             if item.location == nil {
@@ -315,7 +332,7 @@ struct LibraryHealth: View {
                     }
                     Toggle("Create missing notes when configuring a Finder root", isOn: $automatic)
                     ForEach(model.moveWarnings, id: \.self) { Text($0).foregroundStyle(.orange) }
-                    ForEach(model.roots) { root in
+                    ForEach(model.folderRoots) { root in
                         HStack {
                             Toggle("Auto-sync · " + root.url.lastPathComponent, isOn: Binding(get: { root.autoSync }, set: { _ in model.toggleSync(root) }))
                             Spacer()
@@ -411,7 +428,7 @@ struct LibraryHealth: View {
             }
             Divider()
             HStack {
-                Button("Register Directory…") { model.registerDirectory() }
+                Button("Add Folder…") { model.importFolder() }
                 Button("Rescan") { model.scanDirectories() }.disabled(model.roots.isEmpty)
                 Spacer()
                 if model.busy { ProgressView().controlSize(.small) }
