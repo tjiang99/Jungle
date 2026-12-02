@@ -150,6 +150,10 @@ struct MaterialDetail: View {
                             Text(assessment.detail).font(.callout).foregroundStyle(.secondary)
                             if assessment.status != .ready && assessment.status != .notRequired && assessment.status != .matching {
                                 Text("Next step: " + assessment.nextAction).font(.callout)
+                                if item.metadata.kind == .publicNote || (item.metadata.kind == .report && item.metadata.cdsRecordURL != nil) {
+                                    Text("For a public note, use Edit BibTeX to paste the CERN report citation. Check the authors, year, institution and report number. A journal or DOI is optional.")
+                                        .font(.callout)
+                                }
                             }
                         }
                         ForEach(assessment.warnings, id: \.self) { warning in
@@ -223,6 +227,12 @@ struct MaterialDetail: View {
                                 }
                                 .menuStyle(.borderlessButton).fixedSize()
                                 .accessibilityIdentifier("metadataTabChangeType")
+                            }
+                        }
+                        if let record = item.metadata.cdsRecordURL {
+                            Link("CERN Document Server record", destination: record)
+                            if item.metadata[.journal].isEmpty && item.metadata[.publicationStatus].isEmpty {
+                                value("Journal publication", "Unconfirmed")
                             }
                         }
                         scientificInformation(.title)

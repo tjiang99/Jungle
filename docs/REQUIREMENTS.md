@@ -12,6 +12,8 @@ Adding a folder must immediately synchronize its PDFs and all visible subdirecto
 
 ## Documents and metadata
 
+Researchers can filter CERN Document Server records across material types, classify an LHCb public note, and cite the note by institution and report number. A repository deposit alone supplies no journal publication status or lookup permission.
+
 - Support indexed Finder directories, managed PDF imports and references without an attachment. Use a stable UUID per physical record and retain editable bibliographic fields, author order, collections, tags and reading state.
 - Distinguish **Analysis notes** and **Reference materials**. Retain secondary types such as book, thesis, journal article and preprint. Keep internal identifiers, revision and local document dates optional. Public lookup requires its own permission.
 - Prefer evidence from the printed title block. Preserve multiline text, Greek letters, scripts, charges and antiparticle notation. Recognize publication banners, draft placeholders, public report identifiers and internal note headers in context. Record the provenance of title candidates. Offer a labeled filename fallback and local correction for unresolved cases.

@@ -225,6 +225,17 @@ enum AutoMatchEngine {
         }
         let cm = candidate.metadata
         let allCandidates = [candidate] + discovery.candidates.dropFirst()
+        let isPublicNote = local.kind == .publicNote || TitleEvidence.publicNoteNumber(local[.reportNumber]) != nil
+        if isPublicNote {
+            let localNumber = TitleEvidence.publicNoteNumber(local[.reportNumber])
+            let otherNumber = TitleEvidence.publicNoteNumber(cm[.reportNumber])
+            if cm.kind == .journal || !cm[.journal].isEmpty ||
+                (localNumber != nil && otherNumber != nil && localNumber != otherNumber) {
+                return .needsReview(reason: "Check the public note citation",
+                                    detail: "Compare the report number on the cover with the candidate. A related journal article can have the same title.",
+                                    candidates: allCandidates, bestProposal: candidate)
+            }
+        }
 
         // 1. Check for conflicting local identifiers (e.g., local DOI vs provider DOI, local arXiv vs provider arXiv, disjoint ISBNs)
         if let localDOI = local.identifier(.doi), let candDOI = cm.identifier(.doi), localDOI != candDOI {
@@ -406,6 +417,16 @@ enum AutoMatchEngine {
         if let conflict = BibTeX.identityConflict(parsed, metadata: cm) {
             return .needsReview(reason: "Provider citation identifiers disagree", detail: conflict,
                 candidates: allCandidates, bestProposal: candidate)
+        }
+        if isPublicNote {
+            if let conflict = BibTeX.identityConflict(parsed, metadata: local) {
+                return .needsReview(reason: "Check the public note citation", detail: conflict,
+                                    candidates: allCandidates, bestProposal: candidate)
+            }
+            if parsed.type == "article", !(parsed.fields["journal"] ?? "").isEmpty {
+                return .needsReview(reason: "Check the public note citation", detail: "The candidate citation is for a journal article. Compare it with the note on CDS.",
+                                    candidates: allCandidates, bestProposal: candidate)
+            }
         }
         let hasTitle = !(parsed.fields["title"] ?? "").isEmpty || !cm[.title].isEmpty
         let hasCreator = !(parsed.fields["author"] ?? "").isEmpty || !(parsed.fields["editor"] ?? "").isEmpty || !(parsed.fields["collaboration"] ?? "").isEmpty

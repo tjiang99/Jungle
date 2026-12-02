@@ -13,6 +13,7 @@ enum MaterialType: String, CaseIterable, Identifiable {
     case journal = "Journal article", preprint = "Preprint", analysis = "Analysis note"
     case thesis = "Thesis", book = "Book", chapter = "Book chapter", proceedings = "Conference proceeding"
     case presentation = "Presentation", lecture = "Lecture note", report = "Technical report"
+    case publicNote = "LHCb public note"
     case other = "Other", unclassified = "Unclassified"
     var id: Self { self }
     var category: Category {
@@ -38,7 +39,7 @@ enum MaterialType: String, CaseIterable, Identifiable {
         case .book: return [.editors, .publisher, .edition, .isbn, .year, .website]
         case .chapter: return [.bookTitle, .editors, .publisher, .edition, .isbn, .year, .website]
         case .presentation, .lecture: return [.event, .institution, .documentDate, .website]
-        case .report: return [.institution, .publicationReference, .year, .website]
+        case .report, .publicNote: return [.institution, .reportNumber, .year, .website]
         case .proceedings: return [.bookTitle, .event, .year, .doi, .arxiv, .website]
         case .journal, .preprint: return [.collaboration, .year, .journal, .doi, .arxiv, .website]
         default: return [.year, .website]

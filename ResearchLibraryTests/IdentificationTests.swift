@@ -50,6 +50,78 @@ final class IdentificationTests: XCTestCase {
             XCTAssertNil(TitleEvidence.internalID(header), header)
         }
     }
+
+    func testPublicNoteCoverAndCDSRecordAreIndependentOfJournalStatus() throws {
+        let url = try cover("CERN-LHCb-PUB-2024-007", title: ["Synthetic photon calibration"],
+                            trailing: ["LHCb-PUB-2024-007", "CDS record: https://cds.cern.ch/record/12345",
+                                       "Abstract", "Synthetic example."])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let m = try PDFExtraction.inspect(url).metadata
+        XCTAssertEqual(m.kind, .publicNote)
+        XCTAssertEqual(m.workflow, .reference)
+        XCTAssertEqual(m[.reportNumber], "LHCb-PUB-2024-007")
+        XCTAssertEqual(m[.institution], "CERN")
+        XCTAssertEqual(m.cdsRecordURL?.absoluteString, "https://cds.cern.ch/record/12345")
+        XCTAssertTrue(m[.publicationStatus].isEmpty)
+        XCTAssertNotEqual(m.publicLookupAllowed, true)
+        XCTAssertFalse(PublicIdentifier.isInternalMetadata(m))
+        var legacy = Metadata()
+        legacy[.website] = "https://repository.cern/records/034yx-nt191/?download=1"
+        let thesis = ["Doctoral thesis", legacy[.website], "Abstract", "LHCb-PUB-2024-007"]
+        DocumentClassification.apply(to: &legacy, openings: [thesis], pages: [thesis.joined(separator: "\n")])
+        XCTAssertEqual(legacy.kind, .thesis)
+        let record = Material(id: UUID(), metadata: legacy, reading: .unread, imported: Date(), modified: Date(),
+                              revision: 1, verified: false, pdfPath: nil, hash: nil, originalName: nil)
+        XCTAssertTrue(CatalogFilters(cdsOnly: true).includes(record))
+        XCTAssertNil(Metadata.cdsURL("https://cds.cern.ch.example.org/record/12345"))
+        XCTAssertNil(Metadata.cdsURL("https://repository.cern/docs/faq"))
+        XCTAssertTrue(DocumentIdentity.classify(["LHCb-PUB-2024-007", "Confidential"]).restrictsLookup)
+        XCTAssertTrue(DocumentIdentity.classify(["LHCb-INT-2024-007", legacy[.website]]).restrictsLookup)
+        XCTAssertEqual(DocumentIdentity.classify(["LHCb-PUB-2024-007", "LHCb-PUB-2024-008"]).disposition, .undetermined)
+    }
+
+    func testCDSReportClearsCitationReviewAndExportsWithoutJournalOrDOI() throws {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("docs/examples/LHCb-PUB-2015-016.bib")
+        var m = Metadata()
+        m.setManualMaterialType(MaterialType.publicNote.rawValue)
+        m[.reportNumber] = "LHCb-PUB-2015-016"
+        m.providerEvidence = ["Last lookup status": "Needs review"]
+        m.publicLookupAllowed = true
+        var row = Material(id: UUID(), metadata: m, reading: .unread, imported: Date(), modified: Date(),
+                           revision: 1, verified: false, pdfPath: nil, hash: nil, originalName: nil)
+        XCTAssertTrue(row.needsCitationDecision)
+        row.metadata[.bibtex] = try String(contentsOf: fixture, encoding: .utf8)
+        XCTAssertEqual(BibTeX.assess(row).status, .ready)
+        XCTAssertFalse(row.needsCitationDecision)
+        XCTAssertTrue(CatalogFilters(cdsOnly: true).includes(row))
+        let exported = try BibTeX.parseEntry(BibTeX.exportBatch([row], explicitSelection: true).bibtex)
+        XCTAssertEqual(exported.fields["number"], m[.reportNumber])
+        XCTAssertNil(exported.fields["journal"])
+        XCTAssertNil(exported.fields["doi"])
+        XCTAssertEqual(exported.fields["author"]?.components(separatedBy: " and").count, 8)
+        row.metadata[.reportNumber] = "LHCb-PUB-2015-099"
+        XCTAssertFalse(BibTeX.assess(row).isExportable)
+        m[.cdsRecord] = "https://cds.cern.ch/record/2042173"
+        m[.institution] = "CERN"
+        let generated = try BibTeX.parseEntry(BibTeX.generateEntry(from: m).source)
+        XCTAssertEqual(generated.type, "techreport")
+        XCTAssertEqual(generated.fields["url"], m[.cdsRecord])
+        XCTAssertEqual(generated.fields["number"], m[.reportNumber])
+        m.pendingFields = ["reportNumber", "cdsRecord"]
+        let pending = try BibTeX.parseEntry(BibTeX.generateEntry(from: m).source)
+        XCTAssertNil(pending.fields["number"])
+        XCTAssertNil(pending.fields["url"])
+
+        var journal = m
+        journal[.type] = MaterialType.journal.rawValue
+        let candidate = CatalogProposal(origin: .crossrefCatalog, metadata: journal)
+        let decision = AutoMatchEngine.evaluate(local: m, route: .exactIdentifier(.reportNumber, m[.reportNumber]),
+            discovery: DiscoveryResult(outcome: .exact(candidate), candidates: [candidate], providerNotes: [], hadNetworkFailure: false),
+            completedTop: candidate)
+        guard case .needsReview(let reason, _, _, _) = decision else { return XCTFail("Accepted the journal version") }
+        XCTAssertEqual(reason, "Check the public note citation")
+    }
 }
 
 extension IdentificationTests {

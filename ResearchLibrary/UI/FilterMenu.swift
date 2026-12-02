@@ -22,9 +22,10 @@ struct CatalogFilters: Equatable {
     var reading: String?
     var collection: String?
     var tag: String?
+    var cdsOnly = false
 
     var isEmpty: Bool {
-        attention == nil && type == nil && reading == nil && collection == nil && tag == nil
+        attention == nil && type == nil && reading == nil && collection == nil && tag == nil && !cdsOnly
     }
 
     func includes(_ item: Material, missingPDFs: Set<UUID> = [], noteIssues: Set<UUID> = []) -> Bool {
@@ -33,6 +34,7 @@ struct CatalogFilters: Equatable {
             && (reading == nil || reading == item.reading.rawValue)
             && (collection.map { Scope.collection($0).includes(item) } ?? true)
             && (tag.map(item.metadata.tags.contains) ?? true)
+            && (!cdsOnly || item.metadata.cdsRecordURL != nil)
     }
 }
 
@@ -64,6 +66,11 @@ struct ContextualFilterBar: View {
                         }
                     }
 
+                    filterPill(title: "Repository", activeValue: model.filters.cdsOnly ? "CDS" : nil,
+                               symbol: "building.columns", identifier: "filterRepository") {
+                        Button("Any Repository") { model.filters.cdsOnly = false }
+                        Button("CERN Document Server") { model.filters.cdsOnly = true }
+                    }
                     filterPill(title: "Status", activeValue: model.filters.reading, symbol: "book", identifier: "filterReading") {
                         Button { model.filters.reading = nil } label: {
                             if model.filters.reading == nil { Label("Any Reading Status", systemImage: "checkmark") }
@@ -174,6 +181,7 @@ struct FilterMenu: View {
     var body: some View {
         Menu {
             picker("Material type", choices: model.scopedTypeCounts.map(\.name), selection: $model.filters.type)
+            Toggle("CERN Document Server", isOn: $model.filters.cdsOnly)
             picker("Reading status", choices: ReadingState.allCases.map(\.rawValue), selection: $model.filters.reading)
             if !model.scopedTagCounts.isEmpty || model.filters.tag != nil {
                 picker("Tag", choices: model.scopedTagCounts.map(\.name), selection: $model.filters.tag)

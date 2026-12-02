@@ -15,6 +15,7 @@ The v1.0 development milestones and the v1.0.1 Jungle rebranding, audit, and dis
 | 1.0.3 | Automatic directory synchronization, unified Collections navigation, recoverable batch moves and drag classification. |
 | 1.0.4 | Remove a Finder folder or subfolder from Collections, preserve its files and resume syncing by registering it again. |
 | 1.0.5 | Add folders directly, follow individual PDFs at their Finder paths and remove entire collection branches. |
+| 1.0.6 | Filter CDS records across types and cite LHCb public notes by report number. |
 
 ## After release
 

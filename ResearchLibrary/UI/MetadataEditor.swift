@@ -104,7 +104,7 @@ struct MetadataEditor: View {
         VStack(alignment: .leading, spacing: 0) {
             Picker("Fields", selection: $section) {
                 ForEach(sections, id: \.self) { Text($0) }
-            }.pickerStyle(.menu).padding(.horizontal, 16).padding(.vertical, 10)
+            }.pickerStyle(.menu).accessibilityIdentifier("editorFields").padding(.horizontal, 16).padding(.vertical, 10)
             ScrollView {
                 VStack(alignment: .leading, spacing: 11) {
                     switch section {
@@ -164,7 +164,7 @@ struct MetadataEditor: View {
                             lines(people, value: $authors, hint: "One name per line", source: session.metadata.origins["authors"])
                         }
                         if metadata.workflow == .analysis {
-                            ForEach([Field.noteID, .revisionLabel, .documentDate]) { field($0) }
+                            ForEach([Field.noteID, .revisionLabel, .documentDate, .cdsRecord]) { field($0) }
                         } else { ForEach(metadata.kind.specificFields) { field($0) } }
                         if metadata.kind == .unclassified && metadata.category == .publications {
                             field(.doi)
@@ -173,6 +173,7 @@ struct MetadataEditor: View {
                     case "Abstract":
                         MarkdownField(label: "Abstract", source: Binding(get: { metadata[.abstract] }, set: { metadata.editAbstract($0) }))
                     case "Publication":
+                        field(.cdsRecord)
                         field(.publicationDate)
                         field(.publicationReference)
                         field(.arxivSubmitted)
@@ -239,6 +240,7 @@ struct MetadataEditor: View {
             metadata[.bibtex] = newValue
             if let parsedKey = try? BibTeX.key(in: newValue) {
                 metadata[.citationKey] = parsedKey
+                keepPending.subtract(["bibtex", "citationKey"])
             }
         }), height: 150, monospaced: true)
         if !metadata[.bibtex].isEmpty {
@@ -356,6 +358,11 @@ struct MetadataEditor: View {
     }
 
     private func save() {
+        if !metadata[.cdsRecord].isEmpty && metadata[.cdsRecord] != session.metadata[.cdsRecord] && Metadata.cdsURL(metadata[.cdsRecord]) == nil {
+            model.editingError = "Enter the CERN Document Server record URL."
+            section = metadata.workflow == .analysis ? "Reference" : "Publication"
+            return
+        }
         if !metadata[.year].isEmpty, metadata[.year].range(of: #"^[0-9]{4}$"#, options: .regularExpression) == nil {
             model.editingError = "Enter a four-digit year or leave it blank."
             section = "Reference"

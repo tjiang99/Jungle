@@ -4,6 +4,56 @@ import SQLite3
 import XCTest
 
 final class CitationWorkflowDesktopTests: XCTestCase {
+    @MainActor func testResolveCDSPublicNoteWithManualReportCitation() throws {
+        continueAfterFailure = false
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Jungle-CDS-" + UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        let suite = "org.researchlibrary.tests." + UUID().uuidString
+        let app = XCUIApplication()
+        app.launchEnvironment["RESEARCHLIBRARY_TEST_PREFERENCES"] = suite
+        app.launchEnvironment["RESEARCHLIBRARY_TEST_SCRATCH_PARENT"] = root.path
+        app.launchEnvironment["RESEARCHLIBRARY_TEST_BACKUP_HOME"] = root.path
+        app.launchArguments = ["--temporary-library"]
+        defer {
+            app.terminate()
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            try? fm.removeItem(at: root)
+        }
+        app.launch()
+        let window = app.windows["library"]
+        XCTAssertTrue(app.buttons["newReference"].waitForExistence(timeout: 12))
+        app.buttons["newReference"].click()
+        app.textFields["field-title"].click()
+        app.textFields["field-title"].typeText("Synthetic photon separation")
+        app.descendants(matching: .any)["editorMaterialTypePicker"].firstMatch.click()
+        window.menuItems["LHCb public note"].firstMatch.click()
+        app.descendants(matching: .any)["editorFields"].firstMatch.click()
+        window.menuItems["Citation"].firstMatch.click()
+        let editor = app.textViews["BibTeX"].firstMatch
+        editor.click()
+        editor.typeText("@article{Synthetic,title={Synthetic photon separation}}")
+        app.buttons["saveMetadata"].click()
+        let queue = app.descendants(matching: .any)["sidebarScope-Needs review"].firstMatch
+        XCTAssertTrue(queue.waitForExistence(timeout: 8))
+        queue.click()
+        let row = app.descendants(matching: .any)["catalogList"].staticTexts["Synthetic photon separation"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.click()
+        app.descendants(matching: .any)["detailTab"].firstMatch.click()
+        window.menuItems["Citation"].firstMatch.click()
+        app.buttons["Edit BibTeX…"].click()
+        editor.click()
+        editor.typeKey("a", modifierFlags: .command)
+        editor.typeText("@techreport{Synthetic,title={Synthetic photon separation},author={Reader, A.},year={2025},institution={CERN},number={LHCb-PUB-2025-999},url={https://cds.cern.ch/record/12345}}")
+        app.buttons["saveMetadata"].click()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 8))
+        app.descendants(matching: .any)["sidebarScope-All Materials"].firstMatch.click()
+        app.descendants(matching: .any)["filterRepository"].firstMatch.click()
+        window.menuItems["CERN Document Server"].firstMatch.click()
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+    }
+
     @MainActor private func saveScreenshot(_ name: String, element: XCUIElement) {
         capture(name, element)
     }

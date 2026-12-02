@@ -1,5 +1,9 @@
 # Jungle (Research Library) release notes
 
+## 1.0.6 · 2 December 2026
+
+Use **Repository → CERN Document Server** to find CDS records. Jungle recognizes LHCb public-note covers and generates report citations with the CERN report number. In **Citation → Edit BibTeX…**, saving a corrected report entry confirms that entry and clears the corresponding citation review. [Example CERN record](https://cds.cern.ch/record/2042173)
+
 ## 1.0.5 · 2 December 2026
 
 **Add Folder…** starts syncing the selected Finder directory and its subfolders. **Add PDF Files…** follows each selected original at its Finder path. **Individual Files** shows sources outside your added folders. Every collection branch offers **Sync Now** and **Remove Folder from Jungle**. Removing a branch preserves its Finder files, materials and linked notes.

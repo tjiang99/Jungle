@@ -38,10 +38,18 @@ enum DocumentClassification {
         if !arxiv.isEmpty {
             put(.pdfVersion, capture(#"(?i)(v\d+)$"#, in: arxiv).map { "arXiv " + $0 })
         }
-        let journal = !m[.journal].isEmpty || !m[.publicationReference].isEmpty
+        let publicationReference = m[.publicationReference]
+        let journal = !m[.journal].isEmpty || (!publicationReference.isEmpty &&
+            (FrontPageMetadata.parseJournalBanner(publicationReference) != nil ||
+             headerLines.contains { TitleEvidence.matches($0, #"(?i)^journal ref(?:erence)?\s*:"#) }))
         if journal { put(.publicationStatus, text.localizedCaseInsensitiveContains("accepted by") ? "Accepted" : "Published") }
         var type: MaterialType?
         if identity.disposition == .internalNote { type = .analysis }
+        else if identity.disposition == .publicHeader, let number = identity.identifier {
+            type = .publicNote
+            put(.reportNumber, number)
+            if m[.institution].isEmpty { put(.institution, "CERN") }
+        }
         else if TitleEvidence.matches(text, thesis) {
             type = .thesis
             put(.degree, capture(#"(?i)\b(doctor of philosophy|master of (?:science|arts|engineering)|ph\.?d\.?|doctoral thesis|master.s thesis|docteur|doctorat|dottorato|doctorado)\b"#, in: text))

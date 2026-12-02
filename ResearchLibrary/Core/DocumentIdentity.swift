@@ -25,6 +25,10 @@ struct DocumentIdentity: Codable, Equatable {
         if restricted || (draft && collaboration) {
             return Self(disposition: .potentiallyPrivate, reasons: [restricted ? "Restricted circulation on title page" : "Collaboration draft or revision on title page"], identifier: nil)
         }
+        let publicNotes = Set(front.compactMap(TitleEvidence.publicNoteNumber))
+        if publicNotes.count == 1, let number = publicNotes.first {
+            return Self(disposition: .publicHeader, reasons: ["LHCb public note number on opening page"], identifier: number)
+        }
         if front.contains(where: { TitleEvidence.matches($0, #"(?i)^\s*LHCb[- ](?:PAPER|CONF)[- ]\d{4}[- ]\d{2,5}\s*$"#) }) {
             return Self(disposition: .publicHeader, reasons: ["Public paper or conference report identifier on opening page"], identifier: nil)
         }

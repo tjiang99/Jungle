@@ -26,7 +26,8 @@ All reading, searching, OCR, and mathematical rendering operate completely offli
 - **Offline Markdown & KaTeX abstracts:** Preserves structured MathML/TeX metadata from providers and renders Markdown, inline math, display equations, and standalone `\begin{equation*}`/`\begin{align*}` blocks completely offline via bundled `KaTeX 0.16.22` and `markdown-it 14.1.1`.
 - **Upgraded title correction:** Select text in the PDF reader (**Use as Title**) or drag a region for side-by-side PDF-text vs. on-device Vision OCR comparison, edit canonical inline TeX with live preview and syntax diagnostics, and preserve manual corrections across rescans, refreshes, and relaunches.
 - **Evidence-based automatic citation matching:** Optional multi-provider discovery across INSPIRE-HEP, Crossref, DataCite, arXiv, Open Library, and DOI resolution. Automatically accepts corroborated matches with valid BibTeX, routes ambiguous or conflicting editions to **Needs review** with side-by-side local vs. online evidence, and exports clean `.bib` files for selections, collections, Finder directories, or the whole library.
-- **Confidential analysis-note privacy:** Recognizes internal analysis notes (`LHCb-ANA-*`, `LHCb-INT-*`, `CERN-*`, draft placeholders) and keeps them strictly local and excluded from external lookup and citation review.
+- **CERN Document Server.** Filter across CDS records and cite an LHCb public note by its CERN report number. [Worked citation](docs/USER-GUIDE.md#cern-document-server-records)
+- **Confidential analysis-note privacy:** Recognizes internal analysis notes (`LHCb-ANA-*`, `LHCb-INT-*`, draft placeholders) and keeps them strictly local and excluded from external lookup and citation review.
 - **Finder reconciliation & full-text search:** Index Finder directories in place or retain SHA-256-verified managed copies; reconcile moved, renamed, or revised PDFs; compare related versions; and search metadata, particle names (`Lambda_b`, `eta_c`), Unicode, TeX, and PDF pages locally via SQLite FTS5 (**⇧⌘F**).
 - **Bidirectional Obsidian integration:** Create or link Markdown notes with YAML identity metadata (`library_id`) and UUID-based return links (`researchlibrary://` and `jungle://`) that survive file renames and moves.
 - **Safe backup & recovery:** Consistent SQLite online backups verified with `integrity_check` and SHA-256 PDF checks, non-destructive schema upgrades, bulk-trash confirmation, and recovery guidance for missing or empty catalogs.
@@ -65,12 +66,12 @@ Jungle ships as a universal macOS binary (`arm64` Apple Silicon + `x86_64` Intel
    ```sh
    shasum -a 256 -c SHA256SUMS
    ```
-2. Open **`Jungle-1.0.5-macOS.pkg`** to install **`Jungle.app`** into `/Applications`.
+2. Open **`Jungle-1.0.6-macOS.pkg`** to install **`Jungle.app`** into `/Applications`.
    - The installer contains no privileged scripts or background services and never deletes existing `ResearchLibrary.app` installations, catalogs, PDFs, or Obsidian vaults.
 
 ### Option 2: Portable ZIP Archive (`.zip`)
 
-1. Verify `SHA256SUMS` and extract **`Jungle-1.0.5-macOS.zip`** into `/Applications` or a dedicated local folder.
+1. Verify `SHA256SUMS` and extract **`Jungle-1.0.6-macOS.zip`** into `/Applications` or a dedicated local folder.
 2. Launch **`Jungle.app`**.
 
 ### Updating an installed Jungle app
@@ -127,7 +128,7 @@ From a clean committed revision:
 zsh scripts/package-release.zsh
 ```
 
-Outputs `Jungle.app`, `Jungle-1.0.5-macOS.pkg`, `Jungle-1.0.5-macOS.zip`, `SHA256SUMS`, and `RELEASE-NOTES.md` in `build/Jungle-1.0.5/`. Set `DEVELOPER_ID_APP` and `DEVELOPER_ID_INSTALLER` in the environment if signing with Apple Developer ID certificates.
+Outputs `Jungle.app`, `Jungle-1.0.6-macOS.pkg`, `Jungle-1.0.6-macOS.zip`, `SHA256SUMS`, and `RELEASE-NOTES.md` in `build/Jungle-1.0.6/`. Set `DEVELOPER_ID_APP` and `DEVELOPER_ID_INSTALLER` in the environment if signing with Apple Developer ID certificates.
 
 *(Note: macOS CI builds and native UI tests require a macOS runner with Xcode installed.)*
 

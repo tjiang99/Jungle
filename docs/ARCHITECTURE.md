@@ -45,6 +45,8 @@ Backups take a consistent SQLite online snapshot, run `integrity_check`, copy an
 
 ## Scientific identification and display
 
+CDS record links are optional metadata in the schema-v4 JSON record. The repository filter also reads existing Original URL values and confirmed BibTeX `url` fields. The cover classifier recognizes a unique LHCb-PUB number after checking internal and restricted headers. The citation generator uses `@techreport`, the institution and the standard `number` field for public notes. Automatic matching sends journal candidates for these notes to review.
+
 `PDFExtraction`, `FrontPageMetadata`, `TitleEvidence`, `ScientificText` and `DocumentIdentity` combine PDF attributes, opening-page geometry, text, script positions and on-device OCR. The extractor ranks candidate title blocks, retains short mathematical continuation lines, recognizes journal banners and checks internal markers before bibliographies. Public PAPER and CONF headers supply distinct evidence from internal ANA, INT and placeholder headers. A restricted-looking cover can block disclosure even when the record has a previously saved public identifier.
 
 A new reference import starts its PDF-derived abstract as a review candidate. Explicit confirmation protects it from provider replacement. The local repair workflow keeps candidate evidence with the saved record and distinguishes a reviewed title from an extraction candidate. The selected-text and title-region editors let a researcher compare printed text, Vision results and editable TeX. PUA font corruption and low-quality scans can still require manual correction. Optional English byline checks use Apple's local Natural Language framework after a user action.

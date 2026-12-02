@@ -42,6 +42,16 @@ For a title broken across lines or missing a charge, compare the printed PDF wit
 
 ## Match a reference and export BibTeX
 
+### CERN Document Server records
+
+Use **Repository → CERN Document Server** above the material list to find CDS records across all material types. Jungle recognizes a CDS link saved in **Original URL**, **CDS record URL**, or a confirmed BibTeX `url` field. To add a link alongside a publisher URL, open **Edit Metadata → Publication → CDS record URL**. Analysis notes have the same field under **Reference**.
+
+For **A tool for γ/π⁰ separation at high energies**, choose **Metadata → Change… → LHCb public note**. Open **Citation → Edit BibTeX…**, paste the complete entry and click **Save Changes**. The report number is **LHCb-PUB-2015-016**, issued by CERN in 2015. The citation can reach **Verified / Ready** with the journal and DOI fields empty. The entry uses the author order in reference 16 of Robinson and the CDS link cited in reference 164 of the CERN thesis linked below. [BibTeX entry](examples/LHCb-PUB-2015-016.bib) · [CDS record](https://cds.cern.ch/record/2042173) · [Author list](https://doi.org/10.1103/PhysRevD.105.L031903) · [Report details in CERN's repository](https://repository.cern/records/034yx-nt191/files/CERN-THESIS-2020-188.pdf#page=179)
+
+For other CDS records, choose the type on the cover or record, such as **Thesis**, **Preprint**, **Technical report**, or **Journal article**. Leave **Publication status** blank when journal publication is unknown. Enter **Unpublished** when the document explicitly says so, or record the journal details when a published version is verified. The repository also hosts restricted material. [CERN resource types](https://repository.cern/docs/faq/)
+
+### Online matching and export
+
 Enable **Authorize public lookup & auto-match after saving** in the import editor only for material cleared for public lookup. For an existing reference, use **Citation → Authorize & Auto-Match**, or right-click the record for the same action. A group can be processed using **References → Authorize & Auto-Match Current View…**. Check the selection before granting permission. Internal and potentially confidential covers are checked locally. Recognized analysis notes stay out of **Needs review**.
 
 Reliable matches apply automatically. If two editions or works remain plausible, **Needs review** shows local PDF evidence and proposed online candidates. Compare authors, year, identifiers, edition and title. Choose **Accept**, **Compare & Choose Alternative…**, **Reject Proposals** or **Enter BibTeX Manually…** as appropriate. For a public record without an identifier, **Find Online…** accepts a title and author or collaboration. Use **Retry Auto-Match** after a provider failure.

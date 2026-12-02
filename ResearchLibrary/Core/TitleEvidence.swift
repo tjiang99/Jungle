@@ -34,6 +34,14 @@ struct TitleEvidence {
         let pattern = #"(?i)^(?:(?:date|revised)\s*:\s*)?((?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\s+"# + month + #"\.?[, ]+\s*(?:19|20)\d{2}|"# + month + #"\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+(?:19|20)\d{2}|(?:19|20)\d{2}[-/]\d{1,2}[-/]\d{1,2})[.]?$"#
         return PDFExtraction.uniqueCapture(pattern, in: [value])?.replacingOccurrences(of: #"(?i)(\d)(?:st|nd|rd|th)\b"#, with: "$1", options: .regularExpression)
     }
+    static func publicNoteNumber(_ line: String) -> String? {
+        guard line.localizedCaseInsensitiveContains("LHCb"), line.localizedCaseInsensitiveContains("PUB") else { return nil }
+        let normalized = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"[‐‑‒–—−]"#, with: "-", options: .regularExpression)
+        guard let suffix = PDFExtraction.uniqueCapture(#"^(?:CERN-)?LHCb-PUB-([0-9]{4}-[0-9]{3})$"#, in: [normalized]) else { return nil }
+        return "LHCb-PUB-" + suffix
+    }
+
     static func internalID(_ line: String) -> String? {
         guard line.range(of:"LHC",options:.caseInsensitive) != nil else { return nil }
         let normalized = line.trimmingCharacters(in: .whitespacesAndNewlines)

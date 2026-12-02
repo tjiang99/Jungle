@@ -322,6 +322,15 @@ enum BibTeX {
 
     /// Compare exact work identifiers only when the local field has been confirmed.
     static func identityConflict(_ entry: ParsedEntry, metadata: Metadata) -> String? {
+        if metadata.pendingFields?.contains("reportNumber") != true,
+           let local = TitleEvidence.publicNoteNumber(metadata[.reportNumber]),
+           entry.type.lowercased() == "techreport" {
+            for key in ["number", "reportnumber"] {
+                if let raw = entry.fields[key], let other = TitleEvidence.publicNoteNumber(raw), other != local {
+                    return "The selected report is " + local + " and this entry cites " + other + "."
+                }
+            }
+        }
         for (field,bibField) in [(Field.doi,"doi"),(.arxiv,"eprint")] {
             guard metadata.pendingFields?.contains(field.rawValue) != true,
                   let local = metadata.identifier(field), let raw = entry.fields[bibField] else { continue }
@@ -377,9 +386,16 @@ enum BibTeX {
         } else if !collaboration.isEmpty {
             field("author", "{" + collaboration + "}")
         }
+        let effectiveKind = (!allowPending && m.pendingFields?.contains("type") == true) ? MaterialType.unclassified : m.kind
+        let isReport = effectiveKind == .report || effectiveKind == .publicNote
+        field("number", isReport ? value(.reportNumber) : value(.issue))
+        let originalURL = value(.website)
+        let repositoryURL = Metadata.cdsURL(value(.cdsRecord))?.absoluteString ?? ""
+        let useRepositoryURL = originalURL.isEmpty || (isReport && !repositoryURL.isEmpty)
+        field("url", useRepositoryURL ? repositoryURL : originalURL)
         for (name, key) in [("collaboration", Field.collaboration), ("year", .year), ("journal", .journal),
-                            ("volume", .volume), ("number", .issue), ("pages", .pages), ("doi", .doi),
-                            ("eprint", .arxiv), ("url", .website), ("reportnumber", .reportNumber),
+                            ("volume", .volume), ("pages", .pages), ("doi", .doi),
+                            ("eprint", .arxiv), ("reportnumber", .reportNumber),
                             ("editor", .editors), ("publisher", .publisher), ("edition", .edition), ("isbn", .isbn)] {
             field(name, value(key))
         }
@@ -388,7 +404,6 @@ enum BibTeX {
         field("booktitle", value(.bookTitle))
         if !value(.arxiv).isEmpty { field("archivePrefix", "arXiv") }
         guard !fields.isEmpty else { throw LibraryError.message("Confirm at least one bibliographic field before generating BibTeX.") }
-        let effectiveKind = (!allowPending && m.pendingFields?.contains("type") == true) ? MaterialType.unclassified : m.kind
         let type: String
         switch effectiveKind {
         case .journal: type = "article"
@@ -401,7 +416,7 @@ enum BibTeX {
             else if !value(.institution).isEmpty { type = "phdthesis" }
             else { type = "misc"; field("howpublished", "Thesis") }
         case .proceedings: type = "inproceedings"
-        case .analysis, .report: type = "techreport"
+        case .analysis, .report, .publicNote: type = "techreport"
         default: type = !value(.journal).isEmpty ? "article" : (!editors.isEmpty && !value(.publisher).isEmpty ? "book" : "misc")
         }
         let body = try fields.map { "  \($0.0) = {\(try texValue($0.1))}" }.joined(separator: ",\n")
@@ -535,6 +550,8 @@ enum BibTeX {
             if !hasCreator { missingFields.append("author or collaboration") }
             if !hasYear { missingFields.append("year") }
             switch parsed.type.lowercased() {
+            case "techreport" where m.kind == .publicNote:
+                if (parsed.fields["institution"] ?? "").isEmpty && m[.institution].isEmpty { missingFields.append("institution") }
             case "article":
                 let hasJournal = !(parsed.fields["journal"] ?? "").isEmpty || !m[.journal].isEmpty
                 let hasEprint = !(parsed.fields["eprint"] ?? "").isEmpty || !m[.arxiv].isEmpty

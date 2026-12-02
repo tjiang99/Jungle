@@ -64,10 +64,15 @@ enum FrontPageMetadata {
                 propose(.year, PDFExtraction.uniqueCapture(#"^(?:.*\s)?((?:18|19|20)\d{2})(?:-\d{2}-\d{2})?$"#, in: [date]))
             }
         }
+        let cdsLinks = Set(lines.compactMap { line in
+            Metadata.cdsURL(line.replacingOccurrences(of: #"(?i)^(?:CDS(?: record)?(?: URL)?|record URL|document URL|original URL)\s*:\s*"#, with: "", options: .regularExpression))
+        })
+        if cdsLinks.count == 1 { propose(.cdsRecord, cdsLinks.first?.absoluteString) }
         let site = capture(#"^(?:document (?:URL|website)|original (?:URL|website)|record URL)\s*:\s*(https?://\S+)$"#)
             ?? capture(#"^(https?://(?:cds\.cern\.ch/record/\d+|arxiv\.org/abs/[\w./-]+|doi\.org/\S+))/?$"#)
         if let site, let url = URL(string: site), url.host != nil { propose(.website, site) }
 
+        if data[.website].isEmpty, !data[.cdsRecord].isEmpty { propose(.website, data[.cdsRecord]) }
         if data[.website].isEmpty && data[.noteID].isEmpty {
             if !data[.arxiv].isEmpty { propose(.website, "https://arxiv.org/abs/" + data[.arxiv], .identifierLink) }
             else if !data[.doi].isEmpty { propose(.website, "https://doi.org/" + data[.doi], .identifierLink) }

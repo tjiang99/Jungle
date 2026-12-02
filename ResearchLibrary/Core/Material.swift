@@ -3,7 +3,7 @@ import Foundation
 enum Field: String, CaseIterable, Identifiable {
     case title, collaboration, year, type, journal, volume, issue, pages, doi, arxiv, inspire, website
     case arxivSubmitted, publicationDate, publicationReference, affiliation, institution, degree, editors, publisher, edition, isbn, event
-    case bookTitle, reportNumber, pdfVersion, publicationStatus
+    case bookTitle, reportNumber, pdfVersion, publicationStatus, cdsRecord
     case contributorText
     case category, noteID, revisionLabel, documentDate
     case sourceTitle
@@ -14,6 +14,7 @@ enum Field: String, CaseIterable, Identifiable {
         case .sourceTitle: return "Source bibliographic title"
         case .bookTitle: return "Containing book or proceedings"
         case .reportNumber: return "Report number"
+        case .cdsRecord: return "CDS record URL"
         case .pdfVersion: return "PDF version"
         case .publicationStatus: return "Publication status"
         case .contributorText: return "Contributor byline for review"
@@ -76,6 +77,29 @@ enum Workflow: String, Codable, CaseIterable {
 }
 
 struct Metadata: Codable, Equatable {
+    var cdsRecordURL: URL? {
+        if let record = Self.cdsURL(self[.cdsRecord]) ?? Self.cdsURL(self[.website]) { return record }
+        let bib = self[.bibtex]
+        guard pendingFields?.contains("bibtex") != true,
+              bib.localizedCaseInsensitiveContains("cds.cern.ch/record/") || bib.localizedCaseInsensitiveContains("repository.cern/records/"),
+              let entry = try? BibTeX.parseEntry(bib), let url = entry.fields["url"] else { return nil }
+        return Self.cdsURL(url)
+    }
+
+    static func cdsURL(_ text: String) -> URL? {
+        guard !text.isEmpty, let url = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
+              let host = url.host?.lowercased(), url.user == nil, url.password == nil, url.port == nil else { return nil }
+        let pattern: String
+        switch host {
+        case "cds.cern.ch": pattern = #"^/record/[0-9]+/?$"#
+        case "repository.cern": pattern = #"^/records/[a-z0-9]+-[a-z0-9]+/?$"#
+        default: return nil
+        }
+        guard TitleEvidence.matches(url.percentEncodedPath, pattern) else { return nil }
+        let path = url.percentEncodedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return URL(string: "https://" + host + "/" + path)
+    }
     var identification: DocumentIdentity?
     var workflowOverride: Workflow?
     var publicLookupAllowed: Bool?
