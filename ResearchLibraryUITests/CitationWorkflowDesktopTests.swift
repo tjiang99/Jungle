@@ -4,6 +4,72 @@ import SQLite3
 import XCTest
 
 final class CitationWorkflowDesktopTests: XCTestCase {
+    @MainActor func testApproveUnpublishedThesisAsIsAndReopenAfterRelaunch() throws {
+        continueAfterFailure = false
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Jungle-LocalReview-" + UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        let suite = "org.researchlibrary.tests." + UUID().uuidString
+        let app = XCUIApplication()
+        app.launchEnvironment["RESEARCHLIBRARY_TEST_PREFERENCES"] = suite
+        app.launchEnvironment["RESEARCHLIBRARY_TEST_SCRATCH_PARENT"] = root.path
+        app.launchEnvironment["RESEARCHLIBRARY_TEST_BACKUP_HOME"] = root.path
+        app.launchArguments = ["--temporary-library"]
+        defer {
+            app.terminate()
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            try? fm.removeItem(at: root)
+        }
+        app.launch()
+        XCTAssertTrue(app.buttons["newReference"].waitForExistence(timeout: 12))
+        app.terminate()
+        let library = try XCTUnwrap(fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).first {
+            $0.lastPathComponent.hasPrefix("ResearchLibrary-Validation-")
+        })
+        let title = "Synthetic unpublished thesis"
+        let id = UUID().uuidString
+        let seed = """
+            INSERT INTO materials (id, metadata_json, reading, imported, modified, revision, verified, deleted)
+            VALUES ('\(id)', '{"fields":{"title":"\(title)","type":"Thesis"},"authors":["Ada Reader"],
+              "tags":[],"collections":[],"origins":{},"pendingFields":["title"],"publicLookupAllowed":true,
+              "providerEvidence":{"Last lookup status":"Needs review","Last lookup reason":"No reliable match"}}',
+              'Unread',1000,1000,1,0,0)
+            """
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(library.appendingPathComponent("library.sqlite").path, &db, SQLITE_OPEN_READWRITE, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, seed, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+        app.launchArguments = ["-libraryLocation", library.path]
+        app.launch()
+        let queue = app.descendants(matching: .any)["sidebarScope-Needs review"].firstMatch
+        let row = app.descendants(matching: .any)["catalogList"].staticTexts[title].firstMatch
+        XCTAssertTrue(queue.waitForExistence(timeout: 10))
+        queue.click()
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.click()
+        app.buttons["citationStatusBadge"].firstMatch.click()
+        let approve = app.buttons["approveAsIs"].firstMatch
+        XCTAssertTrue(approve.waitForExistence(timeout: 6))
+        approve.click()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 6))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+        app.buttons["citationStatusBadge"].firstMatch.click()
+        let reopen = app.buttons["reopenReview"].firstMatch
+        XCTAssertTrue(reopen.waitForExistence(timeout: 6))
+        reopen.click()
+        XCTAssertTrue(approve.waitForExistence(timeout: 6))
+        queue.click()
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        row.rightClick()
+        let menuAction = app.menuItems["Approve As Is"].firstMatch
+        XCTAssertTrue(menuAction.waitForExistence(timeout: 5))
+        menuAction.click()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 6))
+    }
+
     @MainActor func testResolveCDSPublicNoteWithManualReportCitation() throws {
         continueAfterFailure = false
         let fm = FileManager.default

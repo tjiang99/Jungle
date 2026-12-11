@@ -435,7 +435,7 @@ struct CatalogLookupSheet: View {
         case .matching: return .blue
         case .needsReview: return .orange
         case .lookupFailed: return .red
-        case .notAuthorized, .notRequired: return .secondary
+        case .notAuthorized, .notRequired, .approvedAsIs: return .secondary
         }
     }
 

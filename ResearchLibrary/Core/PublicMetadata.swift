@@ -203,7 +203,7 @@ final class CatalogRedirects: NSObject, URLSessionTaskDelegate {
 }
 
 struct PublicCatalog {
-    static let userAgent = "Jungle/1.0.7 (ResearchLibrary; macOS; local academic reference manager)"
+    static let userAgent = "Jungle/1.0.8 (ResearchLibrary; macOS; local academic reference manager)"
     let session: URLSession
     private static let publicSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral

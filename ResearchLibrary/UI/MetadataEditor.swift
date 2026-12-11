@@ -59,7 +59,7 @@ struct MetadataEditor: View {
                     }
                 } else { form }
             }
-            if session.record?.verified == false && metadata.workflow != .slides {
+            if session.record?.verified == false && session.record?.approvedAsIs != true && metadata.workflow != .slides {
                 HStack {
                     Text("Awaiting metadata review").foregroundStyle(.secondary)
                     Spacer()
@@ -80,7 +80,7 @@ struct MetadataEditor: View {
                 Text("Possible identifier match: " + model.records.filter { session.matches.contains($0.id) }.map(\.displayTitle).joined(separator: " · "))
                     .font(.callout).padding(.horizontal, 14).lineLimit(2)
             }
-            if metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata(metadata) && metadata[.bibtex].isEmpty {
+            if session.record?.approvedAsIs != true && metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata(metadata) && metadata[.bibtex].isEmpty {
                 Toggle("Authorize public lookup & auto-match after saving", isOn: $autoMatchAfterSave)
                     .font(.callout)
                     .padding(.horizontal, 14).padding(.vertical, 6)

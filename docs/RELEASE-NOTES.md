@@ -1,5 +1,11 @@
 # Jungle (Research Library) release notes
 
+## 1.0.8 · 11 December 2026
+
+**Slides** now has its own category. Existing decks in Slides folders and unresolved managed copies in Slides collections appear under **Type → Slides**. Quit Jungle with **⌘Q** and reopen it after installing the update.
+
+Right-click an unpublished thesis and choose **Approve As Is** to clear its review reminder and pause automatic matching on this Mac. The PDF, library record and citation remain unchanged. Choose **Reopen Review** when you want to check again.
+
 ## 1.0.7 · 11 December 2026
 
 PDFs in folders named **Slides** now show just the title and speakers as document information. Jungle reads the first slide locally. Use **Type → Slides** to find decks. Previously synced PDFs use the new view automatically, and manually assigned types take precedence.

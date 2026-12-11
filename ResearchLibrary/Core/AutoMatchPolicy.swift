@@ -113,6 +113,7 @@ enum AutoMatchEngine {
     /// If `pdfURL` is provided for an existing record imported under an older app version, performs local-only
     /// read-only PDF evidence re-extraction when exact identifiers or authors are missing from saved metadata.
     static func match(item: Material, pdfURL: URL? = nil, catalog: PublicCatalog = PublicCatalog(), recheckExisting: Bool = false) async throws -> AutoMatchDecision {
+        if item.approvedAsIs { return .preserved(reason: "Approved as is on this Mac.") }
         var m = item.metadata
         if m.workflow == .analysis || PublicIdentifier.isInternalMetadata(m) {
             return .notRequired

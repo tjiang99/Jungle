@@ -123,7 +123,7 @@ struct MaterialDetail: View {
             case "Citation":
                 ScrollView {
                     let isMatching = model.matchingIDs.contains(item.id)
-                    let assessment = BibTeX.assess(item, isMatching: isMatching)
+                    let assessment = BibTeX.displayAssessment(item, isMatching: isMatching)
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(alignment: .center, spacing: 8) {
                             HStack(spacing: 5) {
@@ -148,7 +148,7 @@ struct MaterialDetail: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(assessment.summary).font(.headline)
                             Text(assessment.detail).font(.callout).foregroundStyle(.secondary)
-                            if assessment.status != .ready && assessment.status != .notRequired && assessment.status != .matching {
+                            if !assessment.nextAction.isEmpty && assessment.status != .ready && assessment.status != .notRequired && assessment.status != .matching {
                                 Text("Next step: " + assessment.nextAction).font(.callout)
                                 if item.metadata.kind == .publicNote || (item.metadata.kind == .report && item.metadata.cdsRecordURL != nil) {
                                     Text("For a public note, use Edit BibTeX to paste the CERN report citation. Check the authors, year, institution and report number. A journal or DOI is optional.")
@@ -156,6 +156,7 @@ struct MaterialDetail: View {
                                 }
                             }
                         }
+                        LocalReviewAction(model: model, item: item)
                         ForEach(assessment.warnings, id: \.self) { warning in
                             Label(warning, systemImage: "exclamationmark.triangle")
                                 .font(.callout).foregroundStyle(.orange)
@@ -210,7 +211,7 @@ struct MaterialDetail: View {
                         }
                         VStack(alignment: .leading, spacing: 4) {
                             let typeCaption = ["Material type", item.metadata.origins["type"]?.rawValue,
-                                               item.metadata.workflow != .slides && item.metadata.pendingFields?.contains("type") == true ? "Needs review" : nil]
+                                               item.metadata.workflow != .slides && !item.approvedAsIs && item.metadata.pendingFields?.contains("type") == true ? "Needs review" : nil]
                                 .compactMap { $0 }.joined(separator: " · ")
                             Text(typeCaption).font(.caption).foregroundStyle(.secondary)
                             HStack(spacing: 8) {
@@ -257,7 +258,9 @@ struct MaterialDetail: View {
                         if let name = item.originalName { value("Imported file", name) }
                         value("Added", item.imported.formatted())
                         value("Modified", item.modified.formatted())
-                        if item.metadata.workflow != .slides {
+                        if item.approvedAsIs {
+                            value("Metadata review", "Approved as is on this Mac")
+                        } else if item.metadata.workflow != .slides {
                             value("Metadata review", item.reviewReasons.isEmpty ? "Required fields reviewed" : item.reviewReasons.joined(separator: "\n"))
                             value("Citation", BibTeX.status(item))
                         }
@@ -294,7 +297,7 @@ struct MaterialDetail: View {
                 ForEach(availableTabs, id: \.self) { Text($0) }
             }.pickerStyle(.menu).labelsHidden().fixedSize().accessibilityIdentifier("detailTab")
             let isMatching = model.matchingIDs.contains(item.id)
-            let assessment = BibTeX.assess(item, isMatching: isMatching)
+            let assessment = BibTeX.displayAssessment(item, isMatching: isMatching)
             if item.metadata.workflow == .reference {
                 Button {
                     tab = "Citation"
@@ -314,7 +317,7 @@ struct MaterialDetail: View {
                     .foregroundStyle(citationColor(assessment.status))
                 }
                 .buttonStyle(.plain)
-                .help(assessment.summary + " — " + assessment.nextAction)
+                .help(assessment.nextAction.isEmpty ? assessment.detail : assessment.summary + " — " + assessment.nextAction)
                 .accessibilityIdentifier("citationStatusBadge")
             }
             Spacer(minLength: 4)
@@ -480,7 +483,7 @@ struct MaterialDetail: View {
         case .matching: return .blue
         case .needsReview: return .orange
         case .lookupFailed: return .red
-        case .notAuthorized, .notRequired: return .secondary
+        case .notAuthorized, .notRequired, .approvedAsIs: return .secondary
         }
     }
 
@@ -500,7 +503,7 @@ struct MaterialDetail: View {
     }
     private func scientificInformation(_ field: Field) -> some View {
         let label = [field.label, item.metadata.origins[field.rawValue]?.rawValue,
-                     item.metadata.pendingFields?.contains(field.rawValue) == true ? "Needs review" : nil].compactMap { $0 }.joined(separator: " · ")
+                     !item.approvedAsIs && item.metadata.pendingFields?.contains(field.rawValue) == true ? "Needs review" : nil].compactMap { $0 }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 3) {
             Text(label).font(.caption).foregroundStyle(.secondary)
             if item.metadata[field].isEmpty {
@@ -512,7 +515,7 @@ struct MaterialDetail: View {
     }
     private func information(_ field: Field) -> some View {
         let label = [field.label, item.metadata.origins[field.rawValue]?.rawValue,
-                     item.metadata.pendingFields?.contains(field.rawValue) == true ? "Needs review" : nil].compactMap { $0 }.joined(separator: " · ")
+                     !item.approvedAsIs && item.metadata.pendingFields?.contains(field.rawValue) == true ? "Needs review" : nil].compactMap { $0 }.joined(separator: " · ")
         return value(label, item.metadata[field].isEmpty ? "—" : item.metadata[field])
     }
     private func value(_ label: String, _ text: String) -> some View {

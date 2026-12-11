@@ -167,7 +167,7 @@ final class DirectorySync {
                 model.roots = roots
                 let authorized = items.filter { item in
                     previous[item.id] != .some(item.location) && item.location?.inRegisteredFolder != false && !item.deleted && item.metadata.publicLookupAllowed == true &&
-                    item.metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata(item.metadata) && BibTeX.assess(item).status != .ready
+                    item.canAutoMatch
                 }
                 if !authorized.isEmpty && model.matchingProgress == nil { model.startAutoMatch(authorized) }
                 self.configure(model)

@@ -168,7 +168,7 @@ struct RepairActions: View {
             Divider()
             Button("Fetch Missing Citations Online…") {
                 model.batchCitation = BatchCitationRequest(items: items)
-            }
+            }.disabled(!items.contains(where: \.canAutoMatch))
         }.disabled(items.isEmpty).accessibilityIdentifier("repairActions")
     }
 }

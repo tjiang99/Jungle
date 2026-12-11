@@ -45,6 +45,10 @@ Backups take a consistent SQLite online snapshot, run `integrity_check`, copy an
 
 ## Scientific identification and display
 
+Slides have a dedicated category. A saved Slides type overrides the legacy Other category for display. Unclassified managed PDFs with a whole Slides collection component can use the same in-memory cover projection as indexed PDFs. A pending placeholder from older imports does not override the folder rule.
+
+Local review decisions live in app preferences keyed by catalog and record UUID. Approval stores a SHA-256 digest of the PDF identity, bibliographic fields, ordered authors and provider evidence. The store checks this digest on load. Reading progress, tags, collections and note paths are independent. Changing a decision leaves schema v4 and the saved record untouched. The interface distinguishes approval from a verified match. Automatic matching skips approved rows, while export continues to use the original citation assessment.
+
 The Slides workflow derives from a material type using the existing schema-v4 fields. Finder path matching uses whole folder names. Staged imports carry the original folder decision. First-page PDF geometry and local OCR supply the title and ordered speaker candidates. For previously indexed records, the store caches extracted covers by content digest in memory and overlays eligible fields when reading. Unrelated edits restore the original stored fields before saving. Explicit material types and confirmed user text take precedence.
 
 CDS record links are optional metadata in the schema-v4 JSON record. The repository filter also reads existing Original URL values and confirmed BibTeX `url` fields. The cover classifier recognizes a unique LHCb-PUB number after checking internal and restricted headers. The citation generator uses `@techreport`, the institution and the standard `number` field for public notes. Automatic matching sends journal candidates for these notes to review.

@@ -19,6 +19,8 @@ On first launch, **Open or Create Permanent Library** opens the standard local c
 
 Jungle treats PDF decks in a Finder folder named **Slides** and its subfolders as slides. The name is case-insensitive. Use **Type → Slides** to see them together. For a deck elsewhere, select it and choose **Change Material Type → Slides**.
 
+After an update, quit Jungle with **⌘Q** and reopen it from Applications. Jungle groups existing decks under **Slides** automatically. Older managed copies with an unresolved type can also use their saved **Slides** collection path. Manual classifications take precedence.
+
 Jungle reads the first slide for the title and speakers, using local text recognition when needed. It shows the filename if the title is unclear and leaves an unknown speaker blank. Choose **Edit** for optional corrections. Slides skip citation matching, abstracts, bibliography exports and metadata review. Finder syncing and PDF search still work.
 
 Existing synced PDFs appear in this view on opening the catalog. Jungle keeps manual classifications and confirmed titles and authors. You can choose a different material type to override the folder rule.
@@ -60,6 +62,10 @@ For other CDS records, choose the type on the cover or record, such as **Thesis*
 
 ### Online matching and export
 
+For an unpublished thesis or another reference you want to keep unchanged, right-click the row and choose **Approve As Is**. You can also click the **Needs review** badge and choose **Approve As Is**. The row leaves the review queue, and Jungle pauses automatic matching. Your PDF, metadata, citation and proposed matches stay intact. The citation remains unverified.
+
+Jungle remembers this choice on this Mac. To resume checks when the work becomes available, right-click the reference in **All Materials** and choose **Reopen Review**. New bibliographic evidence or a different PDF also triggers a fresh assessment.
+
 Enable **Authorize public lookup & auto-match after saving** in the import editor only for material cleared for public lookup. For an existing reference, use **Citation → Authorize & Auto-Match**, or right-click the record for the same action. A group can be processed using **References → Authorize & Auto-Match Current View…**. Check the selection before granting permission. Internal and potentially confidential covers are checked locally. Recognized analysis notes stay out of **Needs review**.
 
 Reliable matches apply automatically. If two editions or works remain plausible, **Needs review** shows local PDF evidence and proposed online candidates. Compare authors, year, identifiers, edition and title. Choose **Accept**, **Compare & Choose Alternative…**, **Reject Proposals** or **Enter BibTeX Manually…** as appropriate. For a public record without an identifier, **Find Online…** accepts a title and author or collaboration. Use **Retry Auto-Match** after a provider failure.
@@ -85,7 +91,7 @@ Select a listed backup or use **Choose Backup Folder…** to select a complete e
 ## Move an existing library to Jungle
 
 1. In your existing catalog, note the active library path, create a verified backup (**File → Back Up or Restore Library… → Back Up Now**), then quit the previous app. Keep your verified snapshot, Finder PDFs, and an independent backup of your Obsidian vault.
-2. Install **Jungle.app** via `Jungle-1.0.5-macOS.pkg` (into `/Applications`) or extract `Jungle-1.0.5-macOS.zip` into a dedicated folder. For a first scratch inspection without reopening your remembered catalog, launch `./Jungle.app/Contents/MacOS/Jungle --temporary-library`.
+2. Install **Jungle.app** via `Jungle-1.0.8-macOS.pkg` (into `/Applications`) or extract `Jungle-1.0.8-macOS.zip` into a dedicated folder. For a first scratch inspection without reopening your remembered catalog, launch `./Jungle.app/Contents/MacOS/Jungle --temporary-library`.
 3. Because Jungle preserves the internal ResearchLibrary catalog format (schema v4), preference domain, and Application Support folder, launching **Jungle.app** normally reopens your existing permanent library without losing records, metadata, citation keys, reading states, or note associations. You can also test on a separate copy first using **File → Back Up or Restore Library… → Choose Backup Folder… → Restore as New Working Library**.
 4. Check **File → Library Health… → Test Obsidian Connection** to verify the active handlers for `researchlibrary://` and `jungle://`. If another build is still registered, choose **Use This App for Return Links…** in Jungle. Existing `researchlibrary://open` notes continue working without rewriting any Markdown files.
 5. **Rollback:** Quit Jungle, open your retained previous app (or check out the `v1.0` Git tag and rebuild), restore the pre-cutover snapshot into a separate working folder or reopen the pre-cutover catalog, and recheck the return-link handler in Library Health.

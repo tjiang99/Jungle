@@ -87,6 +87,9 @@ final class IdentificationTests: XCTestCase {
         let rows = try await store.records()
         let fresh = try XCTUnwrap(rows.first)
         XCTAssertEqual(fresh.metadata.kind, .slides)
+        XCTAssertEqual(fresh.metadata.category, .slides)
+        XCTAssertTrue(Scope.category(.slides).includes(fresh))
+        XCTAssertFalse(Scope.category(.other).includes(fresh))
         XCTAssertEqual(fresh.metadata.authors, ["A. Reader"])
         XCTAssertTrue(fresh.metadata[.doi].isEmpty)
         XCTAssertFalse(PDFExtraction.isSlideSource(shelf.appendingPathComponent("SlidesArchive/a.pdf")))
@@ -110,6 +113,9 @@ final class IdentificationTests: XCTestCase {
         XCTAssertEqual(slide.id, fresh.id)
         XCTAssertEqual(slide.revision, fresh.revision)
         XCTAssertEqual(slide.metadata.workflow, .slides)
+        XCTAssertEqual(slide.metadata.category, .slides)
+        XCTAssertTrue(CatalogFilters(type: "Slides").includes(slide))
+        XCTAssertFalse(CatalogFilters(type: "Unclassified").includes(slide))
         XCTAssertEqual(slide.metadata[.title], "Synthetic detector response")
         XCTAssertEqual(slide.metadata.authors, ["Manual Speaker"])
         XCTAssertEqual(BibTeX.assess(slide).status, .notRequired)
@@ -130,6 +136,41 @@ final class IdentificationTests: XCTestCase {
         XCTAssertEqual(manual.first?.metadata[.title], "Synthetic detector response")
         XCTAssertEqual(manual.first?.metadata.authors, ["Manual Speaker"])
         XCTAssertEqual(try Data(contentsOf: pdf), original)
+    }
+
+    func testSlideCategoryForOlderManagedCopiesAndSavedSlideTypes() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("JungleManagedSlides-" + UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        let url = try cover("Workshop", title: ["Synthetic optics study"], trailing: ["Ada Reader"])
+        defer { try? fm.removeItem(at: url) }
+        let store = try LibraryStore(root: root)
+        let draft = try await store.prepare(url)
+        var old = Metadata()
+        old.collections = ["Workshop/sLiDeS/Day 1"]
+        old[.type] = MaterialType.unclassified.rawValue
+        old[.category] = Category.other.rawValue
+        old.pendingFields = ["type"]
+        let id = try await store.insert(old, reading: .unread, draft: draft, confirmed: false)
+        let rows = try await store.records()
+        let deck = try XCTUnwrap(rows.first { $0.id == id })
+        XCTAssertEqual(deck.metadata.typeName, "Slides")
+        XCTAssertEqual(deck.metadata.category, .slides)
+        XCTAssertFalse(LibraryAttention.unclassified.includes(deck))
+        XCTAssertFalse(deck.canAutoMatch)
+        XCTAssertFalse(deck.canApproveAsIs)
+        XCTAssertEqual(deck.metadata[.title], "Synthetic optics study")
+        XCTAssertEqual(deck.storedSlideMetadata?[.type], "Unclassified")
+
+        var previous = Metadata()
+        previous[.type] = "Slides"
+        previous[.category] = "Other research materials"
+        XCTAssertEqual(previous.category, .slides)
+        XCTAssertEqual(previous[.category], "Other research materials")
+        previous.setManualMaterialType("Thesis")
+        XCTAssertEqual(previous.category, .publications)
+        XCTAssertEqual(previous.workflow, .reference)
     }
 
     func testInternalHeaderVariationsAndHistoricalLayout() {

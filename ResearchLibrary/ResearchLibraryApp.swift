@@ -52,7 +52,7 @@ struct ResearchLibraryApp: App {
                 }.disabled(unavailable || reviewable.isEmpty)
                 Button("Authorize & Auto-Match Current View…") {
                     workspace.batchCitation = BatchCitationRequest(items: reviewable)
-                }.disabled(unavailable || workspace.scope == .deleted || reviewable.isEmpty)
+                }.disabled(unavailable || workspace.scope == .deleted || !reviewable.contains(where: \.canAutoMatch))
                 Divider()
                 ExportActions(model: workspace).disabled(unavailable)
                 Divider()

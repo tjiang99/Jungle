@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 enum Field: String, CaseIterable, Identifiable {
@@ -178,14 +179,26 @@ struct Material: Identifiable, Equatable {
     var deleted = false
     var location: IndexedLocation?
     var sourceCollections: [String] = []
+    // Loaded from this Mac's preferences. Never encode a local review as verified metadata.
+    var approvedAsIs = false
     private(set) var storedSlideMetadata: Metadata?
     var collectionPaths: [String] { metadata.collections + sourceCollections }
 
     var needsSlideCover: Bool {
         if deleted { return false }
-        if metadata.origins["type"] == .manual { return metadata.kind == .slides }
-        guard let location, metadata.kind != .slides,
-              PDFExtraction.isSlideSource(location.rootURL.appendingPathComponent(location.relative)) else { return false }
+        // Legacy imports could mark a still-pending placeholder as user entered.
+        let pendingPlaceholder = metadata.kind == .unclassified && metadata.pendingFields?.contains("type") == true
+        if metadata.origins["type"] == .manual && !pendingPlaceholder { return metadata.kind == .slides }
+        guard metadata.kind != .slides else { return false }
+        if let location {
+            guard PDFExtraction.isSlideSource(location.rootURL.appendingPathComponent(location.relative)) else { return false }
+        } else {
+            // Older managed copies retained the collection path, but no Finder location.
+            guard pdfPath != nil, metadata.kind == .unclassified,
+                  collectionPaths.contains(where: { path in
+                      path.split(separator: "/").contains { String($0).caseInsensitiveCompare("Slides") == .orderedSame }
+                  }) else { return false }
+        }
         return metadata.kind == .unclassified || metadata.kind == .presentation || metadata.pendingFields?.contains("type") == true
     }
 
@@ -238,7 +251,35 @@ struct Material: Identifiable, Equatable {
         return title.isEmpty || (metadata.workflow != .slides && metadata.pendingFields?.contains("title") == true && TitleEvidence.rejected(title))
     }
 
+    var canApproveAsIs: Bool {
+        !deleted && metadata.workflow == .reference && BibTeX.assess(self).status != .ready
+    }
+
+    var canAutoMatch: Bool {
+        !approvedAsIs && !PublicIdentifier.isInternalMetadata(metadata) && canApproveAsIs
+    }
+
+    /// Only changes to the document or bibliographic evidence reopen a local approval.
+    /// Reading progress, file moves, tags and linked notes are independent.
+    func reviewFingerprint() throws -> String {
+        struct Evidence: Encodable {
+            let pdf: String?
+            let fields: [String: String]
+            let authors: [String]
+            let lookup: [String: String]
+        }
+        let fields = metadata.fields.filter {
+            !["notePath", "vault", "abstract", "summary"].contains($0.key)
+        }
+        let evidence = Evidence(pdf: location?.hash ?? hash, fields: fields, authors: metadata.authors,
+                                lookup: metadata.providerEvidence ?? [:])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return Data(SHA256.hash(data: try encoder.encode(evidence))).base64EncodedString()
+    }
+
     var needsCitationDecision: Bool {
+        guard !approvedAsIs else { return false }
         guard metadata.publicLookupAllowed == true || !metadata[.bibtex].isEmpty else { return false }
         guard metadata.workflow == .reference, !PublicIdentifier.isInternalMetadata(metadata) else { return false }
         let assessment = BibTeX.assess(self)
@@ -247,7 +288,7 @@ struct Material: Identifiable, Equatable {
 
     var reviewReasons: [String] {
         let m = metadata
-        if m.workflow == .slides { return [] }
+        if m.workflow == .slides || approvedAsIs { return [] }
         var checks: [(String, String, Bool)] = [("title", "Title", usesFilename), ("type", "Material type", m.kind == .unclassified)]
         if m.workflow == .analysis {
             checks = [("title", "Title", usesFilename)]

@@ -377,7 +377,7 @@ struct LibraryWindow: View {
                             if item.metadata.workflow != .slides && !item.metadata[.year].isEmpty { Text("·"); Text(item.metadata[.year]) }
                             Spacer(minLength: 4)
                             if item.metadata.workflow != .slides && item.usesFilename { Text("Unverified filename").lineLimit(1) }
-                            if item.metadata.workflow == .reference {
+                            if item.metadata.workflow == .reference && !item.approvedAsIs {
                                 let isMatching = model.matchingIDs.contains(item.id)
                                 if isMatching {
                                     ProgressView().controlSize(.mini).help("Matching online bibliographic records…")
@@ -431,7 +431,7 @@ struct LibraryWindow: View {
                 if model.scope != .deleted {
                     if model.selectionIDs.count > 1 {
                         let chosen = model.visible.filter { model.selectionIDs.contains($0.id) }
-                        let eligible = chosen.filter { $0.metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata($0.metadata) && BibTeX.assess($0).status != .ready }
+                        let eligible = chosen.filter(\.canAutoMatch)
                         if !eligible.isEmpty {
                             Button("Auto-Match (\(eligible.count))…") {
                                 model.batchCitation = BatchCitationRequest(items: eligible)
@@ -440,7 +440,7 @@ struct LibraryWindow: View {
                             .accessibilityIdentifier("batchFindReferences")
                         }
                     } else {
-                        if model.visible.contains(where: { !$0.deleted && $0.metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata($0.metadata) && BibTeX.assess($0).status != .ready }) {
+                        if model.visible.contains(where: \.canAutoMatch) {
                             Button { model.batchCitation = BatchCitationRequest(items:model.visible) } label: {
                                 ViewThatFits(in:.horizontal) {
                                     Text("Auto-Match…").fixedSize()
@@ -473,7 +473,7 @@ struct LibraryWindow: View {
         case .matching: return .blue
         case .needsReview: return .orange
         case .lookupFailed: return .red
-        case .notAuthorized, .notRequired: return .secondary
+        case .notAuthorized, .notRequired, .approvedAsIs: return .secondary
         }
     }
 }

@@ -49,7 +49,7 @@ struct CitationAuditSheet: View {
                 let counts = Dictionary(grouping:pairs,by:{ $0.1 }).mapValues(\.count)
                 let keys = Dictionary(uniqueKeysWithValues:pairs)
                 return source.map { item in
-                    let cite = BibTeX.assess(item)
+                    let cite = BibTeX.displayAssessment(item)
                     let duplicate = keys[item.id].map { (counts[$0] ?? 0) > 1 } ?? false
                     let text = ([cite.summary,cite.detail] + cite.warnings + (duplicate ? ["Duplicate key in selection"] : [])).joined(separator:" · ")
                     return Row(item:item,local:text)
@@ -59,7 +59,7 @@ struct CitationAuditSheet: View {
     }
 
     private func eligible(_ item: Material) -> Bool {
-        item.metadata.publicLookupAllowed == true && !PublicIdentifier.isInternalMetadata(item.metadata)
+        !item.approvedAsIs && item.metadata.publicLookupAllowed == true && !PublicIdentifier.isInternalMetadata(item.metadata)
     }
 
     private func verify() {

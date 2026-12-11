@@ -27,6 +27,8 @@ All reading, searching, OCR, and mathematical rendering operate completely offli
 - **Upgraded title correction:** Select text in the PDF reader (**Use as Title**) or drag a region for side-by-side PDF-text vs. on-device Vision OCR comparison, edit canonical inline TeX with live preview and syntax diagnostics, and preserve manual corrections across rescans, refreshes, and relaunches.
 - **Evidence-based automatic citation matching:** Optional multi-provider discovery across INSPIRE-HEP, Crossref, DataCite, arXiv, Open Library, and DOI resolution. Automatically accepts corroborated matches with valid BibTeX, routes ambiguous or conflicting editions to **Needs review** with side-by-side local vs. online evidence, and exports clean `.bib` files for selections, collections, Finder directories, or the whole library.
 - **CERN Document Server.** Filter across CDS records and cite an LHCb public note by its CERN report number. [Worked citation](docs/USER-GUIDE.md#cern-document-server-records)
+- **Slides.** Use **Type → Slides** to find decks from Slides folders. Jungle extracts the title and speakers locally and skips citation review.
+- **Unpublished work.** Right-click a reference and choose **Approve As Is** to pause reminders and automatic matching on this Mac. Choose **Reopen Review** when the work becomes available. The library record stays unchanged.
 - **Confidential analysis-note privacy:** Recognizes internal analysis notes (`LHCb-ANA-*`, `LHCb-INT-*`, draft placeholders) and keeps them strictly local and excluded from external lookup and citation review.
 - **Finder reconciliation & full-text search:** Index Finder directories in place or retain SHA-256-verified managed copies; reconcile moved, renamed, or revised PDFs; compare related versions; and search metadata, particle names (`Lambda_b`, `eta_c`), Unicode, TeX, and PDF pages locally via SQLite FTS5 (**⇧⌘F**).
 - **Bidirectional Obsidian integration:** Create or link Markdown notes with YAML identity metadata (`library_id`) and UUID-based return links (`researchlibrary://` and `jungle://`) that survive file renames and moves.
@@ -66,12 +68,12 @@ Jungle ships as a universal macOS binary (`arm64` Apple Silicon + `x86_64` Intel
    ```sh
    shasum -a 256 -c SHA256SUMS
    ```
-2. Open **`Jungle-1.0.7-macOS.pkg`** to install **`Jungle.app`** into `/Applications`.
+2. Open **`Jungle-1.0.8-macOS.pkg`** to install **`Jungle.app`** into `/Applications`.
    - The installer contains no privileged scripts or background services and never deletes existing `ResearchLibrary.app` installations, catalogs, PDFs, or Obsidian vaults.
 
 ### Option 2: Portable ZIP Archive (`.zip`)
 
-1. Verify `SHA256SUMS` and extract **`Jungle-1.0.7-macOS.zip`** into `/Applications` or a dedicated local folder.
+1. Verify `SHA256SUMS` and extract **`Jungle-1.0.8-macOS.zip`** into `/Applications` or a dedicated local folder.
 2. Launch **`Jungle.app`**.
 
 ### Updating an installed Jungle app
@@ -128,7 +130,7 @@ From a clean committed revision:
 zsh scripts/package-release.zsh
 ```
 
-Outputs `Jungle.app`, `Jungle-1.0.7-macOS.pkg`, `Jungle-1.0.7-macOS.zip`, `SHA256SUMS`, and `RELEASE-NOTES.md` in `build/Jungle-1.0.7/`. Set `DEVELOPER_ID_APP` and `DEVELOPER_ID_INSTALLER` in the environment if signing with Apple Developer ID certificates.
+Outputs `Jungle.app`, `Jungle-1.0.8-macOS.pkg`, `Jungle-1.0.8-macOS.zip`, `SHA256SUMS`, and `RELEASE-NOTES.md` in `build/Jungle-1.0.8/`. Set `DEVELOPER_ID_APP` and `DEVELOPER_ID_INSTALLER` in the environment if signing with Apple Developer ID certificates.
 
 *(Note: macOS CI builds and native UI tests require a macOS runner with Xcode installed.)*
 

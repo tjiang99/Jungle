@@ -17,7 +17,8 @@ The v1.0 development milestones and the v1.0.1 Jungle rebranding, audit, and dis
 | 1.0.5 | Add folders directly, follow individual PDFs at their Finder paths and remove entire collection branches. |
 | 1.0.6 | Filter CDS records across types and cite LHCb public notes by report number. |
 | 1.0.7 | Recognize slide decks in place and show title and speakers without citation or metadata review. |
+| 1.0.8 | Give Slides a separate category and let researchers approve unpublished references locally or reopen review. |
 
 ## After release
 
-The researcher can install `Jungle-1.0.5-macOS.pkg` (or extract `Jungle-1.0.5-macOS.zip`), open existing compatible catalogs seamlessly, inspect uncertain titles, confirm public-lookup permissions and publish the repository to GitLab after selecting a project license and reviewing historical milestone reports. Broader Intel/macOS hardware coverage, Apple Developer ID notarization (if distributing broadly to other Macs), and a full VoiceOver audit remain optional follow-up steps. [Installation, adoption and rollback](USER-GUIDE.md#move-an-existing-library-to-jungle) · [Release history](RELEASE-NOTES.md)
+The researcher can install `Jungle-1.0.8-macOS.pkg` (or extract `Jungle-1.0.8-macOS.zip`), open existing compatible catalogs seamlessly, inspect uncertain titles, confirm public-lookup permissions and publish the repository to GitLab after selecting a project license and reviewing historical milestone reports. Broader Intel/macOS hardware coverage, Apple Developer ID notarization (if distributing broadly to other Macs), and a full VoiceOver audit remain optional follow-up steps. [Installation, adoption and rollback](USER-GUIDE.md#move-an-existing-library-to-jungle) · [Release history](RELEASE-NOTES.md)

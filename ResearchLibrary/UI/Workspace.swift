@@ -272,15 +272,16 @@ final class Workspace: ObservableObject {
     /// Isolated preferences: honors RESEARCHLIBRARY_TEST_PREFERENCES in both Debug and Release builds,
     /// isolates hosted XCTest runs, and isolates experimental pre-release builds (e.g. 0.4.4-gemini)
     /// so experimental or test builds never clobber the stable v0.4.2 libraryLocation preference.
-    var preferences: UserDefaults {
-        if let suite = ProcessInfo.processInfo.environment["RESEARCHLIBRARY_TEST_PREFERENCES"],
-           let isolated = UserDefaults(suiteName: suite) { return isolated }
-        if NSClassFromString("XCTestCase") != nil,
-           let isolated = UserDefaults(suiteName: windowPreferenceName) { return isolated }
+    private var preferenceSuite: String? {
+        if let suite = ProcessInfo.processInfo.environment["RESEARCHLIBRARY_TEST_PREFERENCES"] { return suite }
+        if NSClassFromString("XCTestCase") != nil { return windowPreferenceName }
         if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-           version.contains("-"),
-           let isolated = UserDefaults(suiteName: "org.researchlibrary.ResearchLibrary.experimental") { return isolated }
-        return .standard
+           version.contains("-") { return "org.researchlibrary.ResearchLibrary.experimental" }
+        return nil
+    }
+
+    var preferences: UserDefaults {
+        preferenceSuite.flatMap(UserDefaults.init(suiteName:)) ?? .standard
     }
 
     var selected: Material? { visible.first { $0.id == selectedID } }
@@ -495,8 +496,9 @@ final class Workspace: ObservableObject {
             defer { busy = false }
             do {
                 let expected = isTemporary ? nil : (preferences.string(forKey: "identity." + url.standardizedFileURL.path) ?? pendingLink?.catalog)
+                let suite = preferenceSuite
                 let library = try await Task.detached(priority: .userInitiated) {
-                    try LibraryStore(root: url, allowUpgrade: allowUpgrade, allowCreate: allowCreate, expectedID: expected)
+                    try LibraryStore(root: url, allowUpgrade: allowUpgrade, allowCreate: allowCreate, expectedID: expected, reviewSuite: suite)
                 }.value
                 let recovered = try await library.recoverMoves()
                 let noteResults = try await library.reconcileNotes(createMissing:false)
@@ -651,7 +653,7 @@ final class Workspace: ObservableObject {
                 return id == other.metadata.identifier(key)
             }
         }.map(\.id) } ?? []
-        guard let record, !record.verified, record.metadata.workflow != .slides, let url = store?.pdfURL(for: record) else {
+        guard let record, !record.verified, !record.approvedAsIs, record.metadata.workflow != .slides, let url = store?.pdfURL(for: record) else {
             editor = EditorSession(matches: matches, record: record)
             return
         }
@@ -785,17 +787,29 @@ final class Workspace: ObservableObject {
         }
     }
 
+    func toggleLocalApproval(for item: Material) {
+        guard let store, !busy, item.canApproveAsIs, !matchingIDs.contains(item.id) else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await store.setLocalApproval(!item.approvedAsIs, for: item)
+                records = try await store.records()
+                if selectedID == item.id && !visible.contains(where: { $0.id == item.id }) {
+                    selectedID = visible.first?.id
+                }
+            } catch {
+                if let latest = try? await store.records() { records = latest }
+                message = error.localizedDescription
+            }
+        }
+    }
+
     // MARK: - Asynchronous Background Automatic Bibliographic Matching
 
     func startAutoMatch(_ items: [Material]) {
         guard let store else { return }
-        let eligible = items.filter { item in
-            !item.deleted &&
-            item.metadata.workflow == .reference &&
-            !PublicIdentifier.isInternalMetadata(item.metadata) &&
-            item.metadata.publicLookupAllowed == true &&
-            !(BibTeX.assess(item).status == .ready)
-        }
+        let eligible = items.filter { $0.canAutoMatch && $0.metadata.publicLookupAllowed == true }
         guard !eligible.isEmpty else {
             message = "No authorized unverified reference materials to match in this selection."
             return
@@ -863,7 +877,7 @@ final class Workspace: ObservableObject {
 
     func authorizeAndAutoMatch(_ items: [Material]) {
         guard let store, !busy else { return }
-        let refs = items.filter { !$0.deleted && $0.metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata($0.metadata) }
+        let refs = items.filter(\.canAutoMatch)
         guard !refs.isEmpty else {
             message = "Select at least one Reference material to authorize for public lookup."
             return

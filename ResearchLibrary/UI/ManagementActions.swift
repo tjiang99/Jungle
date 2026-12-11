@@ -23,6 +23,22 @@ struct CollectionBranch: Identifiable {
     }
 }
 
+struct LocalReviewAction: View {
+    @ObservedObject var model: Workspace
+    let item: Material
+
+    var body: some View {
+        if item.canApproveAsIs && !model.matchingIDs.contains(item.id) {
+            Button(item.approvedAsIs ? "Reopen Review" : "Approve As Is") {
+                model.toggleLocalApproval(for: item)
+            }
+            .help(item.approvedAsIs ? "Restore citation checks for this reference." :
+                    "Keep this reference unchanged and stop citation reminders on this Mac.")
+            .accessibilityIdentifier(item.approvedAsIs ? "reopenReview" : "approveAsIs")
+        }
+    }
+}
+
 struct ManagementActions: View {
     @ObservedObject var model: Workspace
     let items: [Material]
@@ -69,6 +85,9 @@ struct ManagementActions: View {
                     }
                 }
                 .accessibilityIdentifier("changeMaterialTypeMenu")
+                if items.count == 1, let item = items.first {
+                    LocalReviewAction(model: model, item: item)
+                }
                 let reviewable = items.filter { $0.metadata.workflow != .slides }
                 if !reviewable.isEmpty {
                     RepairActions(model: model, items: reviewable)
@@ -93,10 +112,10 @@ struct ManagementActions: View {
                         Button("Follow Original PDF…") { model.relinkPDF(item) }
                     }
                     if !item.metadata[.notePath].isEmpty { Button("Open Associated Note") { model.openNote(item) } }
-                    if item.metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata(item.metadata) {
-                        if item.metadata.publicLookupAllowed == true && BibTeX.assess(item).status != .ready {
+                    if item.canAutoMatch {
+                        if item.metadata.publicLookupAllowed == true {
                             Button("Auto-Match Citation") { model.startAutoMatch([item]) }
-                        } else if BibTeX.assess(item).status != .ready {
+                        } else {
                             Button("Authorize & Auto-Match") { model.authorizeAndAutoMatch([item]) }
                         }
                     }
@@ -116,13 +135,13 @@ struct ManagementActions: View {
                     }
                     Divider()
                 } else if items.count > 1 {
-                    let eligible = items.filter { $0.metadata.workflow == .reference && !PublicIdentifier.isInternalMetadata($0.metadata) && BibTeX.assess($0).status != .ready }
+                    let eligible = items.filter(\.canAutoMatch)
                     if !eligible.isEmpty {
                         Button("Authorize & Auto-Match (\(eligible.count))…") {
                             model.batchCitation = BatchCitationRequest(items: eligible)
                         }
                     }
-                    let authorized = items.filter { $0.metadata.workflow == .reference && $0.metadata.publicLookupAllowed == true && BibTeX.assess($0).status != .ready }
+                    let authorized = eligible.filter { $0.metadata.publicLookupAllowed == true }
                     if !authorized.isEmpty {
                         Button("Auto-Match Authorized (\(authorized.count))") {
                             model.startAutoMatch(authorized)

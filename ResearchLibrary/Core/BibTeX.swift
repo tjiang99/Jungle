@@ -7,6 +7,7 @@ enum CitationStatus: String, CaseIterable, Equatable {
     case lookupFailed = "Lookup failed"
     case notAuthorized = "Public lookup not authorized"
     case notRequired = "Not required"
+    case approvedAsIs = "Approved as is"
 
     var symbol: String {
         switch self {
@@ -16,6 +17,7 @@ enum CitationStatus: String, CaseIterable, Equatable {
         case .lookupFailed: return "wifi.exclamationmark"
         case .notAuthorized: return "lock.circle"
         case .notRequired: return "minus.circle"
+        case .approvedAsIs: return "checkmark.circle"
         }
     }
 }
@@ -426,8 +428,16 @@ enum BibTeX {
         return (citationKey, result)
     }
 
-    /// 5-level assessment mapped to the 6 clear workflow states:
-    /// Verified / Ready, Matching, Needs review, Lookup failed, Public lookup not authorized, Not required.
+    /// Local approval affects reminders only. Validation and export always use the underlying assessment.
+    static func displayAssessment(_ item: Material, isMatching: Bool = false) -> CitationAssessment {
+        let assessment = assess(item, isMatching: isMatching)
+        guard item.approvedAsIs, !isMatching else { return assessment }
+        return CitationAssessment(status: .approvedAsIs, reason: nil, summary: "Review complete on this Mac",
+            detail: "Jungle kept the original metadata and paused automatic matching. The citation remains unverified.",
+            nextAction: "", provenance: assessment.provenance, warnings: assessment.warnings,
+            isExportable: assessment.isExportable, needsUserDecision: false, pendingCandidates: [])
+    }
+
     static func assess(_ item: Material, isMatching: Bool = false) -> CitationAssessment {
         let m = item.metadata
         if m.workflow == .slides {

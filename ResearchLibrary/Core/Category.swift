@@ -3,6 +3,7 @@ import Foundation
 enum Category: String, CaseIterable, Identifiable, Codable {
     case publications = "Publications"
     case analysis = "Analysis notes"
+    case slides = "Slides"
     case other = "Other research materials"
     var id: Self { self }
     var types: [String] { MaterialType.allCases.filter { $0.category == self }.map(\.rawValue) }
@@ -20,6 +21,7 @@ enum MaterialType: String, CaseIterable, Identifiable {
         switch self {
         case .journal, .preprint, .thesis, .book, .chapter, .proceedings: return .publications
         case .analysis: return .analysis
+        case .slides: return .slides
         default: return .other
         }
     }
@@ -50,6 +52,8 @@ enum MaterialType: String, CaseIterable, Identifiable {
 
 extension Metadata {
     var category: Category {
+        // Slide records created in 1.0.7 still store the former catch-all category.
+        if self[.type] == MaterialType.slides.rawValue { return .slides }
         if let selected = Category(rawValue: self[.category]) { return selected }
         if let type = MaterialType.legacy(self[.type]) { return type.category }
         if [.doi, .arxiv, .journal, .bibtex].contains(where: { !self[$0].isEmpty }) { return .publications }
@@ -59,7 +63,11 @@ extension Metadata {
     var typeName: String {
         if let mapped = MaterialType.legacy(self[.type]) { return mapped.rawValue }
         if !self[.type].isEmpty { return self[.type] }
-        return category == .analysis ? MaterialType.analysis.rawValue : MaterialType.unclassified.rawValue
+        switch category {
+        case .analysis: return MaterialType.analysis.rawValue
+        case .slides: return MaterialType.slides.rawValue
+        default: return MaterialType.unclassified.rawValue
+        }
     }
     var kind: MaterialType { MaterialType(rawValue: typeName) ?? .other }
 

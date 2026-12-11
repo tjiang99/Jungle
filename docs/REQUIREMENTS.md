@@ -17,7 +17,7 @@ PDFs in a Slides directory or its descendants use a local title-and-speaker work
 Researchers can filter CERN Document Server records across material types, classify an LHCb public note, and cite the note by institution and report number. A repository deposit alone supplies no journal publication status or lookup permission.
 
 - Support indexed Finder directories, managed PDF imports and references without an attachment. Use a stable UUID per physical record and retain editable bibliographic fields, author order, collections, tags and reading state.
-- Distinguish **Analysis notes** and **Reference materials**. Retain secondary types such as book, thesis, journal article and preprint. Keep internal identifiers, revision and local document dates optional. Public lookup requires its own permission.
+- Distinguish **Analysis notes**, **Slides** and **Reference materials**. Keep slide decks separate from Unclassified in rows, filters and counts, including older managed copies with an unresolved type in a Slides collection. Retain secondary types such as book, thesis, journal article and preprint. Keep internal identifiers, revision and local document dates optional. Public lookup requires its own permission.
 - Prefer evidence from the printed title block. Preserve multiline text, Greek letters, scripts, charges and antiparticle notation. Recognize publication banners, draft placeholders, public report identifiers and internal note headers in context. Record the provenance of title candidates. Offer a labeled filename fallback and local correction for unresolved cases.
 - Support editing a title in TeX with live preview, selecting printed PDF text, and comparing a selected region with on-device OCR. Protect confirmed values and stable associations on reimport, repair or metadata refresh.
 - Display and edit abstracts as offline Markdown and TeX. Distinguish an untouched PDF extraction from a confirmed abstract when applying authorized metadata. Retain earlier personal summaries for read-only inspection. New research notes belong in the selected Obsidian vault.
@@ -30,6 +30,8 @@ Researchers can filter CERN Document Server records across material types, class
 - Keep catalog and file work responsive with large text PDFs and thousands of records.
 
 ## Citations
+
+- Allow a researcher to approve a reference as it stands and reopen the review later. Keep that decision on this Mac, preserve the original record and candidate evidence, suppress reminders and automatic matching, and keep citation validation and export checks in force.
 
 - Discover authorized public records by DOI, arXiv, ISBN, INSPIRE record, public report identifier, supported URL, or title and creator. Compare titles, creators, identifiers, editions and dates. Use authoritative provider metadata for accepted citations.
 - Automatically accept a sufficiently corroborated identity. Route ambiguous or conflicting references to **Needs review**. Distinguish in-progress work, failed lookups, missing authorization, internal documents and local title-quality concerns.

@@ -34,11 +34,15 @@ actor LibraryStore {
     nonisolated let root: URL
     var pendingStability: [String: (stamp: String, date: Date)] = [:]
     private var slideCovers: [String: Metadata] = [:]
+    private let reviewPreferences: UserDefaults
+    private let approvalKey: String?
     let db: SQLite
     private(set) var cleanupWarning: String?
     private static let columns = "id, metadata_json, reading, imported, modified, revision, verified, pdf_path, sha256, original_name"
 
-    init(root selected: URL, allowUpgrade: Bool = true, allowCreate: Bool = true, expectedID: String? = nil) throws {
+    init(root selected: URL, allowUpgrade: Bool = true, allowCreate: Bool = true, expectedID: String? = nil,
+         reviewSuite: String? = nil) throws {
+        reviewPreferences = reviewSuite.flatMap(UserDefaults.init(suiteName:)) ?? .standard
         let files = FileManager.default
         root = selected.resolvingSymlinksInPath().standardizedFileURL
         let database = root.appendingPathComponent("library.sqlite")
@@ -63,6 +67,9 @@ actor LibraryStore {
             }
         }
         try db.migrate(create: create, allowUpgrade: allowUpgrade)
+        approvalKey = try db.rows("SELECT value FROM catalog_settings WHERE key='catalog_id'") {
+            $0.text(0)
+        }.compactMap { $0 }.first.map { "approvedAsIs.v1." + $0 }
         for name in ["PDFs", "Exports", "Backups"] {
             try files.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
         }
@@ -91,7 +98,11 @@ actor LibraryStore {
         }
         for i in records.indices {
             let item = records[i]
-            guard item.needsSlideCover, let hash = item.location?.hash ?? item.hash else { continue }
+            guard item.needsSlideCover else { continue }
+            guard let hash = item.location?.hash ?? item.hash else {
+                records[i].showSlideCover(nil)
+                continue
+            }
             // Read older records without writing new metadata to the catalog.
             if !Task.isCancelled, slideCovers[hash] == nil, let url = pdfURL(for: item),
                let cover = try? PDFExtraction.inspect(url, slides: true).metadata,
@@ -100,7 +111,25 @@ actor LibraryStore {
             }
             records[i].showSlideCover(slideCovers[hash])
         }
+        if let approvalKey, let approvals = reviewPreferences.dictionary(forKey: approvalKey) as? [String: String] {
+            for i in records.indices {
+                guard let fingerprint = approvals[records[i].id.uuidString], records[i].canApproveAsIs else { continue }
+                records[i].approvedAsIs = try fingerprint == records[i].reviewFingerprint()
+            }
+        }
         return records
+    }
+
+    func setLocalApproval(_ approved: Bool, for item: Material) throws {
+        guard let approvalKey, let current = try records().first(where: { $0.id == item.id }),
+              current.revision == item.revision, current.canApproveAsIs,
+              try current.reviewFingerprint() == item.reviewFingerprint() else {
+            throw LibraryError.message("The reference changed. Select it again to review the current version.")
+        }
+        var approvals = reviewPreferences.dictionary(forKey: approvalKey) as? [String: String] ?? [:]
+        approvals[item.id.uuidString] = approved ? try current.reviewFingerprint() : nil
+        if approvals.isEmpty { reviewPreferences.removeObject(forKey: approvalKey) }
+        else { reviewPreferences.set(approvals, forKey: approvalKey) }
     }
 
     private static func decode(_ row: Statement) throws -> Material {
@@ -468,6 +497,7 @@ extension LibraryStore {
         guard let latest = try records().first(where:{ $0.id == item.id }), !latest.deleted, latest.revision == item.revision else {
             throw LibraryError.message("The record changed while matching. Review its current metadata and retry.")
         }
+        if latest.approvedAsIs { return latest }
         switch decision {
         case .autoAccept(var proposal, let reason):
             proposal = proposal.keepingSavedKey(latest.metadata)

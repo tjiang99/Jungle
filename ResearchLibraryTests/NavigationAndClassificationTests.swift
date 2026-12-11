@@ -98,6 +98,76 @@ final class NavigationAndClassificationTests: XCTestCase {
         XCTAssertEqual(p2.reading, .finished)
     }
 
+    func testLocalApprovalLeavesThesisUnchangedAndCanBeReopened() async throws {
+        let dir = try makeTempDir("Jungle-LocalReview")
+        let suite = "org.researchlibrary.tests." + UUID().uuidString
+        defer {
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let store = try LibraryStore(root: dir, reviewSuite: suite)
+        var m = Metadata()
+        m[.type] = MaterialType.thesis.rawValue
+        m[.title] = "Synthetic unpublished thesis"
+        m.authors = ["Ada Reader"]
+        m.pendingFields = ["title", "authors"]
+        m.publicLookupAllowed = true
+        m.providerEvidence = ["Last lookup status": "Needs review", "Last lookup reason": "No reliable match"]
+        let id = try await store.insert(m, reading: .reading, confirmed: false)
+        let second = try await store.insert(m, reading: .unread, confirmed: false)
+        let db = try SQLite(at: dir.appendingPathComponent("library.sqlite"), create: false)
+        func snapshot() throws -> [String] {
+            try db.rows("SELECT metadata_json,revision,modified,verified,reading FROM materials WHERE id=?", [id.uuidString]) {
+                row in (0...4).map { row.text(Int32($0)) ?? "" }.joined(separator: "|")
+            }
+        }
+        let original = try snapshot()
+        let before = try await store.records()
+        let thesis = try XCTUnwrap(before.first { $0.id == id })
+        XCTAssertTrue(thesis.needsCitationDecision)
+        try await store.setLocalApproval(true, for: thesis)
+        let reopened = try LibraryStore(root: dir, reviewSuite: suite)
+        let records = try await reopened.records()
+        let accepted = try XCTUnwrap(records.first { $0.id == id })
+        XCTAssertTrue(accepted.approvedAsIs)
+        XCTAssertFalse(accepted.verified)
+        XCTAssertEqual(accepted.metadata, thesis.metadata)
+        XCTAssertEqual(try snapshot(), original)
+        XCTAssertFalse(Scope.unreviewed.includes(accepted))
+        XCTAssertEqual(records.filter { Scope.unreviewed.includes($0) }.map(\.id), [second])
+        XCTAssertTrue(accepted.reviewReasons.isEmpty)
+        XCTAssertFalse(accepted.canAutoMatch)
+        XCTAssertTrue(BatchCitationRequest(items: [accepted]).items.isEmpty)
+        XCTAssertEqual(BibTeX.displayAssessment(accepted).status, .approvedAsIs)
+        XCTAssertFalse(BibTeX.displayAssessment(accepted).isExportable)
+        XCTAssertEqual(BibTeX.assess(accepted).status, .needsReview)
+        XCTAssertThrowsError(try BibTeX.exportBatch([accepted], explicitSelection: false)) {
+            XCTAssertTrue($0.localizedDescription.contains("No ready citations"))
+        }
+        guard case .preserved = try await AutoMatchEngine.match(item: accepted) else {
+            return XCTFail("An approved thesis must skip automatic matching")
+        }
+        try await reopened.setLocalApproval(false, for: accepted)
+        let restored = try await reopened.records()
+        XCTAssertTrue(try XCTUnwrap(restored.first { $0.id == id }).needsCitationDecision)
+        XCTAssertEqual(try snapshot(), original)
+
+        try await reopened.setLocalApproval(true, for: thesis)
+        try await reopened.update(thesis, metadata: thesis.metadata, reading: .finished, confirmReview: false)
+        let afterReading = try await reopened.records()
+        let read = try XCTUnwrap(afterReading.first { $0.id == id })
+        XCTAssertTrue(read.approvedAsIs)
+        var revised = read.metadata
+        revised[.doi] = "10.1234/now-available"
+        try await reopened.update(read, metadata: revised, reading: .finished, confirmReview: false)
+        let changed = try await reopened.records()
+        XCTAssertTrue(try XCTUnwrap(changed.first { $0.id == id }).needsCitationDecision)
+        do {
+            try await reopened.setLocalApproval(true, for: read)
+            XCTFail("A stale approval must be refused")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("changed")) }
+    }
+
     func testChangingToAnalysisNoteDisablesLookupClearsNeedsReviewAndPreservesOptionalBibTeX() async throws {
         let dir = try makeTempDir("RL-ToAnalysis")
         defer { try? FileManager.default.removeItem(at: dir) }

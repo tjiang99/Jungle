@@ -101,7 +101,7 @@ final class JungleAuditAndBrandingTests: XCTestCase {
         XCTAssertEqual(loaded.reading, .reading)
 
         // Verify User-Agent advertises Jungle and preserves ResearchLibrary compatibility token
-        XCTAssertTrue(PublicCatalog.userAgent.hasPrefix("Jungle/1.0.7"))
+        XCTAssertTrue(PublicCatalog.userAgent.hasPrefix("Jungle/1.0.8"))
         XCTAssertTrue(PublicCatalog.userAgent.contains("ResearchLibrary"))
 
         // Verify acceptance report header dynamically references Jungle (no stale v1.0-rc2)
