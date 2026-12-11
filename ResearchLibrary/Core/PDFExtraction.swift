@@ -10,7 +10,11 @@ struct Extraction {
 }
 
 enum PDFExtraction {
-    static func inspect(_ url: URL, originalName: String? = nil) throws -> Extraction {
+    static func isSlideSource(_ url: URL) -> Bool {
+        url.deletingLastPathComponent().pathComponents.contains { $0.caseInsensitiveCompare("Slides") == .orderedSame }
+    }
+
+    static func inspect(_ url: URL, originalName: String? = nil, slides: Bool? = nil) throws -> Extraction {
         guard let document = PDFDocument(url: url) else {
             throw LibraryError.message("PDFKit could not read this file. Choose a valid PDF.")
         }
@@ -18,6 +22,9 @@ enum PDFExtraction {
             throw LibraryError.message("This PDF requires a password. Import an unlocked copy.")
         }
         guard document.pageCount > 0 else { throw LibraryError.message("This PDF contains no readable pages.") }
+        if slides ?? isSlideSource(url) {
+            return try TitleEvidence.slideCover(document, filename: originalName ?? url.lastPathComponent)
+        }
         var result = Metadata()
         let attributes = document.documentAttributes ?? [:]
         if let author = clean(attributes[PDFDocumentAttribute.authorAttribute] as? String) {

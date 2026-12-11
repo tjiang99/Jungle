@@ -45,6 +45,8 @@ Backups take a consistent SQLite online snapshot, run `integrity_check`, copy an
 
 ## Scientific identification and display
 
+The Slides workflow derives from a material type using the existing schema-v4 fields. Finder path matching uses whole folder names. Staged imports carry the original folder decision. First-page PDF geometry and local OCR supply the title and ordered speaker candidates. For previously indexed records, the store caches extracted covers by content digest in memory and overlays eligible fields when reading. Unrelated edits restore the original stored fields before saving. Explicit material types and confirmed user text take precedence.
+
 CDS record links are optional metadata in the schema-v4 JSON record. The repository filter also reads existing Original URL values and confirmed BibTeX `url` fields. The cover classifier recognizes a unique LHCb-PUB number after checking internal and restricted headers. The citation generator uses `@techreport`, the institution and the standard `number` field for public notes. Automatic matching sends journal candidates for these notes to review.
 
 `PDFExtraction`, `FrontPageMetadata`, `TitleEvidence`, `ScientificText` and `DocumentIdentity` combine PDF attributes, opening-page geometry, text, script positions and on-device OCR. The extractor ranks candidate title blocks, retains short mathematical continuation lines, recognizes journal banners and checks internal markers before bibliographies. Public PAPER and CONF headers supply distinct evidence from internal ANA, INT and placeholder headers. A restricted-looking cover can block disclosure even when the record has a previously saved public identifier.

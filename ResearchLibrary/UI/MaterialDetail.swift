@@ -69,14 +69,14 @@ struct MaterialDetail: View {
                     .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Reading status, \(item.reading.rawValue)").accessibilityIdentifier("readingMenu")
                 }
                 ScientificTitle(value: item.displayTitle, size: 20).help(ScientificText.plainUnicode(item.displayTitle)).font(.title2.weight(.semibold)).lineLimit(3).textSelection(.enabled)
-                if item.usesFilename { Text("Filename fallback · check the printed title").font(.caption).foregroundStyle(.secondary) }
+                if item.metadata.workflow != .slides && item.usesFilename { Text("Filename fallback · check the printed title").font(.caption).foregroundStyle(.secondary) }
                 else if item.metadata.workflow == .analysis && item.metadata.pendingFields?.contains("title") == true {
                     Label("Printed title awaiting confirmation", systemImage:"text.magnifyingglass").font(.caption).foregroundStyle(.secondary)
                 }
-                let byline = (item.metadata.authors + [item.metadata[.year]]).filter { !$0.isEmpty }.joined(separator: " · ")
+                let byline = (item.metadata.authors + (item.metadata.workflow == .slides ? [] : [item.metadata[.year]])).filter { !$0.isEmpty }.joined(separator: " · ")
                 if !byline.isEmpty { Text(byline).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
 
-                if let site = URL(string: item.metadata[.website]), ["https","http"].contains(site.scheme?.lowercased() ?? ""), site.host != nil {
+                if item.metadata.workflow != .slides, let site = URL(string: item.metadata[.website]), ["https","http"].contains(site.scheme?.lowercased() ?? ""), site.host != nil {
                     Link("Original website", destination: site)
                 }
                 if !item.metadata[.notePath].isEmpty {
@@ -203,14 +203,14 @@ struct MaterialDetail: View {
             default:
                 ScrollView {
                     VStack(alignment: .leading, spacing: 13) {
-                        RepairActions(model: model, items: [item])
+                        if item.metadata.workflow != .slides { RepairActions(model: model, items: [item]) }
                         if !PublicIdentifier.isInternalMetadata(item.metadata) {
                             Button("Find Reference Online…") { model.lookupItem = item }
                                 .accessibilityIdentifier("fetchMetadata")
                         }
                         VStack(alignment: .leading, spacing: 4) {
                             let typeCaption = ["Material type", item.metadata.origins["type"]?.rawValue,
-                                               item.metadata.pendingFields?.contains("type") == true ? "Needs review" : nil]
+                                               item.metadata.workflow != .slides && item.metadata.pendingFields?.contains("type") == true ? "Needs review" : nil]
                                 .compactMap { $0 }.joined(separator: " · ")
                             Text(typeCaption).font(.caption).foregroundStyle(.secondary)
                             HStack(spacing: 8) {
@@ -229,21 +229,26 @@ struct MaterialDetail: View {
                                 .accessibilityIdentifier("metadataTabChangeType")
                             }
                         }
-                        if let record = item.metadata.cdsRecordURL {
-                            Link("CERN Document Server record", destination: record)
-                            if item.metadata[.journal].isEmpty && item.metadata[.publicationStatus].isEmpty {
-                                value("Journal publication", "Unconfirmed")
+                        if item.metadata.workflow == .slides {
+                            value("Title", item.displayTitle)
+                            if !item.metadata.authors.isEmpty { value("Authors / speakers", item.metadata.authors.joined(separator: "\n")) }
+                        } else {
+                            if let record = item.metadata.cdsRecordURL {
+                                Link("CERN Document Server record", destination: record)
+                                if item.metadata[.journal].isEmpty && item.metadata[.publicationStatus].isEmpty {
+                                    value("Journal publication", "Unconfirmed")
+                                }
                             }
-                        }
-                        scientificInformation(.title)
-                        if !item.metadata[.sourceTitle].isEmpty { scientificInformation(.sourceTitle) }
-                        if !item.metadata[.abstract].isEmpty {
-                            Text("Abstract").font(.headline)
-                            MarkdownPreview(source: item.metadata[.abstract]).frame(height: 185)
-                        }
-                        if !item.metadata.authors.isEmpty { value("Authors", item.metadata.authors.joined(separator: "\n")) }
-                        ForEach(metadataFields) {
-                            if ![Field.abstract, .summary].contains($0) && !item.metadata[$0].isEmpty { information($0) }
+                            scientificInformation(.title)
+                            if !item.metadata[.sourceTitle].isEmpty { scientificInformation(.sourceTitle) }
+                            if !item.metadata[.abstract].isEmpty {
+                                Text("Abstract").font(.headline)
+                                MarkdownPreview(source: item.metadata[.abstract]).frame(height: 185)
+                            }
+                            if !item.metadata.authors.isEmpty { value("Authors", item.metadata.authors.joined(separator: "\n")) }
+                            ForEach(metadataFields) {
+                                if ![Field.abstract, .summary].contains($0) && !item.metadata[$0].isEmpty { information($0) }
+                            }
                         }
                         if !item.metadata.collections.isEmpty { value("Collections", item.metadata.collections.joined(separator: ", ")) }
                         if !item.metadata.tags.isEmpty { value("Tags", item.metadata.tags.joined(separator: ", ")) }
@@ -252,11 +257,13 @@ struct MaterialDetail: View {
                         if let name = item.originalName { value("Imported file", name) }
                         value("Added", item.imported.formatted())
                         value("Modified", item.modified.formatted())
-                        value("Metadata review", item.reviewReasons.isEmpty ? "Required fields reviewed" : item.reviewReasons.joined(separator: "\n"))
-                        value("Citation", BibTeX.status(item))
+                        if item.metadata.workflow != .slides {
+                            value("Metadata review", item.reviewReasons.isEmpty ? "Required fields reviewed" : item.reviewReasons.joined(separator: "\n"))
+                            value("Citation", BibTeX.status(item))
+                        }
                         value("PDF", url == nil ? "Unavailable" : "Available")
                         value("Obsidian", item.metadata[.notePath].isEmpty ? "No linked note" : item.metadata[.notePath])
-                        if !item.metadata[.summary].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        if item.metadata.workflow != .slides && !item.metadata[.summary].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             DisclosureGroup("Legacy saved summary (read-only)") {
                                 Text(item.metadata[.summary]).font(.callout).textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
@@ -270,15 +277,21 @@ struct MaterialDetail: View {
             guard let target, target.document == item.id else { return }
             tab = target.page > 0 ? "PDF" : "Metadata"
         }
-        .onChange(of: item.metadata.workflow) { _, workflow in
-            if workflow == .analysis && item.metadata[.bibtex].isEmpty && tab == "Citation" { tab = "Metadata" }
+        .onChange(of: availableTabs) { _, tabs in
+            if !tabs.contains(tab) { tab = "Metadata" }
         }
+    }
+
+    private var availableTabs: [String] {
+        if item.metadata.workflow == .slides { return ["PDF", "Metadata"] }
+        if item.metadata.workflow == .analysis && item.metadata[.bibtex].isEmpty { return ["PDF", "Abstract", "Metadata"] }
+        return ["PDF", "Abstract", "Metadata", "Citation"]
     }
 
     private var detailActions: some View {
         HStack(spacing: 8) {
             Picker("View", selection: $tab) {
-                ForEach(item.metadata.workflow == .analysis && item.metadata[.bibtex].isEmpty ? ["PDF", "Abstract", "Metadata"] : ["PDF", "Abstract", "Metadata", "Citation"], id: \.self) { Text($0) }
+                ForEach(availableTabs, id: \.self) { Text($0) }
             }.pickerStyle(.menu).labelsHidden().fixedSize().accessibilityIdentifier("detailTab")
             let isMatching = model.matchingIDs.contains(item.id)
             let assessment = BibTeX.assess(item, isMatching: isMatching)
@@ -476,7 +489,7 @@ struct MaterialDetail: View {
         case .analysis: return "note.text"
         case .book, .chapter: return "book.closed"
         case .thesis: return "graduationcap"
-        case .presentation, .lecture: return "rectangle.on.rectangle"
+        case .presentation, .lecture, .slides: return "rectangle.on.rectangle"
         case .unclassified: return "questionmark.circle"
         default: return "doc.text"
         }

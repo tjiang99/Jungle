@@ -364,7 +364,7 @@ struct LibraryWindow: View {
                 List(model.visible, selection: $listSelection) { item in
                     VStack(alignment: .leading, spacing: 5) {
                         ScientificTitle(value: item.displayTitle, size: 13).font(.headline).lineLimit(2)
-                        let byline = ([item.metadata[.collaboration]].filter { !$0.isEmpty } + item.metadata.authors).joined(separator: " · ")
+                        let byline = item.metadata.displayAuthors.joined(separator: " · ")
                         if !byline.isEmpty { Text(byline).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
                         HStack(spacing: 5) {
                             Image(systemName: item.reading.symbol)
@@ -374,9 +374,9 @@ struct LibraryWindow: View {
                                 .foregroundStyle(item.metadata.kind == .unclassified ? .orange : .secondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
-                            if !item.metadata[.year].isEmpty { Text("·"); Text(item.metadata[.year]) }
+                            if item.metadata.workflow != .slides && !item.metadata[.year].isEmpty { Text("·"); Text(item.metadata[.year]) }
                             Spacer(minLength: 4)
-                            if item.usesFilename { Text("Unverified filename").lineLimit(1) }
+                            if item.metadata.workflow != .slides && item.usesFilename { Text("Unverified filename").lineLimit(1) }
                             if item.metadata.workflow == .reference {
                                 let isMatching = model.matchingIDs.contains(item.id)
                                 if isMatching {

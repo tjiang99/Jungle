@@ -12,6 +12,8 @@ Adding a folder must immediately synchronize its PDFs and all visible subdirecto
 
 ## Documents and metadata
 
+PDFs in a Slides directory or its descendants use a local title-and-speaker workflow. Discover new decks through existing folder and single-file imports. Show existing decks without a catalog conversion or duplicate records. Honor manual overrides, omit bibliographic lookup and review, and retain ordinary reading, folder, and search actions.
+
 Researchers can filter CERN Document Server records across material types, classify an LHCb public note, and cite the note by institution and report number. A repository deposit alone supplies no journal publication status or lookup permission.
 
 - Support indexed Finder directories, managed PDF imports and references without an attachment. Use a stable UUID per physical record and retain editable bibliographic fields, author order, collections, tags and reading state.

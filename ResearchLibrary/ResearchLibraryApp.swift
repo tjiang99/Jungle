@@ -44,14 +44,15 @@ struct ResearchLibraryApp: App {
                 Divider()
                 ManagementActions(model: workspace, items: workspace.visible.filter { workspace.selectionIDs.contains($0.id) }, shortcuts: true).disabled(unavailable)
                 Divider()
-                Button("Verify Citations in Current View…") { workspace.citationAudit = IdentificationRequest(items:workspace.visible) }
-                    .disabled(unavailable || workspace.scope == .deleted || workspace.visible.isEmpty)
+                let reviewable = workspace.visible.filter { $0.metadata.workflow != .slides }
+                Button("Verify Citations in Current View…") { workspace.citationAudit = IdentificationRequest(items:reviewable) }
+                    .disabled(unavailable || workspace.scope == .deleted || reviewable.isEmpty)
                 Button("Identify and Repair Current View…") {
-                    workspace.identificationRequest = IdentificationRequest(items:workspace.visible)
-                }.disabled(unavailable || workspace.visible.isEmpty)
+                    workspace.identificationRequest = IdentificationRequest(items:reviewable)
+                }.disabled(unavailable || reviewable.isEmpty)
                 Button("Authorize & Auto-Match Current View…") {
-                    workspace.batchCitation = BatchCitationRequest(items: workspace.visible)
-                }.disabled(unavailable || workspace.scope == .deleted || workspace.visible.isEmpty)
+                    workspace.batchCitation = BatchCitationRequest(items: reviewable)
+                }.disabled(unavailable || workspace.scope == .deleted || reviewable.isEmpty)
                 Divider()
                 ExportActions(model: workspace).disabled(unavailable)
                 Divider()

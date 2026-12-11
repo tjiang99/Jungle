@@ -496,7 +496,7 @@ extension LibraryStore {
                     throw LibraryError.message("Several notes claim this library_id.")
                 } else if !item.metadata[.notePath].isEmpty {
                     throw LibraryError.message("Linked note missing or its identity changed.")
-                } else if createMissing, mapping.automatic, location.state == .present {
+                } else if createMissing, mapping.automatic, location.state == .present, item.metadata.workflow != .slides {
                     try associatedNote(item, action: .create)
                     // Subsequent candidates must see files just created in this pass.
                     inventories.removeValue(forKey: mapping.vault)

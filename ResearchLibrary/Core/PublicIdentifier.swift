@@ -18,7 +18,7 @@ struct PublicIdentifier: Hashable {
     }
 
     static func isInternalMetadata(_ m: Metadata) -> Bool {
-        if m.identification?.restrictsLookup == true || m.workflow == .analysis || m.category == .analysis || m.kind == .analysis || !m[.noteID].isEmpty { return true }
+        if m.identification?.restrictsLookup == true || m.workflow != .reference || m.category == .analysis || m.kind == .analysis || !m[.noteID].isEmpty { return true }
         if TitleEvidence.internalID(m[.reportNumber]) != nil { return true }
         return TitleEvidence.matches([m[.title], m[.reportNumber], m[.type]].joined(separator: " "),
                                      #"(?i)\b(?:internal (?:analysis |research )?note|analysis note|LHCb-(?:ANA|INT)-)"#)

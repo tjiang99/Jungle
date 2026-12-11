@@ -1,5 +1,9 @@
 # Jungle (Research Library) release notes
 
+## 1.0.7 · 11 December 2026
+
+PDFs in folders named **Slides** now show just the title and speakers as document information. Jungle reads the first slide locally. Use **Type → Slides** to find decks. Previously synced PDFs use the new view automatically, and manually assigned types take precedence.
+
 ## 1.0.6 · 2 December 2026
 
 Use **Repository → CERN Document Server** to find CDS records. Jungle recognizes LHCb public-note covers and generates report citations with the CERN report number. In **Citation → Edit BibTeX…**, saving a corrected report entry confirms that entry and clears the corresponding citation review. [Example CERN record](https://cds.cern.ch/record/2042173)

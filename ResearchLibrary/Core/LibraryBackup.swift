@@ -92,7 +92,7 @@ extension LibraryStore {
     }
     func setPublicLookup(_ items: [Material], allowed: Bool) throws {
         try db.transaction {
-            for item in items {
+            for item in items where !allowed || item.metadata.workflow != .slides {
                 var metadata = item.metadata
                 metadata.publicLookupAllowed = allowed
                 try update(item, metadata: metadata, reading: item.reading, confirmReview: false)

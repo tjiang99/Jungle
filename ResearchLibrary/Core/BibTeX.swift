@@ -369,6 +369,7 @@ enum BibTeX {
     }
 
     static func generateEntry(from m: Metadata, fallbackID: UUID? = nil, allowPending: Bool = false) throws -> (key: String, source: String) {
+        guard m.workflow != .slides else { throw LibraryError.message("Slides are excluded from bibliography generation.") }
         func value(_ field: Field) -> String {
             (!allowPending && m.pendingFields?.contains(field.rawValue) == true) ? "" : m[field]
         }
@@ -429,6 +430,11 @@ enum BibTeX {
     /// Verified / Ready, Matching, Needs review, Lookup failed, Public lookup not authorized, Not required.
     static func assess(_ item: Material, isMatching: Bool = false) -> CitationAssessment {
         let m = item.metadata
+        if m.workflow == .slides {
+            return CitationAssessment(status: .notRequired, reason: nil, summary: "Not required for slides",
+                detail: "Jungle keeps the title and speakers for slides.", nextAction: "", provenance: nil,
+                warnings: [], isExportable: false, needsUserDecision: false, pendingCandidates: [])
+        }
         if m.workflow == .analysis && m[.bibtex].isEmpty {
             return CitationAssessment(
                 status: .notRequired,
@@ -772,7 +778,7 @@ enum BibTeX {
 
     /// Strict export (preserves compatibility with existing tests; library/collection exports include all Reference workflow records).
     static func export(_ records: [Material], explicitSelection: Bool) throws -> String {
-        let items = records.filter { explicitSelection || ($0.metadata.workflow == .reference && !$0.deleted) }
+        let items = records.filter { $0.metadata.workflow != .slides && (explicitSelection || ($0.metadata.workflow == .reference && !$0.deleted)) }
         guard !items.isEmpty else { throw LibraryError.message("There are no eligible references to export.") }
         var keys = Set<String>()
         let sources: [String] = try items.map { item in
@@ -790,7 +796,7 @@ enum BibTeX {
     /// Resilient library/collection/selection export: exports all ready citations, resolves key collisions cleanly,
     /// and reports any skipped/incomplete records instead of aborting the whole export on one unreviewed paper.
     static func exportBatch(_ records: [Material], explicitSelection: Bool, resolveCollisions: Bool = true) throws -> BibTeXExportResult {
-        let eligible = records.filter { explicitSelection || ($0.metadata.workflow == .reference && !$0.deleted) }
+        let eligible = records.filter { $0.metadata.workflow != .slides && (explicitSelection || ($0.metadata.workflow == .reference && !$0.deleted)) }
         guard !eligible.isEmpty else { throw LibraryError.message("There are no eligible references to export.") }
         var usedKeys = Set<String>()
         var sources: [String] = []

@@ -73,7 +73,7 @@ enum Origin: String, Codable {
 }
 
 enum Workflow: String, Codable, CaseIterable {
-    case analysis = "Analysis notes", reference = "Reference materials"
+    case analysis = "Analysis notes", reference = "Reference materials", slides = "Slides"
 }
 
 struct Metadata: Codable, Equatable {
@@ -105,8 +105,13 @@ struct Metadata: Codable, Equatable {
     var publicLookupAllowed: Bool?
     var providerEvidence: [String: String]?
     var workflow: Workflow {
-        workflowOverride ?? (identification?.disposition == .internalNote || category == .analysis || kind == .analysis || !self[.noteID].isEmpty ||
+        if kind == .slides { return .slides }
+        return workflowOverride ?? (identification?.disposition == .internalNote || category == .analysis || kind == .analysis || !self[.noteID].isEmpty ||
             TitleEvidence.internalID(self[.reportNumber]) != nil ? .analysis : .reference)
+    }
+    var displayAuthors: [String] {
+        if workflow == .slides || self[.collaboration].isEmpty { return authors }
+        return [self[.collaboration]] + authors
     }
     var acknowledgedMissing: Set<String>?
     var titleCandidates: [TitleCandidate]?
@@ -173,7 +178,55 @@ struct Material: Identifiable, Equatable {
     var deleted = false
     var location: IndexedLocation?
     var sourceCollections: [String] = []
+    private(set) var storedSlideMetadata: Metadata?
     var collectionPaths: [String] { metadata.collections + sourceCollections }
+
+    var needsSlideCover: Bool {
+        if deleted { return false }
+        if metadata.origins["type"] == .manual { return metadata.kind == .slides }
+        guard let location, metadata.kind != .slides,
+              PDFExtraction.isSlideSource(location.rootURL.appendingPathComponent(location.relative)) else { return false }
+        return metadata.kind == .unclassified || metadata.kind == .presentation || metadata.pendingFields?.contains("type") == true
+    }
+
+    mutating func showSlideCover(_ cover: Metadata?) {
+        storedSlideMetadata = metadata
+        if metadata.kind != .slides {
+            metadata[.type] = MaterialType.slides.rawValue
+            metadata[.category] = MaterialType.slides.category.rawValue
+            metadata.origins["type"] = .candidate
+            metadata.origins["category"] = .candidate
+        }
+        metadata.publicLookupAllowed = false
+        guard let cover else { return }
+        for key in ["title", "authors"] {
+            let old = RepairProposal.value(key, in: metadata)
+            guard RepairProposal.isRepairableField(key, old: old, in: metadata),
+                  metadata.acknowledgedMissing?.contains(key) != true else { continue }
+            if key == "authors" { metadata.authors = cover.authors }
+            else { metadata[.title] = cover[.title] }
+            metadata.origins[key] = cover.origins[key]
+            if cover.populatedKeys.contains(key) { metadata.pendingFields = (metadata.pendingFields ?? []).union([key]) }
+            else { metadata.pendingFields?.remove(key) }
+        }
+    }
+
+    // Saving a reading state, tag or note link must not commit a derived cover.
+    func restoreUneditedSlideFields(in updated: inout Metadata) {
+        guard let saved = storedSlideMetadata else { return }
+        if updated[.type] == metadata[.type] && updated.origins["type"] != .manual {
+            updated.publicLookupAllowed = saved.publicLookupAllowed
+        }
+        for key in ["title", "authors", "type", "category"] {
+            guard RepairProposal.value(key, in: updated) == RepairProposal.value(key, in: metadata),
+                  updated.origins[key] == metadata.origins[key] else { continue }
+            if key == "authors" { updated.authors = saved.authors }
+            else { updated.fields[key] = saved.fields[key] }
+            updated.origins[key] = saved.origins[key]
+            if saved.pendingFields?.contains(key) == true { updated.pendingFields?.insert(key) }
+            else { updated.pendingFields?.remove(key) }
+        }
+    }
 
     var displayTitle: String {
         let title = metadata[.title].trimmingCharacters(in: .whitespacesAndNewlines)
@@ -182,7 +235,7 @@ struct Material: Identifiable, Equatable {
 
     var usesFilename: Bool {
         let title = metadata[.title].trimmingCharacters(in: .whitespacesAndNewlines)
-        return title.isEmpty || (metadata.pendingFields?.contains("title") == true && TitleEvidence.rejected(title))
+        return title.isEmpty || (metadata.workflow != .slides && metadata.pendingFields?.contains("title") == true && TitleEvidence.rejected(title))
     }
 
     var needsCitationDecision: Bool {
@@ -194,6 +247,7 @@ struct Material: Identifiable, Equatable {
 
     var reviewReasons: [String] {
         let m = metadata
+        if m.workflow == .slides { return [] }
         var checks: [(String, String, Bool)] = [("title", "Title", usesFilename), ("type", "Material type", m.kind == .unclassified)]
         if m.workflow == .analysis {
             checks = [("title", "Title", usesFilename)]

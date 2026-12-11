@@ -42,6 +42,96 @@ final class IdentificationTests: XCTestCase {
         }
     }
 
+    func testSlideCoverPrefersPrintedTitleAndSpeakersAndIgnoresReferences() throws {
+        let url = try cover("Physics working group meeting", title: ["Calibration of synthetic", "photon samples"],
+                            trailing: ["Presented by Ada Lovelace, Li Ming and Éva Noël (CERN)",
+                                       "Example University", "12 December 2025", "Abstract",
+                                       "DOI: 10.1234/irrelevant", "arXiv:2001.00001"])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let m = try PDFExtraction.inspect(url, slides: true).metadata
+        XCTAssertEqual(m.kind, .slides)
+        XCTAssertEqual(m[.title], "Calibration of synthetic photon samples")
+        XCTAssertEqual(m.authors, ["Ada Lovelace", "Li Ming", "Éva Noël"])
+        XCTAssertEqual(m.populatedKeys, ["type", "category", "title", "authors"])
+        XCTAssertEqual(m.origins["title"], .layout)
+        XCTAssertEqual(m.origins["authors"], .layout)
+        XCTAssertTrue(PublicIdentifier.options(m, includePending: true).isEmpty)
+        XCTAssertThrowsError(try BibTeX.generateEntry(from: m, allowPending: true))
+        let anonymous = try cover("CERN", title: ["Synthetic detector performance"],
+                                  trailing: ["Example University", "15 September 2024", "Abstract"])
+        defer { try? FileManager.default.removeItem(at: anonymous) }
+        let unknown = try PDFExtraction.inspect(anonymous, slides: true).metadata
+        XCTAssertTrue(unknown.authors.isEmpty)
+    }
+
+    func testSlideFolderAndExistingRecordsNeedNoReviewOrCatalogRewrite() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("JungleSlides-" + UUID().uuidString)
+        let shelf = root.appendingPathComponent("Research")
+        let slides = shelf.appendingPathComponent("Slides/Session")
+        let library = root.appendingPathComponent("Library")
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: slides, withIntermediateDirectories: true)
+        try fm.createDirectory(at: library, withIntermediateDirectories: true)
+        let temp = try cover("Workshop presentation", title: ["Synthetic detector response"],
+                             trailing: ["A. Reader", "Example University", "Abstract", "DOI: 10.1111/example"])
+        defer { try? fm.removeItem(at: temp) }
+        let pdf = slides.appendingPathComponent("sample.pdf")
+        try fm.copyItem(at: temp, to: pdf)
+        let original = try Data(contentsOf: pdf)
+        let store = try LibraryStore(root: library)
+        let draft = try await store.prepare(pdf, followOriginal: true)
+        XCTAssertEqual(draft.extraction.metadata.kind, .slides)
+        let id = try await store.register(shelf)
+        try await store.syncRoot(id)
+        let rows = try await store.records()
+        let fresh = try XCTUnwrap(rows.first)
+        XCTAssertEqual(fresh.metadata.kind, .slides)
+        XCTAssertEqual(fresh.metadata.authors, ["A. Reader"])
+        XCTAssertTrue(fresh.metadata[.doi].isEmpty)
+        XCTAssertFalse(PDFExtraction.isSlideSource(shelf.appendingPathComponent("SlidesArchive/a.pdf")))
+        let db = try SQLite(at: library.appendingPathComponent("library.sqlite"), create: false)
+        var old = Metadata()
+        old[.type] = MaterialType.preprint.rawValue
+        old[.title] = "Old proposed heading"
+        old[.abstract] = "Unconfirmed legacy text"
+        old.authors = ["Manual Speaker"]
+        old.origins["authors"] = .manual
+        old.pendingFields = ["title", "type", "abstract"]
+        old.publicLookupAllowed = true
+        old.providerEvidence = ["Last lookup status": "Needs review"]
+        let raw = String(decoding: try JSONEncoder().encode(old), as: UTF8.self)
+        try db.execute("UPDATE materials SET metadata_json=? WHERE id=?", [raw, fresh.id.uuidString])
+        let reopened = try LibraryStore(root: library)
+        try await reopened.syncRoot(id)
+        let existing = try await reopened.records()
+        XCTAssertEqual(existing.count, 1)
+        let slide = try XCTUnwrap(existing.first)
+        XCTAssertEqual(slide.id, fresh.id)
+        XCTAssertEqual(slide.revision, fresh.revision)
+        XCTAssertEqual(slide.metadata.workflow, .slides)
+        XCTAssertEqual(slide.metadata[.title], "Synthetic detector response")
+        XCTAssertEqual(slide.metadata.authors, ["Manual Speaker"])
+        XCTAssertEqual(BibTeX.assess(slide).status, .notRequired)
+        XCTAssertTrue(slide.reviewReasons.isEmpty)
+        XCTAssertFalse(Scope.unreviewed.includes(slide))
+        XCTAssertFalse(LibraryAttention.allCases.contains { $0.includes(slide) })
+        XCTAssertEqual(try db.rows("SELECT metadata_json FROM materials") { $0.text(0)! }, [raw])
+        try await reopened.update(slide, metadata: slide.metadata, reading: .finished, confirmReview: false)
+        let saved = try db.rows("SELECT metadata_json FROM materials") { $0.text(0)! }
+        XCTAssertEqual(try JSONDecoder().decode(Metadata.self, from: Data(saved[0].utf8)), old)
+        let latest = try await reopened.records()
+        try await reopened.setMaterialType(latest, to: MaterialType.lecture.rawValue)
+        let corrected = try await reopened.records()
+        XCTAssertEqual(corrected.first?.metadata.kind, .lecture)
+        try await reopened.setMaterialType(corrected, to: MaterialType.slides.rawValue)
+        let manual = try await reopened.records()
+        XCTAssertEqual(manual.first?.metadata.origins["type"], .manual)
+        XCTAssertEqual(manual.first?.metadata[.title], "Synthetic detector response")
+        XCTAssertEqual(manual.first?.metadata.authors, ["Manual Speaker"])
+        XCTAssertEqual(try Data(contentsOf: pdf), original)
+    }
+
     func testInternalHeaderVariationsAndHistoricalLayout() {
         for header in ["LhCb : iNt / 2024 / 017", "LHC8–ANA–2O2X–0YY", "LHCb 2003-091", "LHCb-ANA-20XX-YYY"] {
             XCTAssertNotNil(TitleEvidence.internalID(header), header)

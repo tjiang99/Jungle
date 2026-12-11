@@ -55,7 +55,8 @@ extension DocumentIdentity {
             if item.pdfPath != nil || item.location != nil { throw DisclosureError.unavailable }
             return m
         }
-        let extracted = try PDFExtraction.inspect(pdf, originalName: item.originalName).metadata
+        let extracted = try PDFExtraction.inspect(pdf, originalName: item.originalName,
+                                                   slides: m.origins["type"] == .manual ? false : nil).metadata
         guard !PublicIdentifier.isInternalMetadata(extracted) else { throw DisclosureError.restricted }
         m.identification = extracted.identification
         for field in [Field.doi, .arxiv, .isbn, .reportNumber, .edition, .collaboration] where m[field].isEmpty {

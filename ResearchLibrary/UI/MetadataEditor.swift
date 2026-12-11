@@ -59,7 +59,7 @@ struct MetadataEditor: View {
                     }
                 } else { form }
             }
-            if session.record?.verified == false {
+            if session.record?.verified == false && metadata.workflow != .slides {
                 HStack {
                     Text("Awaiting metadata review").foregroundStyle(.secondary)
                     Spacer()
@@ -132,7 +132,7 @@ struct MetadataEditor: View {
                                 }
                             }
                             HStack(spacing: 10) {
-                                if !metadata[.sourceTitle].isEmpty && metadata[.title] != metadata[.sourceTitle] {
+                                if metadata.workflow != .slides && !metadata[.sourceTitle].isEmpty && metadata[.title] != metadata[.sourceTitle] {
                                     Button("Restore Provider Title") {
                                         metadata[.title] = metadata[.sourceTitle]
                                         keepPending.remove("title")
@@ -145,7 +145,7 @@ struct MetadataEditor: View {
                                 }
                             }
                         }
-                        if let candidates = session.evidence?.metadata.titleCandidates ?? metadata.titleCandidates, !candidates.isEmpty {
+                        if metadata.workflow != .slides, let candidates = session.evidence?.metadata.titleCandidates ?? metadata.titleCandidates, !candidates.isEmpty {
                             DisclosureGroup("Title candidates") {
                                 ForEach(candidates) { c in
                                     Button { metadata[.title] = c.text; keepPending.remove("title") } label: {
@@ -160,7 +160,7 @@ struct MetadataEditor: View {
                         if metadata.workflow == .analysis {
                             lines("Authors (optional)", value: $authors, hint: "One name per line")
                         } else {
-                            let people = [.lecture, .presentation].contains(metadata.kind) ? "Authors / speakers" : "Authors"
+                            let people = [.lecture, .presentation, .slides].contains(metadata.kind) ? "Authors / speakers" : "Authors"
                             lines(people, value: $authors, hint: "One name per line", source: session.metadata.origins["authors"])
                         }
                         if metadata.workflow == .analysis {
@@ -280,7 +280,8 @@ struct MetadataEditor: View {
         }
     }
     private var sections: [String] {
-        metadata.workflow == .analysis ? (section == "Citation" ? ["Reference", "Abstract", "Citation", "Organize", "Review"] : ["Reference", "Abstract", "Organize", "Review"]) : ["Reference", "Publication", "Abstract", "Citation", "Organize", "Review"]
+        if metadata.workflow == .slides { return ["Reference", "Organize"] }
+        return metadata.workflow == .analysis ? (section == "Citation" ? ["Reference", "Abstract", "Citation", "Organize", "Review"] : ["Reference", "Abstract", "Organize", "Review"]) : ["Reference", "Publication", "Abstract", "Citation", "Organize", "Review"]
     }
 
     private var typePicker: some View {
@@ -363,7 +364,7 @@ struct MetadataEditor: View {
             section = metadata.workflow == .analysis ? "Reference" : "Publication"
             return
         }
-        if !metadata[.year].isEmpty, metadata[.year].range(of: #"^[0-9]{4}$"#, options: .regularExpression) == nil {
+        if metadata.workflow != .slides, !metadata[.year].isEmpty, metadata[.year].range(of: #"^[0-9]{4}$"#, options: .regularExpression) == nil {
             model.editingError = "Enter a four-digit year or leave it blank."
             section = "Reference"
             return
@@ -372,6 +373,10 @@ struct MetadataEditor: View {
             text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         }
         metadata.authors = entries(authors)
+        if metadata.workflow == .slides {
+            if metadata.authors != session.metadata.authors { keepPending.remove("authors") }
+            if metadata[.title] != session.metadata[.title] { keepPending.remove("title") }
+        }
         metadata.collections = NSOrderedSet(array: entries(collections)).array.compactMap { $0 as? String }
         metadata.tags = NSOrderedSet(array: entries(tags)).array.compactMap { $0 as? String }
         if metadata[.type] != session.metadata[.type] {

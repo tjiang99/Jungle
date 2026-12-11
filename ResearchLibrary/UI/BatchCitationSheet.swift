@@ -3,6 +3,10 @@ import SwiftUI
 struct BatchCitationRequest: Identifiable {
     let id = UUID()
     let items: [Material]
+
+    init(items: [Material]) {
+        self.items = items.filter { $0.metadata.workflow != .slides }
+    }
 }
 
 struct BatchCitationSheet: View {

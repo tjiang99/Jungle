@@ -33,6 +33,7 @@ final class ImportDraft {
 actor LibraryStore {
     nonisolated let root: URL
     var pendingStability: [String: (stamp: String, date: Date)] = [:]
+    private var slideCovers: [String: Metadata] = [:]
     let db: SQLite
     private(set) var cleanupWarning: String?
     private static let columns = "id, metadata_json, reading, imported, modified, revision, verified, pdf_path, sha256, original_name"
@@ -75,7 +76,7 @@ actor LibraryStore {
         let aliases = try researchRoots().flatMap { folder in
             folder.collectionAliases.map { (folder.url.appendingPathComponent($0.key), $0.value) }
         }
-        return try db.rows("SELECT \(Self.columns),deleted FROM materials ORDER BY imported DESC, id") { row in
+        var records = try db.rows("SELECT \(Self.columns),deleted FROM materials ORDER BY imported DESC, id") { row in
             var item = try Self.decode(row)
             item.location = locations[item.id]
             if let loc = item.location, loc.inRegisteredFolder, !aliases.isEmpty {
@@ -88,6 +89,18 @@ actor LibraryStore {
             }
             return item
         }
+        for i in records.indices {
+            let item = records[i]
+            guard item.needsSlideCover, let hash = item.location?.hash ?? item.hash else { continue }
+            // Read older records without writing new metadata to the catalog.
+            if !Task.isCancelled, slideCovers[hash] == nil, let url = pdfURL(for: item),
+               let cover = try? PDFExtraction.inspect(url, slides: true).metadata,
+               pdfURL(for: item) == url {
+                slideCovers[hash] = cover
+            }
+            records[i].showSlideCover(slideCovers[hash])
+        }
+        return records
     }
 
     private static func decode(_ row: Statement) throws -> Material {
@@ -130,7 +143,7 @@ actor LibraryStore {
         let hash = try snapshot.copy(from: sourceFile)
         if !followOriginal { try checkDuplicate(hash) }
         try Task.checkCancellation()
-        let extraction = try PDFExtraction.inspect(snapshot.url, originalName: source.lastPathComponent)
+        let extraction = try PDFExtraction.inspect(snapshot.url, originalName: source.lastPathComponent, slides: PDFExtraction.isSlideSource(sourceFile))
         try Task.checkCancellation()
         guard try PhysicalPath.info(sourceFile) == info else { throw LibraryError.message("The source changed during review. Choose the PDF again.") }
         return ImportDraft(snapshot: snapshot, originalName: source.lastPathComponent, hash: hash, extraction: extraction,
@@ -209,6 +222,7 @@ actor LibraryStore {
         var reviewed = metadata
         reviewed.review(changesFrom: material.metadata)
         reviewed.origins.merge(catalogOrigins) { _, verified in verified }
+        material.restoreUneditedSlideFields(in: &reviewed)
         let json = String(decoding: try JSONEncoder().encode(reviewed), as: UTF8.self)
         func write() throws {
             try db.execute("""
@@ -499,7 +513,7 @@ extension LibraryStore {
     }
 
     func citationAcceptanceReport() throws -> [CitationAcceptanceRow] {
-        let active = try records().filter { !$0.deleted }
+        let active = try records().filter { !$0.deleted && $0.metadata.workflow != .slides }
         return active.enumerated().map { idx, item in
             let m = item.metadata
             let assessment = BibTeX.assess(item)

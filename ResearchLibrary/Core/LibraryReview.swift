@@ -11,7 +11,7 @@ struct LibraryReviewRow: Codable {
 extension LibraryStore {
     func reviewLibrary(before: [UUID:Material] = [:]) throws -> [LibraryReviewRow] {
         let config = try obsidianConnection()
-        return try records().filter { !$0.deleted }.map { item in
+        return try records().filter { !$0.deleted && $0.metadata.workflow != .slides }.map { item in
             try Task.checkCancellation()
             let m = item.metadata, prior = before[item.id]?.metadata
             var changes: [String] = []

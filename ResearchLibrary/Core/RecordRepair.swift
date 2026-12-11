@@ -107,7 +107,7 @@ extension LibraryStore {
         let identity = try PhysicalPath.info(url)
         let hash = try PDFExtraction.hash(url)
         guard hash == (item.location?.hash ?? item.hash) else { throw LibraryError.message("The PDF has changed. Review the file in Library Health.") }
-        var result = try PDFExtraction.inspect(url, originalName: item.originalName)
+        var result = try PDFExtraction.inspect(url, originalName: item.originalName, slides: item.metadata.workflow == .slides)
         if !item.metadata[.sourceTitle].isEmpty, ScientificText.hasMathMarkup(item.metadata[.sourceTitle]),
            result.metadata[.title] != item.metadata[.sourceTitle] {
             let providerOrigin = item.metadata.origins["sourceTitle"] ?? .inspireCatalog

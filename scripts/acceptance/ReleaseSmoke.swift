@@ -100,8 +100,8 @@ import Foundation
         try command("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
         guard let bundle = Bundle(url: app), bundle.bundleIdentifier == domain,
               bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String == "Jungle",
-              bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == "1.0.6"
-        else { throw Failure.check("Expected the signed Jungle 1.0.6 production release.") }
+              bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == "1.0.7"
+        else { throw Failure.check("Expected the signed Jungle 1.0.7 production release.") }
         let schemes = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String:Any]]
         try expect(schemes?.count == 1 && schemes?.first?["CFBundleURLSchemes"] as? [String] == ["researchlibrary", "jungle"], "Incorrect production link schemes.")
         let suite = "org.researchlibrary.tests.packaged." + UUID().uuidString
@@ -251,7 +251,7 @@ import Foundation
         try await wait("packaged rename preserving UUID") { indexedID("Renamed.pdf") == discovered && indexedID("Incoming.pdf") == nil }
         large.terminate()
         try await wait("scale release exit") { large.isTerminated }
-        return ["version":"1.0.6","displayName":"Jungle","architecture": targetArchitecture == NSBundleExecutableArchitectureARM64 ? "arm64" : "x86_64",
+        return ["version":"1.0.7","displayName":"Jungle","architecture": targetArchitecture == NSBundleExecutableArchitectureARM64 ? "arm64" : "x86_64",
             "coldWindowSeconds":launchSeconds,"relaunchWindowSeconds":reopenSeconds,"largeCatalogWindowSeconds":scaleSeconds,"verifiedRecords":rows.count,
             "automaticDiscoveryAndRename":true,"temporaryPromotion":true,"abruptExitAndReopen":true,"backupAndRestore":true,
             "legacyProductionLink":true,"catalogQualifiedProductionLink":true,"jungleAliasLink":true]

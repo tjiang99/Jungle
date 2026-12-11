@@ -579,6 +579,14 @@ final class Workspace: ObservableObject {
             defer { busy = false }
             do {
                 let draft = try await store.prepare(url, followOriginal: true)
+                if draft.extraction.metadata.workflow == .slides {
+                    let id = try await store.insert(draft.extraction.metadata, reading: .unread, draft: draft, confirmed: false)
+                    records = try await store.records()
+                    roots = try await store.researchRoots()
+                    directorySync.configure(self)
+                    reveal(id)
+                    return
+                }
                 editingError = nil
                 editor = try await EditorSession(matches: store.potentialMatches(draft.extraction.metadata), draft: draft)
             } catch { await report(error) }
@@ -636,14 +644,14 @@ final class Workspace: ObservableObject {
     func edit(_ record: Material? = nil, section: String = "Reference") {
         editingError = nil
         guard !busy, batch == nil, record?.deleted != true else { return }
-        editorSection = section
+        editorSection = record?.metadata.workflow == .slides ? "Reference" : section
         let matches = record.map { item in records.filter { other in
             other.id != item.id && [Field.doi, .arxiv].contains { key in
                 guard let id = item.metadata.identifier(key) else { return false }
                 return id == other.metadata.identifier(key)
             }
         }.map(\.id) } ?? []
-        guard let record, !record.verified, let url = store?.pdfURL(for: record) else {
+        guard let record, !record.verified, record.metadata.workflow != .slides, let url = store?.pdfURL(for: record) else {
             editor = EditorSession(matches: matches, record: record)
             return
         }

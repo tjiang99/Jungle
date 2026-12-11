@@ -21,7 +21,7 @@ extension LibraryStore {
     func identify(_ items: [Material], apply: Bool, inspectVault: Bool = true) throws -> [IdentificationRow] {
         var updates: [(Material, Metadata, (id: String, stamp: String))] = []
         var report: [IdentificationRow] = []
-        for item in items where !item.deleted {
+        for item in items where !item.deleted && item.metadata.workflow != .slides {
             try Task.checkCancellation()
             let before = item.metadata
             var after = before

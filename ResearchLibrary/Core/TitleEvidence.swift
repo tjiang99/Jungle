@@ -436,3 +436,113 @@ struct TitleEvidence {
         }.sorted { $0.box.midY > $1.box.midY }
     }
 }
+
+extension TitleEvidence {
+    private static let speakerPrefix = #"(?i)^(?:presented by|given by|speakers?|presenters?|authors?|by)\b\s*[:–-]?\s*"#
+    private static let slideDecoration = #"(?i)^(?:lhcb|cern|atlas|cms|slides?|outline|agenda|contents?|backup|introduction|thank you|untitled(?: presentation)?|microsoft powerpoint.*|powerpoint presentation|beamer(?: presentation)?)$|(?:https?://|@)|\b(?:universit\w*|institute|laboratory|faculty|department|school of|conference|workshop|seminar|meeting|indico|working group|collaboration|on behalf of|supervisors?|advisors?)\b|^(?:\d{1,2}\s+)?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b.*\d{4}"#
+
+    private static func speakerNames(_ raw: String) -> [String] {
+        let line = raw.replacingOccurrences(of: speakerPrefix, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)\s*[,–-]?\s*(?:on behalf of\b.*|for the \w+ collaboration.*)$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s*(?:\([^)]*\)|\[[^\]]*\])"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i),\s*(?:cern|[^,]*university|university of .*)$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)^(?:dr|prof)\.?\s+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(\p{Lu}\.)(?=\p{Lu}\p{Ll})"#, with: "$1 ", options: .regularExpression)
+            .replacingOccurrences(of: #"[0-9¹²³⁴⁵⁶⁷⁸⁹⁰*†‡]+(?=\s*(?:[,;&]|$))"#, with: "", options: .regularExpression)
+        guard !matches(line, slideDecoration),
+              !matches(line, #"(?i)\b(?:lhcb|cern|project|group|update|progress|analysis|results?|status|overview|physics|week|workshop|session|sensitivity|measurements?|simulation)\b"#) else { return [] }
+        func isName(_ name: String) -> Bool {
+            matches(name, #"^(?:(?:\p{Lu}[\p{L}\p{M}’'.-]*|de|van|von|da|di|del|la)\s+){1,4}\p{Lu}[\p{L}\p{M}’'.-]+$|^[\p{Han}]{2,5}$"#)
+        }
+        let groups = line.replacingOccurrences(of: #"(?i)\s*(?:;|&|,\s*and\s+|\s+and\s+)\s*"#, with: "\n", options: .regularExpression)
+            .components(separatedBy: .newlines)
+        var names: [String] = []
+        for group in groups {
+            let parts = group.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            if parts.allSatisfy(isName) { names.append(contentsOf: parts) }
+            else if parts.count == 2, isName(parts.joined(separator: " ")) { names.append(group) }
+            else { return [] }
+        }
+        return names
+    }
+
+    /// A later slide's heading or reference list must never outrank the cover.
+    static func slideCover(_ document: PDFDocument, filename: String) throws -> Extraction {
+        guard let page = document.page(at: 0) else { throw LibraryError.message("The first slide is unreadable.") }
+        try Task.checkCancellation()
+        let bounds = page.bounds(for: .cropBox)
+        var lines = textLines(page)
+        if lines.isEmpty || lines.contains(where: { ScientificText.hasCorruptedGlyphs($0.text) }),
+           let recognized = try recognize(page), !recognized.isEmpty {
+            lines = recognized
+        }
+        let attributes = document.documentAttributes ?? [:]
+        let embeddedAuthors = speakerNames(attributes[PDFDocumentAttribute.authorAttribute] as? String ?? "")
+        func usableTitle(_ text: String) -> Bool {
+            !text.isEmpty && text.count <= 240 && text.contains(where: \.isLetter) &&
+                !matches(text, slideDecoration) && !matches(text, speakerPrefix) && headerDate(text) == nil &&
+                !matches(text, #"(?i)^(?:doi|arxiv|abstract|references|slide \d+)\b"#) && !embeddedAuthors.contains(text)
+        }
+        let candidates = lines.indices.filter { index in
+            let line = lines[index]
+            return line.box.midY > bounds.minY + bounds.height * 0.18 && usableTitle(line.text)
+        }
+        func weight(_ line: Line) -> CGFloat {
+            line.size * (line.bold ? 1.1 : 1) * (line.text.count >= 15 ? 1.08 : 1)
+        }
+        var m = Metadata()
+        m[.type] = MaterialType.slides.rawValue
+        m[.category] = MaterialType.slides.category.rawValue
+        m.origins["type"] = .candidate
+        m.origins["category"] = .candidate
+        m.publicLookupAllowed = false
+        var titleRange: ClosedRange<Int>?
+        if let best = candidates.max(by: { weight(lines[$0]) < weight(lines[$1]) }) {
+            let anchor = lines[best]
+            func continues(_ a: Int, _ b: Int) -> Bool {
+                let line = lines[a]
+                let gap = abs(line.box.midY - lines[b].box.midY)
+                return candidates.contains(a) && gap < 2.1 * anchor.size &&
+                    abs(line.size - anchor.size) <= anchor.size * 0.13 &&
+                    (line.bold == anchor.bold || formulaLine(line.text)) &&
+                    (abs(line.box.midX - anchor.box.midX) < 0.18 * bounds.width || abs(line.box.minX - anchor.box.minX) < 12)
+            }
+            var start = best, end = best
+            while start > 0 && best - start < 3 && continues(start - 1, start) { start -= 1 }
+            while end + 1 < lines.count && end - start < 4 && continues(end + 1, end) { end += 1 }
+            titleRange = start...end
+            m[.title] = lines[start...end].map(\.text).joined(separator: " ")
+                .replacingOccurrences(of: #"(?i)^title\s*:\s*"#, with: "", options: .regularExpression)
+            m.origins["title"] = anchor.ocr ? .ocr : .layout
+        } else if let title = attributes[PDFDocumentAttribute.titleAttribute] as? String, usableTitle(title),
+                  title != (filename as NSString).deletingPathExtension {
+            m[.title] = title
+            m.origins["title"] = .embedded
+        }
+        let ordered = lines.indices.filter { titleRange?.contains($0) != true }
+        let labelled = ordered.filter { matches(lines[$0].text, speakerPrefix) }
+        let after = ordered.filter { $0 > (titleRange?.upperBound ?? -1) }
+        let before = ordered.filter { $0 < (titleRange?.lowerBound ?? 0) }.reversed()
+        for i in labelled + after + before {
+            let names = speakerNames(lines[i].text)
+            guard !names.isEmpty else { continue }
+            m.authors = names
+            m.origins["authors"] = lines[i].ocr ? .ocr : .layout
+            for next in lines.indices.dropFirst(i + 1) {
+                guard titleRange?.contains(next) != true, abs(lines[i].size - lines[next].size) < 1,
+                      abs(lines[next-1].box.midY - lines[next].box.midY) < 2.4 * lines[i].size else { break }
+                let more = speakerNames(lines[next].text)
+                guard !more.isEmpty else { break }
+                for name in more where !m.authors.contains(name) { m.authors.append(name) }
+            }
+            break
+        }
+        if m.authors.isEmpty && !embeddedAuthors.isEmpty {
+            m.authors = embeddedAuthors
+            m.origins["authors"] = .embedded
+        }
+        m.pendingFields = m.populatedKeys.intersection(["title", "authors"])
+        return Extraction(metadata: m, openingText: lines.map(\.text).joined(separator: "\n"), pageCount: document.pageCount,
+                          ocrPages: lines.first?.ocr == true ? [1] : [])
+    }
+}

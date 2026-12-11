@@ -29,6 +29,7 @@ final class BatchImport: ObservableObject, Identifiable {
     private var started = Date()
     private let followOriginal: Bool
     var working: Bool { phase == .discovering || phase == .importing }
+    var slidesOnly: Bool { !discovery.files.isEmpty && discovery.files.allSatisfy(PDFExtraction.isSlideSource) }
 
     init(store: LibraryStore, sources: [URL], followOriginal: Bool = false) {
         self.store = store
@@ -110,8 +111,8 @@ struct BatchSheet: View {
             if batch.phase == .preview && !batch.discovery.collections.isEmpty {
                 Toggle("Preserve folders as nested collections", isOn: $batch.preserveFolders)
             }
-            if batch.phase == .preview && !batch.discovery.files.isEmpty {
-                Toggle("Authorize public lookup & auto-match imported Reference materials (Analysis notes stay local)", isOn: $batch.autoMatchReferences)
+            if batch.phase == .preview && !batch.discovery.files.isEmpty && !batch.slidesOnly {
+                Toggle("Authorize public lookup & auto-match imported Reference materials (Analysis notes and slides stay local)", isOn: $batch.autoMatchReferences)
                     .accessibilityIdentifier("batchAutoMatchToggle")
             }
             if batch.phase == .importing {
@@ -154,7 +155,7 @@ struct BatchSheet: View {
             if let error = batch.reportError { Text(error).foregroundStyle(.red) }
             HStack {
                 if batch.diagnostics != nil { Button("Save Report…") { batch.saveReport() } }
-                if batch.phase == .done {
+                if batch.phase == .done && !batch.slidesOnly {
                     Button("Review imported materials") { model.closeBatch(review: true) }
                         .disabled(!batch.outcomes.contains { $0.status == .imported })
                 }
@@ -164,7 +165,7 @@ struct BatchSheet: View {
                 } else {
                     Button(batch.phase == .preview ? "Cancel" : "Done") { model.closeBatch(review: false) }
                     if batch.phase == .preview {
-                        Button("Import for Review") { batch.run() }.buttonStyle(.borderedProminent)
+                        Button(batch.slidesOnly ? "Add Slides" : "Import for Review") { batch.run() }.buttonStyle(.borderedProminent)
                             .disabled(batch.discovery.files.isEmpty).accessibilityIdentifier("startBatch")
                     }
                 }
@@ -174,7 +175,7 @@ struct BatchSheet: View {
     private var status: String {
         switch batch.phase {
         case .discovering: return "Finding PDFs…"
-        case .preview: return "\(batch.discovery.files.count) PDFs found. Imported metadata will await review."
+        case .preview: return batch.slidesOnly ? "\(batch.discovery.files.count) slide decks found." : "\(batch.discovery.files.count) PDFs found."
         case .importing: return "\(batch.outcomes.count) of \(batch.discovery.files.count) processed"
         case .done: return "\(batch.cancelled ? "Cancelled. " : "")\(batch.outcomes.count) of \(batch.discovery.files.count) processed"
         }

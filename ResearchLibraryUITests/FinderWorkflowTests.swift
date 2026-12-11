@@ -3,6 +3,54 @@ import SQLite3
 import XCTest
 
 final class FinderWorkflowTests: XCTestCase {
+    @MainActor func testSlideFolderOpensWithoutMetadataOrCitationReview() throws {
+        continueAfterFailure = false
+        let fm = FileManager.default
+        let parent = fm.temporaryDirectory.appendingPathComponent("JungleSlideUI-" + UUID().uuidString)
+        let slides = parent.appendingPathComponent("Slides")
+        try fm.createDirectory(at: slides, withIntermediateDirectories: true)
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "TrackingStudy", withExtension: "pdf"))
+        try fm.copyItem(at: fixture, to: slides.appendingPathComponent("demo.pdf"))
+        let suite = "org.researchlibrary.tests." + UUID().uuidString
+        let app = XCUIApplication()
+        app.launchEnvironment["RESEARCHLIBRARY_TEST_PREFERENCES"] = suite
+        app.launchEnvironment["RESEARCHLIBRARY_TEST_SCRATCH_PARENT"] = parent.path
+        app.launchEnvironment["RESEARCHLIBRARY_TEST_BACKUP_HOME"] = parent.path
+        app.launchArguments = ["--temporary-library"]
+        defer {
+            app.terminate()
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            try? fm.removeItem(at: parent)
+        }
+        app.launch()
+        let window = app.windows["library"]
+        let menu = app.menuButtons["finderDirectories"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 12))
+        menu.click()
+        window.menuItems["Add Folder…"].click()
+        let panel = app.dialogs["open-panel"]
+        let target = panel.descendants(matching: .any).matching(NSPredicate(format: "value == 'Slides' OR label == 'Slides'")).firstMatch
+        XCTAssertTrue(target.waitForExistence(timeout: 8))
+        target.click()
+        panel.buttons["Add Folder"].click()
+        let row = app.descendants(matching: .any)["catalogList"].staticTexts["Slides"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 12))
+        row.click()
+        XCTAssertTrue(app.buttons["editMetadata"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["citationStatusBadge"].exists)
+        XCTAssertFalse(app.buttons["findReferenceOnline"].exists)
+        app.descendants(matching: .any)["detailTab"].firstMatch.click()
+        XCTAssertFalse(window.menuItems["Citation"].exists)
+        XCTAssertFalse(window.menuItems["Abstract"].exists)
+        window.menuItems["Metadata"].click()
+        app.buttons["editMetadata"].click()
+        XCTAssertTrue(app.textFields["field-title"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.textViews["Authors / speakers"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["Confirm All and Save"].exists)
+        XCTAssertFalse(app.checkBoxes["autoMatchAfterSave"].exists)
+        app.buttons["Cancel"].click()
+    }
+
     @MainActor func testFinderIndexHealthMirroredNoteAndRelaunch() throws {
         continueAfterFailure = false
         let fm = FileManager.default

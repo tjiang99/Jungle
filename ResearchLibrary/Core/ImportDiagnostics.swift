@@ -44,6 +44,7 @@ struct ImportDiagnostics: Codable {
                 let type = knownTypes.contains(m[.type]) ? m[.type] : "Unspecified"
                 byMaterialType[type, default: 0] += 1
                 for key in m.populatedKeys where fieldsPresent[key] != nil { fieldsPresent[key, default: 0] += 1 }
+                if m.workflow == .slides { continue }
                 if !item.reviewReasons.isEmpty { requiringReview += 1 }
                 if m[.website].isEmpty || m.origins["website"] == .identifierLink { missingWebsite += 1 }
                 if m[.notePath].isEmpty || m[.vault].isEmpty { missingObsidianLink += 1 }

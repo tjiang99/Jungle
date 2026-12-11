@@ -69,8 +69,11 @@ struct ManagementActions: View {
                     }
                 }
                 .accessibilityIdentifier("changeMaterialTypeMenu")
-                RepairActions(model: model, items: items)
-                Button("Verify Selected Citations…") { model.citationAudit = IdentificationRequest(items:items) }.disabled(items.isEmpty)
+                let reviewable = items.filter { $0.metadata.workflow != .slides }
+                if !reviewable.isEmpty {
+                    RepairActions(model: model, items: reviewable)
+                    Button("Verify Selected Citations…") { model.citationAudit = IdentificationRequest(items: reviewable) }
+                }
                 if let item = items.first, items.count == 1 {
                     Button("Related Versions…") { model.versionsItem = item }
                     if let url = model.store?.pdfURL(for: item) {
@@ -98,11 +101,13 @@ struct ManagementActions: View {
                         }
                     }
                     if !PublicIdentifier.isInternalMetadata(item.metadata) { Button("Find Reference Online…") { model.lookupItem = item } }
-                    if item.metadata[.bibtex].isEmpty {
-                        Button("Generate BibTeX…") { model.repair = RepairRequest(items: [item], mode: .generate) }
+                    if item.metadata.workflow != .slides {
+                        if item.metadata[.bibtex].isEmpty {
+                            Button("Generate BibTeX…") { model.repair = RepairRequest(items: [item], mode: .generate) }
+                        }
+                        Button("Edit BibTeX…") { model.edit(item, section: "Citation") }
+                        Button("Copy BibTeX") { model.copyBib(item) }
                     }
-                    Button("Edit BibTeX…") { model.edit(item, section: "Citation") }
-                    Button("Copy BibTeX") { model.copyBib(item) }
                     if let url = URL(string: item.metadata[.website]), ["http","https"].contains(url.scheme?.lowercased()), url.host != nil {
                         Button("Copy Website Link") {
                             NSPasteboard.general.clearContents()
@@ -125,8 +130,10 @@ struct ManagementActions: View {
                     }
                     Divider()
                 }
-                Button("Allow Online Lookup for Selection…") { model.lookupGrant = items }
-                Button("Revoke Online Lookup for Selection") { model.setLookupPermission(items, false) }
+                if !reviewable.isEmpty {
+                    Button("Allow Online Lookup for Selection…") { model.lookupGrant = reviewable }
+                    Button("Revoke Online Lookup for Selection") { model.setLookupPermission(reviewable, false) }
+                }
                 if case .collection(let name) = model.scope {
                     Button("Remove from This Collection") { model.manage(items, .removeFromCollection(name)) }
                 }

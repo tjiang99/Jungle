@@ -13,7 +13,7 @@ enum MaterialType: String, CaseIterable, Identifiable {
     case journal = "Journal article", preprint = "Preprint", analysis = "Analysis note"
     case thesis = "Thesis", book = "Book", chapter = "Book chapter", proceedings = "Conference proceeding"
     case presentation = "Presentation", lecture = "Lecture note", report = "Technical report"
-    case publicNote = "LHCb public note"
+    case publicNote = "LHCb public note", slides = "Slides"
     case other = "Other", unclassified = "Unclassified"
     var id: Self { self }
     var category: Category {
@@ -34,6 +34,7 @@ enum MaterialType: String, CaseIterable, Identifiable {
     }
     var specificFields: [Field] {
         switch self {
+        case .slides: return []
         case .analysis: return [.noteID, .revisionLabel, .documentDate, .website]
         case .thesis: return [.institution, .degree, .year, .website]
         case .book: return [.editors, .publisher, .edition, .isbn, .year, .website]
@@ -87,7 +88,7 @@ extension Metadata {
         acknowledgedMissing?.remove("type")
         acknowledgedMissing?.remove("category")
 
-        if resolved == MaterialType.analysis.rawValue {
+        if resolved == MaterialType.analysis.rawValue || resolved == MaterialType.slides.rawValue {
             workflowOverride = nil
             // Analysis notes do not use external lookup by default; optional citation fields remain preserved.
             publicLookupAllowed = false

@@ -15,6 +15,14 @@ On first launch, **Open or Create Permanent Library** opens the standard local c
 - **Check a missing or changed PDF.** Open **File → Library Health…** to review access problems, duplicate files or changes to a PDF’s contents. **Locate Directory…** reconnects a moved folder, and **Relink Missing PDF…** lets you select a file with matching bytes.
 - **Remove a record from the catalog** with **Move to Recently Deleted**. Choose **Recently Deleted → Restore to Library** to bring it back. Permanent purge can remove managed PDF bytes when the last record referencing them is purged. Indexed Finder originals and Markdown notes are independently owned.
 
+### Slides
+
+Jungle treats PDF decks in a Finder folder named **Slides** and its subfolders as slides. The name is case-insensitive. Use **Type → Slides** to see them together. For a deck elsewhere, select it and choose **Change Material Type → Slides**.
+
+Jungle reads the first slide for the title and speakers, using local text recognition when needed. It shows the filename if the title is unclear and leaves an unknown speaker blank. Choose **Edit** for optional corrections. Slides skip citation matching, abstracts, bibliography exports and metadata review. Finder syncing and PDF search still work.
+
+Existing synced PDFs appear in this view on opening the catalog. Jungle keeps manual classifications and confirmed titles and authors. You can choose a different material type to override the folder rule.
+
 ## Organize materials from Collections
 
 Select a row, Command-click additional rows, or Shift-click a range. Dropping the selection on a **folder** relocates its PDFs in Finder. Dropping on a **stack** adds the selected records to that virtual collection. To undo a membership, open the collection, right-click the selection and choose **Remove from This Collection**. **References → Move To…** (⌥⌘M) and the context menu offer a keyboard-accessible destination picker.

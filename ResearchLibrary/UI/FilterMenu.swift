@@ -4,6 +4,7 @@ enum LibraryAttention: String, CaseIterable {
     case unclassified = "Unclassified", authorization = "Awaiting public lookup permission"
     case failed = "Lookup failed", title = "Check local title", missing = "Missing PDF", note = "No linked note", restricted = "Potentially private"
     func includes(_ item: Material, missingPDFs: Set<UUID> = [], noteIssues: Set<UUID> = []) -> Bool {
+        if item.metadata.workflow == .slides && self != .missing { return false }
         switch self {
         case .unclassified: return item.metadata.kind == .unclassified
         case .authorization: return !PublicIdentifier.isInternalMetadata(item.metadata) && BibTeX.assess(item).status == .notAuthorized
