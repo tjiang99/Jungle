@@ -98,6 +98,15 @@ See [SECURITY.md](SECURITY.md) for full security and privacy details.
 
 ## Build, Test & Package from Source
 
+### Get the source
+
+Use a version of Git that supports SHA-256 repositories.
+
+```sh
+git clone https://github.com/tjiang99/Jungle.git
+cd Jungle
+```
+
 ### Requirements
 
 - macOS 14.0 or later on Apple Silicon or Intel Mac
@@ -149,5 +158,5 @@ Outputs `Jungle.app`, `Jungle-1.0.8-macOS.pkg`, `Jungle-1.0.8-macOS.zip`, `SHA25
 - [Everyday User Guide](docs/USER-GUIDE.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Requirements](docs/REQUIREMENTS.md) · [Roadmap](docs/ROADMAP.md)
 - [Changelog](CHANGELOG.md) · [Release Notes](docs/RELEASE-NOTES.md)
-- [v1.0.1 Audit & Release Report](docs/V1.0.1-AUDIT-AND-RELEASE-REPORT.md) · [v1.0 Integration Report](docs/V1.0-FINAL-REPORT.md)
+- [Verification notes](docs/acceptance/v1.0.8.md)
 - [Contributing](CONTRIBUTING.md) · [Security & Privacy](SECURITY.md) · [Third-Party Notices](THIRD_PARTY_NOTICES.md)

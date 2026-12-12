@@ -45,7 +45,7 @@ Quit Jungle and run the new package to update the app at `/Applications/Jungle.a
 - **Audit fixes & hardening.** Enforces HTTPS on initial provider requests and explicit provider root-domain allowlists for HTTP redirects; restores pre-release preference suite isolation; writes private review/acceptance exports with owner-only (`0600`) permissions; resolves main-actor-to-utility thread-priority inversions in FTS5 indexing and single-page OCR; abbreviates home-directory paths (`~/…`) in the sidebar; and generalizes temporary-library detection in Library Health diagnostics.
 - **Distributable macOS release.** `build/Jungle-1.0.1/` includes universal `Jungle.app` (`arm64 + x86_64`, macOS 14+), a script-free `/Applications` installer (`Jungle-1.0.1-macOS.pkg`), portable archive (`Jungle-1.0.1-macOS.zip`), `SHA256SUMS`, and these release notes. Built with hardened ad-hoc signing (no Apple Developer ID notarization).
 
-See `docs/USER-GUIDE.md` for everyday instructions and `docs/V1.0.1-AUDIT-AND-RELEASE-REPORT.md` for the complete independent audit, cleanup inventory, and verification evidence.
+See the [user guide](USER-GUIDE.md) and [verification notes](acceptance/).
 
 ## 1.0 · 30 November 2026
 

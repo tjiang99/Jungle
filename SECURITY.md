@@ -24,4 +24,4 @@ If you discover a security or privacy defect (for example: unintended external d
 
 1. Do **not** include confidential PDFs, private vault notes, or personal credentials in bug reports.
 2. Reproduce the issue using synthetic or public inputs.
-3. Report it privately through the repository's confidential issue tracker on GitLab once published, or directly to the maintainer.
+3. Report it privately to the maintainer. Keep sensitive details out of public issues.

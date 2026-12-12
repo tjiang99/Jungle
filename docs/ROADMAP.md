@@ -1,6 +1,6 @@
 # Jungle (Research Library) roadmap
 
-The v1.0 development milestones and the v1.0.1 Jungle rebranding, audit, and distribution release are complete. The maintained scope is a native local catalog and reader with public citation matching and Obsidian links. [v1.0.1 audit & release](V1.0.1-AUDIT-AND-RELEASE-REPORT.md) · [v1.0 verification](V1.0-FINAL-REPORT.md)
+The v1.0 development milestones and the v1.0.1 Jungle rebranding, audit, and distribution release are complete. The maintained scope is a native local catalog and reader with public citation matching and Obsidian links. [Verification notes](acceptance/v1.0.8.md)
 
 | Stage | Delivered capability |
 | --- | --- |
@@ -21,4 +21,4 @@ The v1.0 development milestones and the v1.0.1 Jungle rebranding, audit, and dis
 
 ## After release
 
-The researcher can install `Jungle-1.0.8-macOS.pkg` (or extract `Jungle-1.0.8-macOS.zip`), open existing compatible catalogs seamlessly, inspect uncertain titles, confirm public-lookup permissions and publish the repository to GitLab after selecting a project license and reviewing historical milestone reports. Broader Intel/macOS hardware coverage, Apple Developer ID notarization (if distributing broadly to other Macs), and a full VoiceOver audit remain optional follow-up steps. [Installation, adoption and rollback](USER-GUIDE.md#move-an-existing-library-to-jungle) · [Release history](RELEASE-NOTES.md)
+The researcher can install `Jungle-1.0.8-macOS.pkg` (or extract `Jungle-1.0.8-macOS.zip`), open existing compatible catalogs seamlessly, inspect uncertain titles and confirm public-lookup permissions. Broader Intel/macOS hardware coverage, Apple Developer ID notarization (if distributing broadly to other Macs), and a full VoiceOver audit remain optional follow-up steps. [Installation, adoption and rollback](USER-GUIDE.md#move-an-existing-library-to-jungle) · [Release history](RELEASE-NOTES.md)

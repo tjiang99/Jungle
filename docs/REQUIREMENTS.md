@@ -45,4 +45,4 @@ Researchers can filter CERN Document Server records across material types, class
 - Keep test/experimental preferences and runtime data independent of production. Use synthetic or public fixtures for development. Data inspection, exports, explicit public queries and production cutover must respect the user's choices.
 - Build the production release as `Jungle.app` with universal `arm64 + x86_64` architectures, offline rendering resources, book-grove app icon, and both `researchlibrary://` (primary backward-compatible) and `jungle://` (alias) return-link schemes. Record tested hardware separately from verified binary slices. Package `Jungle.app`, `.pkg` installer, portable `.zip`, checksums (`SHA256SUMS`), release notes, user guide, and audit/verification reports.
 
-[Implementation](ARCHITECTURE.md) · [v1.0.1 Audit & Release](V1.0.1-AUDIT-AND-RELEASE-REPORT.md) · [v1.0 Verification](V1.0-FINAL-REPORT.md)
+[Implementation](ARCHITECTURE.md) · [Verification notes](acceptance/v1.0.8.md)
